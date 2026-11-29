@@ -44,10 +44,10 @@ interface Adapter {
 
 ## The built-in adapters
 
-Keel ships with two, and `ADAPTER` picks between them.
+Keel ships with two, and the `native_tools` feature picks between them.
 
 **`nativeAdapter`** is the default. It sends the tools in the OpenAI-style `tools` field and reads `tool_calls` from each reply. Results go back as `tool` messages, each with the id of the call it answers. Arguments that aren't valid JSON become an error result, so the model can try again.
 
-**`textAdapter`** (`ADAPTER=text`) is the original. It sends plain chat messages and reads one fenced `bash` block from each reply. When it sends history back, it writes earlier commands as `bash` blocks and shows their results as user messages. It offers only `bash`.
+**`textAdapter`** (`FEATURES=-native_tools`) is the original. It sends plain chat messages and reads one fenced `bash` block from each reply. When it sends history back, it writes earlier commands as `bash` blocks and shows their results as user messages. It offers only `bash`.
 
 To try a different API, copy `nativeAdapter` in `agent.ts`, change the request and response shapes, and return your adapter from `adapterFor`.

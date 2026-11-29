@@ -74,6 +74,7 @@ export function forgetFiles(): void {
   seen.clear();
 }
 
+
 function readText(p: string): string {
   const full = resolve(p);
   let stat: fs.Stats;

@@ -5,14 +5,15 @@ All notable changes to this project are documented here. The format follows [Kee
 ## [Unreleased]
 
 ### Added
-- Native tool calling, now the default: Keel sends its tools in the request and reads structured `tool_calls`, with several calls allowed per reply. `ADAPTER=text` keeps the original fenced-block mode.
+- Native tool calling, now the default: Keel sends its tools in the request and reads structured `tool_calls`, with several calls allowed per reply. `FEATURES=-native_tools` keeps the original fenced-block mode.
 - Five tools in `tools.ts`: `bash` (with an optional timeout), `read` (numbered lines with paging), `write`, `edit` (exact replace with forgiving whitespace matching) and `patch` (Codex-style multi-file patches that apply all at once).
 - `write`, `edit` and `patch` only change files the model has read, and refuse a file that changed since it was read.
 - Clear tool errors, including the closest matching line when an edit misses and a note when a change looks already applied.
 - Retries when the model server fails, and a clean stop instead of a crash when it keeps failing.
 - Tool calling through the Bedrock proxy, with the translation in `bedrock/convert.ts`.
 - `KEEL_API_KEY` passes an API key to benchmark runs, so Keel can be benchmarked through OpenRouter and other hosted APIs. Harbor keeps the key out of its logs.
-- `KEEL_ADAPTER` and `KEEL_MAX_STEPS` for benchmark runs. Runs record their adapter, and `bench/baseline.sh` labels native runs `native-tools`.
+- Harness features that switch on and off one at a time, so each can be benchmarked on its own: native tools, streaming, reasoning replay and the cut-off retry. `FEATURES` sets them, for example `FEATURES=-streaming`, as does `--disable-features streaming` on the command line, and `features.ts` lists them.
+- `KEEL_FEATURES` and `KEEL_MAX_STEPS` for benchmark runs. Runs record every feature in their manifest, and `bench/baseline.sh` names the harness after what is off, such as `native-tools-no-streaming`.
 - Tests for both adapters, every tool, the patch format and the Bedrock translation.
 
 ### Changed

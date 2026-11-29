@@ -28,6 +28,7 @@ The type check and both test suites also run on every push and pull request thro
 ```
 agent.ts                the loop and the two adapters
 tools.ts                bash, read, write, edit and patch
+features.ts             the harness features you can switch off
 test/                   tests for the loop, adapters, tools and Bedrock proxy
 bench/keel_agent.py     plugs Keel into Harbor for benchmarking
 bench/swebench_lite.py  runs and grades SWE-bench Lite

@@ -10,7 +10,7 @@ from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 
 ROOT = Path(__file__).resolve().parent.parent
-SOURCES = ("agent.ts", "tools.ts")
+SOURCES = ("agent.ts", "tools.ts", "features.ts")
 REMOTE_DIR = "/tmp/keel"
 REMOTE_AGENT_PATH = f"{REMOTE_DIR}/agent.ts"
 DEFAULT_BASE_URL = "http://host.docker.internal:11434/v1"
@@ -58,7 +58,7 @@ class KeelAgent(BaseInstalledAgent):
         env = {
             "BASE_URL": os.environ.get("KEEL_BASE_URL", DEFAULT_BASE_URL),
             "MODEL": self.model_name.split("/", 1)[-1],
-            "ADAPTER": os.environ.get("KEEL_ADAPTER", "native"),
+            "FEATURES": os.environ.get("KEEL_FEATURES", ""),
             "USAGE_FILE": f"/logs/agent/{USAGE_FILE}",
         }
         if os.environ.get("KEEL_API_KEY"):

@@ -1,7 +1,8 @@
-// A small agent loop: no SDK, no dependencies, just fetch, a few tools and two ways to talk to the model.
+// A small agent loop: no SDK, no dependencies, just fetch, a few tools, two ways to talk to the model and features that switch off.
 import { spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { ALL, describeFeatures, parseFeatures, type Features } from "./features.ts";
 import { TOOLS, runTool, type ToolDef } from "./tools.ts";
 
 type Part =
@@ -315,8 +316,12 @@ function count(usage: Usage, u: WireUsage | null | undefined) {
   if (process.env.USAGE_FILE) writeFileSync(process.env.USAGE_FILE, JSON.stringify(usage) + "\n");
 }
 
-async function chat(adapter: Adapter, messages: Message[], usage: Usage): Promise<Message> {
+const withoutReasoning = (messages: Message[]) =>
+  messages.map((m) => ({ ...m, parts: m.parts.filter((p) => p.type !== "reasoning") }));
+
+async function chat(adapter: Adapter, messages: Message[], usage: Usage, features: Features): Promise<Message> {
   const effort = process.env.EFFORT;
+  const history = features.reasoning_replay ? messages : withoutReasoning(messages);
   let last = "";
   for (let attempt = 0; attempt <= RETRIES; attempt++) {
     if (attempt) await new Promise((r) => setTimeout(r, RETRY_DELAY_MS * attempt));
@@ -334,9 +339,8 @@ async function chat(adapter: Adapter, messages: Message[], usage: Usage): Promis
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${API_KEY}`, Connection: "close" },
         body: JSON.stringify({
-          ...adapter.toWire(messages, TOOLS),
-          stream: true,
-          stream_options: { include_usage: true },
+          ...adapter.toWire(history, TOOLS),
+          ...(features.streaming ? { stream: true, stream_options: { include_usage: true } } : {}),
           ...(effort ? { reasoning_effort: effort } : {}),
         }),
         signal: idle.signal,
@@ -420,25 +424,26 @@ export function runNativeTool(call: ToolCallPart): Part {
   return { type: "tool_result", callId: call.id, output, isError };
 }
 
-export async function agent(adapter: Adapter, task: string, maxSteps = 200): Promise<string> {
+export async function agent(adapter: Adapter, task: string, maxSteps = 200, features: Features = ALL): Promise<string> {
   const usage: Usage = { steps: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0 };
   try {
-    return await (adapter.native ? nativeLoop(adapter, task, maxSteps, usage) : textLoop(adapter, task, maxSteps, usage));
+    const loop = adapter.native ? nativeLoop : textLoop;
+    return await loop(adapter, task, maxSteps, usage, features);
   } catch (e) {
     if (e instanceof ModelError) return `stopped: the model request failed: ${e.message}`;
     throw e;
   }
 }
 
-async function nativeLoop(adapter: Adapter, task: string, maxSteps: number, usage: Usage): Promise<string> {
+async function nativeLoop(adapter: Adapter, task: string, maxSteps: number, usage: Usage, features: Features): Promise<string> {
   const messages: Message[] = [
     { role: "system", parts: [{ type: "text", text: NATIVE_SYSTEM }] },
     { role: "user", parts: [{ type: "text", text: task }] },
   ];
   let pending: string | undefined;
   for (let step = 0; step < maxSteps; step++) {
-    const msg = await chat(adapter, messages, usage);
-    if (msg.finish === "length") {
+    const msg = await chat(adapter, messages, usage, features);
+    if (msg.finish === "length" && features.cut_off_retry) {
       pending = undefined;
       messages.push({ role: "user", parts: [{ type: "text", text: CUT_OFF }] });
       continue;
@@ -457,7 +462,7 @@ async function nativeLoop(adapter: Adapter, task: string, maxSteps: number, usag
   return "stopped: step limit reached";
 }
 
-async function textLoop(adapter: Adapter, task: string, maxSteps: number, usage: Usage): Promise<string> {
+async function textLoop(adapter: Adapter, task: string, maxSteps: number, usage: Usage, features: Features): Promise<string> {
   const messages: Message[] = [
     { role: "system", parts: [{ type: "text", text: SYSTEM }] },
     { role: "user", parts: [{ type: "text", text: task }] },
@@ -465,8 +470,8 @@ async function textLoop(adapter: Adapter, task: string, maxSteps: number, usage:
   let noCommandStreak = 0;
   try {
     for (let step = 0; step < maxSteps; step++) {
-      const msg = await chat(adapter, messages, usage);
-      if (msg.finish === "length") {
+      const msg = await chat(adapter, messages, usage, features);
+      if (msg.finish === "length" && features.cut_off_retry) {
         messages.push({ role: "user", parts: [{ type: "text", text: CUT_OFF }] });
         continue;
       }
@@ -489,10 +494,32 @@ async function textLoop(adapter: Adapter, task: string, maxSteps: number, usage:
   return "stopped: step limit reached";
 }
 
-export function adapterFor(kind: string | undefined, model: string): Adapter {
-  if (kind === undefined || kind === "" || kind === "native") return nativeAdapter(model);
-  if (kind === "text") return textAdapter(model);
-  throw new Error(`ADAPTER must be "native" or "text", not "${kind}"`);
+export function adapterFor(features: Features, model: string): Adapter {
+  return features.native_tools ? nativeAdapter(model) : textAdapter(model);
+}
+
+const USAGE = 'usage: node agent.ts [--disable-features a,b] "<task>"';
+
+export function parseArgs(argv: string[], env = process.env.FEATURES ?? ""): { task: string; features: Features } {
+  const disabled: string[] = [];
+  let i = 0;
+  for (; i < argv.length && argv[i].startsWith("--"); i++) {
+    const arg = argv[i];
+    if (arg === "--") {
+      i++;
+      break;
+    }
+    if (arg === "--disable-features" || arg.startsWith("--disable-features=")) {
+      const value = arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : argv[++i];
+      if (!value) throw new Error(`--disable-features needs a list of features\n${USAGE}`);
+      disabled.push(...value.split(",").map((n) => n.trim()).filter(Boolean));
+      continue;
+    }
+    throw new Error(`unknown option ${arg}\n${USAGE}`);
+  }
+  for (const name of disabled) if (/^[+-]/.test(name)) throw new Error(`--disable-features takes plain names, not "${name}"`);
+  const features = parseFeatures([env, ...disabled.map((n) => `-${n}`)].join(","));
+  return { task: argv.slice(i).join(" "), features };
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -500,6 +527,14 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     console.error("set MODEL to the model name your server serves");
     process.exit(1);
   }
+  let args: ReturnType<typeof parseArgs>;
+  try {
+    args = parseArgs(process.argv.slice(2));
+  } catch (e) {
+    console.error((e as Error).message);
+    process.exit(2);
+  }
   const maxSteps = Number(process.env.MAX_STEPS ?? 200);
-  agent(adapterFor(process.env.ADAPTER, MODEL), process.argv.slice(2).join(" "), maxSteps).then(console.log);
+  console.error(describeFeatures(args.features));
+  agent(adapterFor(args.features, MODEL), args.task, maxSteps, args.features).then(console.log);
 }

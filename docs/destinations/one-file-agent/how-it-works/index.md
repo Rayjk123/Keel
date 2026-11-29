@@ -64,7 +64,7 @@ A patch applies all at once: if any part fails, no file changes.
 
 Keel sends the tools in the request's `tools` field, and the model answers with structured `tool_calls`. This is how Claude Code, Codex and most modern agents talk to models. Models are trained on it, they can call several tools in one reply, and a tool call can't get lost in formatting.
 
-The original text mode is still there. Set `ADAPTER=text` and Keel asks for one fenced `bash` block per reply instead, exactly as in the first version. It's useful for models or servers whose tool calling is unreliable, and for comparing the two on the [scoreboard](../benchmarks/index.md).
+The original text mode is still there. Set `FEATURES=-native_tools` and Keel asks for one fenced `bash` block per reply instead, exactly as in the first version. It's useful for models or servers whose tool calling is unreliable, and for comparing the two on the [scoreboard](../benchmarks/index.md).
 
 ## What the model sees
 
@@ -101,6 +101,32 @@ The model finishes by replying without a tool call. Keel then asks once to confi
 The check catches models that describe their next step in words and forget to call the tool.
 
 A reply cut off at the output limit doesn't count as finishing. Keel runs none of it and tells the model to reply again more briefly. Format tokens that leak into a tool name, such as `bash<|channel|>analysis`, are dropped, so the call still reaches the `bash` tool.
+
+## Switching features off
+
+Every harness feature can be turned off on its own, so a benchmark can measure exactly what one feature is worth. They're all on by default. `FEATURES` lists the changes, applied in order:
+
+| `FEATURES` | What runs |
+|---|---|
+| unset | Everything on |
+| `-streaming` | Everything except streaming |
+| `-streaming,-reasoning_replay` | Everything except those two |
+| `none,+native_tools` | Only native tools, nothing else |
+
+| Feature | What it does |
+|---|---|
+| `native_tools` | Calls `bash`, `read`, `write`, `edit` and `patch` as native tools. Off, Keel asks for one fenced `bash` block per reply |
+| `streaming` | Streams every reply, so a request fails only when the connection goes quiet. Off, it waits for one whole reply |
+| `reasoning_replay` | Sends the model's reasoning back with its reply on every later turn. Off, reasoning is dropped from the history |
+| `cut_off_retry` | Tells the model when a reply hits the output limit, instead of acting on it. Off, a cut-off reply is taken as it is |
+
+On the command line, `--disable-features` does the same before the task, and applies on top of `FEATURES`:
+
+```
+node agent.ts --disable-features streaming,reasoning_replay "fix the failing test"
+```
+
+Keel prints which features are off when it starts. Adding a feature means adding it to `features.ts` and checking its switch where it acts.
 
 ## Limits
 
