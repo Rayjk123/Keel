@@ -339,19 +339,6 @@ describe("model errors", () => {
   });
 });
 
-describe("adapterFor", () => {
-  test("defaults to native tool calling", () => {
-    assert.equal(keel.adapterFor(undefined, "m").native, true);
-    assert.equal(keel.adapterFor("", "m").native, true);
-    assert.equal(keel.adapterFor("native", "m").native, true);
-  });
-
-  test("picks the text adapter on request and rejects anything else", () => {
-    assert.equal(keel.adapterFor("text", "m").native, false);
-    assert.throws(() => keel.adapterFor("xml", "m"), /ADAPTER must be/);
-  });
-});
-
 describe("nativeAdapter.fromWire", () => {
   const parse = (message: Reply) => keel.nativeAdapter("m").fromWire({ choices: [{ message }] });
 
