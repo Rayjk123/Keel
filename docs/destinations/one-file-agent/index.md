@@ -2,7 +2,7 @@
 
 **A coding agent in one file you can read in five minutes.**
 
-The first destination was the smallest agent I could build that still does real work. It takes a task in plain English, then works on it the way a developer would: it looks around, runs commands, reads the output, and keeps going until the job is done. The whole agent is a single TypeScript file, `agent.ts`, with no framework and no dependencies.
+The first destination was the smallest agent I could build that still does real work. It takes a task in plain English, then works on it the way a developer would: it looks around, runs commands, reads the output, and keeps going until the job is done. It's a handful of small TypeScript files, started from `agent.ts`, with no framework and no dependencies.
 
 I built it to understand how coding agents work from the inside, and to have something simple I could benchmark and then improve one change at a time.
 

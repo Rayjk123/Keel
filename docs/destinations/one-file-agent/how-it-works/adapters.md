@@ -32,22 +32,22 @@ The optional `provider` and `raw` fields let an adapter keep the original reply 
 
 ```ts
 interface Adapter {
-  native: boolean;
+  loop: Loop;
   toWire(messages: Message[], tools: ToolDef[]): object;
   fromWire(response: unknown): Message;
 }
 ```
 
-- `native` says whether the model calls tools natively, which picks how a run finishes.
+- `loop` runs the task: how each reply is acted on, and how the run finishes. Text mode and native tools each bring their own.
 - `toWire` turns Keel's messages into the request body your API expects.
 - `fromWire` turns the API's response back into a Keel message.
 
 ## The built-in adapters
 
-Keel ships with two, and `ADAPTER` picks between them.
+Keel ships with two, and the `native_tools` feature picks between them in `adapterFor`, in `features/native-tools.ts`.
 
 **`nativeAdapter`** is the default. It sends the tools in the OpenAI-style `tools` field and reads `tool_calls` from each reply. Results go back as `tool` messages, each with the id of the call it answers. Arguments that aren't valid JSON become an error result, so the model can try again.
 
-**`textAdapter`** (`ADAPTER=text`) is the original. It sends plain chat messages and reads one fenced `bash` block from each reply. When it sends history back, it writes earlier commands as `bash` blocks and shows their results as user messages. It offers only `bash`.
+**`textAdapter`** (`FEATURES=-native_tools`) is the original. It sends plain chat messages and reads one fenced `bash` block from each reply. When it sends history back, it writes earlier commands as `bash` blocks and shows their results as user messages. It offers only `bash`.
 
-To try a different API, copy `nativeAdapter` in `agent.ts`, change the request and response shapes, and return your adapter from `adapterFor`.
+To try a different API, copy `nativeAdapter` in `features/native-tools.ts`, change the request and response shapes, and return your adapter from `adapterFor`.

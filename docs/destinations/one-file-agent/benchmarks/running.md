@@ -15,9 +15,9 @@ bench/baseline.sh
 
 `bench/setup.sh` checks for Docker, installs Harbor and the Python packages, and pulls any Ollama models you list. It tells you what is still missing. On Linux with Docker Engine, first point the containers at your model, as [How the Docker setup fits together](#how-the-docker-setup-fits-together) explains. `bench/baseline.sh` then runs Terminal-Bench 4.0, Terminal-Bench 4.1, Terminal-Bench 2.0, Aider Polyglot and SWE-bench Lite for each model in turn.
 
-Runs use native tool calling and are labelled `native-tools`. To rerun the original text mode for comparison, set `KEEL_ADAPTER=text`, and the run is labelled `baseline`. `KEEL_MAX_STEPS` changes the 200-reply limit.
+Runs use every harness feature and are labelled `native-tools`. To measure one feature, switch it off with `KEEL_FEATURES`, which takes the same list as [`FEATURES`](../how-it-works/index.md#switching-features-off). `KEEL_FEATURES=-streaming` is labelled `native-tools-no-streaming`, and `KEEL_FEATURES=-native_tools` reruns the original text mode, labelled `baseline`. The manifest records every feature. `KEEL_MAX_STEPS` changes the 200-reply limit. Runs on Ollama tell Keel the window is 32,768 tokens, Ollama's own size here; set `CONTEXT_WINDOW` to change it for any model. The manifest records it.
 
-Each model gets its own folder, `runs/<trial>/<run>/`, with a `manifest.json` that records the commit, the machine and the exact tasks, next to the results for every benchmark. That makes models easy to compare side by side. The trial is `native-tools` by default and `text-and-bash` with `KEEL_ADAPTER=text`; set `TRIAL` to start a new one. Set `EFFORT`, for example `EFFORT=max`, to run at a given reasoning effort: the manifest and the scoreboard record it, and the folder gets an `-<effort>` suffix unless you set `RUN`.
+Each model gets its own folder, `runs/<trial>/<run>/`, with a `manifest.json` that records the commit, the machine and the exact tasks, next to the results for every benchmark. That makes models easy to compare side by side. The trial is `native-tools` by default and `text-and-bash` with `KEEL_FEATURES=-native_tools`; set `TRIAL` to start a new one. Set `EFFORT`, for example `EFFORT=max`, to run at a given reasoning effort: the manifest and the scoreboard record it, and the folder gets an `-<effort>` suffix unless you set `RUN`.
 
 At the end of a run, `bench/baseline.sh` runs `bench/summarize.py`, which reads every folder under `runs/` and rewrites `runs/results.json` (every task's outcome and the reason it failed), `runs/scoreboard.md`, `runs/failures.md`, `runs/usage.md` and the charts on the [Benchmarks](index.md) page. Commit them with the run, and the docs site picks them up on the next build.
 
@@ -106,5 +106,5 @@ Each task starts from a clean copy of its project, so runs can't affect each oth
 ## Tips
 
 - Set Ollama's `OLLAMA_NUM_PARALLEL` to the same number as `-n`, so it can serve that many tasks at once.
-- Commit your changes before each run. Keel uploads the current `agent.ts` for every task, so the commit hash tells you exactly which version produced a score.
+- Commit your changes before each run. Keel uploads the current harness files for every task, so the commit hash tells you exactly which version produced a score.
 - SWE-bench images are built for x86. On an Apple silicon Mac, set `DOCKER_DEFAULT_PLATFORM=linux/amd64` as shown above.

@@ -5,9 +5,13 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -16,5 +20,46 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
-      - run: npm test
-      - run: python3 -m unittest discover -s bench -p "test_*.py"
+      - name: Unit tests and grader contracts
+        run: npm run test:unit
+      - name: Integration and feature interactions
+        run: npm run test:integration
+      - name: Deterministic trajectory replay
+        run: npm run test:replay
+      - name: Fault injection
+        run: npm run test:faults
+      - name: Benchmark adapter tests
+        run: python3 -m unittest discover -s bench -p "test_*.py"
+
+  evaluation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: E0 deterministic mechanics
+        run: npm run eval:e0 -- --out traces/ci/e0 --baseline eval/baselines/e0.json
+      - name: E1 scripted behavioral contracts
+        if: ${{ !cancelled() }}
+        run: npm run eval:e1 -- --out traces/ci/e1 --baseline eval/baselines/e1.json
+      - name: Coding features and behavioral contracts
+        if: ${{ !cancelled() }}
+        run: npm run eval:coding -- --out traces/ci/coding --baseline eval/baselines/coding.json
+      - name: Publish review summary and trace viewer
+        if: ${{ !cancelled() }}
+        run: |
+          for report in traces/ci/*/report.md traces/ci/*/comparison.md; do
+            if test -f "$report"; then cat "$report" >> "$GITHUB_STEP_SUMMARY"; fi
+          done
+          npm run traces -- traces/ci
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: keel-offline-evaluations
+          path: |
+            traces/ci/
+            traces/index.html
+          if-no-files-found: error
+          retention-days: 14

@@ -5,6 +5,8 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
+import { nativeAdapter } from "../features/native-tools.ts";
+import { textAdapter } from "../text-mode.ts";
 
 type WireMessage = { role: string; content: string | null; tool_call_id?: string; reasoning?: string; reasoning_details?: unknown };
 type Wire = { messages: WireMessage[]; stream?: boolean; stream_options?: unknown };
@@ -70,7 +72,7 @@ function run(replies: Reply[], native = false) {
   requests = [];
   logged = [];
   fs.rmSync(usageFile, { force: true });
-  return keel.agent(native ? keel.nativeAdapter("fake") : keel.textAdapter("fake"), "the task");
+  return keel.agent(native ? nativeAdapter("fake") : textAdapter("fake"), "the task");
 }
 
 describe("streaming", () => {
@@ -194,6 +196,10 @@ describe("usage", () => {
       output_tokens: 30,
       cache_read_tokens: 160,
       cache_write_tokens: 40,
+      trims: 0,
+      compactions: 0,
+      context_window: 128000,
+      window_source: "default",
     });
   });
 
@@ -205,6 +211,10 @@ describe("usage", () => {
       output_tokens: 0,
       cache_read_tokens: 0,
       cache_write_tokens: 0,
+      trims: 0,
+      compactions: 0,
+      context_window: 128000,
+      window_source: "default",
     });
   });
 

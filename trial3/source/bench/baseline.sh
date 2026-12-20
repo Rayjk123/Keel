@@ -6,14 +6,15 @@ export PATH="$HOME/.local/bin:$PATH"
 export PYTHONPATH="$PWD/bench"
 MODELS="${MODELS:?list one or more models, e.g. ollama/qwen3-coder:30b}"
 WORKERS="${WORKERS:-2}"
-KEEL_ADAPTER="${KEEL_ADAPTER:-native}"
-if [ "$KEEL_ADAPTER" = text ]; then HARNESS="${HARNESS:-baseline}"; TRIAL="${TRIAL:-text-and-bash}"; else HARNESS="${HARNESS:-native-tools}"; TRIAL="${TRIAL:-native-tools}"; fi
+KEEL_FEATURES="${KEEL_FEATURES:-}"
 export KEEL_EFFORT="${EFFORT:-}"
 MIN_FREE_GB="${MIN_FREE_GB:-15}"
 if [ -z "${BENCH_PYTHON:-}" ]; then
   if [ -x bench/.venv/bin/python ]; then BENCH_PYTHON=bench/.venv/bin/python; else BENCH_PYTHON=python3; fi
 fi
-export WORKERS HARNESS KEEL_ADAPTER TRIAL
+HARNESS="${HARNESS:-$("$BENCH_PYTHON" bench/features.py harness "$KEEL_FEATURES")}" || exit 1
+TRIAL="${TRIAL:-$("$BENCH_PYTHON" bench/features.py trial "$KEEL_FEATURES")}" || exit 1
+export WORKERS HARNESS KEEL_FEATURES TRIAL
 
 DOCKER_ROOT="$(docker info --format '{{.DockerRootDir}}' 2>/dev/null)"
 [ -d "$DOCKER_ROOT" ] || DOCKER_ROOT=/

@@ -1,0 +1,158 @@
+import { Submitted } from "./trajectory.ts";
+import { command as launch, type Output } from "./subprocess.ts";
+import { session, Session } from "./reliability.ts";
+import { trace, stop } from "./observability.ts";
+// Text mode, the original harness: the model writes one fenced bash block per reply, and finishes by echoing a completion command.
+import { spawnSync } from "node:child_process";
+import { managedChat } from "./features/context-management.ts";
+import type { Features } from "./features/index.ts";
+import { cutOffNote } from "./features/cut-off-retry.ts";
+import { reasoningOf, reasoningParts, type Reasoning } from "./features/reasoning-replay.ts";
+import {
+  say,
+  textOf,
+  toolCallsOf,
+  type Adapter,
+  type Message,
+  type Part,
+  type ToolCallPart,
+} from "./messages.ts";
+import type { Usage } from "./model.ts";
+import { DONE, NO_COMMAND, TEXT_SYSTEM } from "./prompts.ts";
+
+type ChatMessage = { role: "system" | "user" | "assistant"; content: string | null } & Reasoning;
+
+const COMMAND_BLOCK = /```bash\s*\n([\s\S]*?)\n```/g;
+const MAX_CONSECUTIVE_NO_COMMAND = 3;
+const MAX_OUTPUT_CHARS = 10_000;
+
+export function textAdapter(model: string): Adapter {
+  const PROVIDER = "text-fenced";
+  let nextCallId = 0;
+  return {
+    model,
+    loop: textLoop,
+    toWire(messages) {
+      const wire: ChatMessage[] = messages.map((m) => {
+        if (m.role === "tool") {
+          const outputs = m.parts.flatMap((p) => (p.type === "tool_result" ? [p.output] : []));
+          return { role: "user", content: outputs.join("\n") };
+        }
+        const blocks = toolCallsOf(m.parts).map(
+          (c) => "```bash\n" + (c.args as { command: string }).command + "\n```",
+        );
+        return {
+          role: m.role,
+          content: [textOf(m.parts), ...blocks].filter(Boolean).join("\n\n"),
+          ...reasoningOf(m.parts),
+        };
+      });
+      return { model, messages: wire };
+    },
+
+    fromWire(response) {
+      const choice = (response as { choices: { message: ChatMessage; finish_reason?: string }[] }).choices[0];
+      const msg = choice.message;
+      const content = msg.content ?? "";
+      const commands = [...content.matchAll(COMMAND_BLOCK)].map((match) => match[1]);
+      const text = content.replace(COMMAND_BLOCK, "").trim();
+      const parts = reasoningParts(msg);
+      if (text) parts.push({ type: "text", text });
+      if (commands.length === 1) {
+        parts.push({
+          type: "tool_call",
+          id: `text_call_${nextCallId++}`,
+          name: "bash",
+          args: { command: commands[0] },
+        });
+      }
+      return { role: "assistant", parts, provider: PROVIDER, raw: msg, finish: choice.finish_reason };
+    },
+  };
+}
+
+export function runBash(command: string): string {
+  console.error(`$ ${command}`);
+  const r = spawnSync("bash", ["-c", command], {
+    encoding: "utf8",
+    timeout: 120_000,
+    maxBuffer: 50 * 1024 * 1024,
+  });
+  return bashOutput(r);
+}
+function bashOutput(r: Output) {
+  const [firstLine, ...rest] = (r.stdout ?? "").split("\n");
+  if (!r.error && r.status === 0 && firstLine.trim() === DONE) throw new Submitted(rest.join("\n").trim());
+  const out = r.error ? `error: ${r.error.message}` : `exit=${r.status}\n${r.stdout}${r.stderr}`;
+  return out.slice(-MAX_OUTPUT_CHARS);
+}
+
+async function runTextTool(call: ToolCallPart, signal?: AbortSignal): Promise<Part> {
+  const result = (output: string, isError = false): Part => ({
+    type: "tool_result",
+    callId: call.id,
+    output,
+    isError,
+  });
+  if (call.name !== "bash") return result(`error: unknown tool ${call.name}`, true);
+  const command = (call.args as { command?: unknown } | null)?.command;
+  if (typeof command !== "string") return result('error: expected arguments {"command": "<string>"}', true);
+  console.error("$ " + command);
+  return result(bashOutput(await launch(["bash", "-c", command], 120000, signal)));
+}
+
+export async function textLoop(
+  adapter: Adapter,
+  task: string,
+  maxSteps: number,
+  usage: Usage,
+  features: Features,
+): Promise<string> {
+  const run = session(usage) ?? new Session(usage, features, {}, task, "custom");
+  const messages: Message[] = run.restored?.messages ?? [say("system", TEXT_SYSTEM), say("user", task)];
+  const next = managedChat(features);
+  const rec = trace(usage);
+  let noCommandStreak = run.restored?.streak ?? 0;
+  for (let step = run.restored?.step ?? 0; step < maxSteps; step++) {
+    try {
+      run.save({ messages, step, streak: noCommandStreak });
+      run.check();
+      if (rec) rec.step = step + 1;
+      const msg = await next(adapter, messages, usage);
+      const cutOff = cutOffNote(msg, features);
+      if (cutOff) {
+        messages.push(cutOff);
+        continue;
+      }
+      const calls = toolCallsOf(msg.parts);
+      if (calls.length) {
+        noCommandStreak = 0;
+        messages.push(msg);
+        const parts = await run.batch(calls, messages, (c) => runTextTool(c, run.signal));
+        run.coding.state.reviewed = false;
+        messages.push({ role: "tool", parts });
+        try {
+          run.observe(calls, parts);
+        } finally {
+          run.save({ messages, step: step + 1, streak: noCommandStreak });
+        }
+        continue;
+      }
+      if (++noCommandStreak >= MAX_CONSECUTIVE_NO_COMMAND)
+        return stop(usage, "no_command", `stopped: no command in ${noCommandStreak} consecutive replies`);
+      messages.push(say("user", NO_COMMAND));
+    } catch (e) {
+      if (!(e instanceof Submitted)) throw e;
+      const answer = e.summary || textOf(messages[messages.length - 1].parts);
+      if (run.coding.policies.self_review && !run.coding.state.reviewed) {
+        run.coding.state.reviewed = true;
+        messages.push(say("user", run.coding.confirmation! + " Submit again when done."));
+        continue;
+      }
+      if (await run.coding.finish(messages)) return answer;
+      run.coding.state.reviewed = false;
+    }
+  }
+  run.save({ messages, step: maxSteps, streak: noCommandStreak });
+  return stop(usage, "step_limit", "stopped: step limit reached");
+}

@@ -5,6 +5,8 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
+import { nativeAdapter } from "../features/native-tools.ts";
+import { textAdapter } from "../text-mode.ts";
 
 type WireCall = { id: string; type: string; function: { name: string; arguments: string } };
 type WireMessage = {
@@ -79,7 +81,7 @@ const end = (text: string): Reply[] => [finish(text), finish(text)];
 function run(replies: Reply[], maxSteps?: number) {
   script = [...replies];
   requests = [];
-  return keel.agent(keel.nativeAdapter("fake"), "the task", maxSteps);
+  return keel.agent(nativeAdapter("fake"), "the task", maxSteps);
 }
 
 const toolMessages = (n: number) => requests[n].messages.filter((m) => m.role === "tool");
@@ -335,25 +337,12 @@ describe("model errors", () => {
   test("the text adapter stops cleanly too", async () => {
     script = [{ status: 400 }];
     requests = [];
-    assert.match(await keel.agent(keel.textAdapter("fake"), "task"), /^stopped: the model request failed: 400/);
-  });
-});
-
-describe("adapterFor", () => {
-  test("defaults to native tool calling", () => {
-    assert.equal(keel.adapterFor(undefined, "m").native, true);
-    assert.equal(keel.adapterFor("", "m").native, true);
-    assert.equal(keel.adapterFor("native", "m").native, true);
-  });
-
-  test("picks the text adapter on request and rejects anything else", () => {
-    assert.equal(keel.adapterFor("text", "m").native, false);
-    assert.throws(() => keel.adapterFor("xml", "m"), /ADAPTER must be/);
+    assert.match(await keel.agent(textAdapter("fake"), "task"), /^stopped: the model request failed: 400/);
   });
 });
 
 describe("nativeAdapter.fromWire", () => {
-  const parse = (message: Reply) => keel.nativeAdapter("m").fromWire({ choices: [{ message }] });
+  const parse = (message: Reply) => nativeAdapter("m").fromWire({ choices: [{ message }] });
 
   test("turns tool calls into tool_call parts with parsed arguments", () => {
     const msg = parse({ content: "Plan.", tool_calls: [call("read", { path: "a" }, "1")] });

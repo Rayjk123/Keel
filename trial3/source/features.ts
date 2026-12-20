@@ -1,0 +1,36 @@
+// Harness features that switch on and off one at a time, so each one can be benchmarked on its own.
+export const FEATURES = {
+  native_tools: "call bash, read, write, edit and patch as native tools, instead of one fenced bash block per reply",
+  streaming: "stream every reply, so a request fails only when the connection goes quiet",
+  reasoning_replay: "send the model's reasoning back with its reply on every later turn",
+  cut_off_retry: "tell the model when a reply hits the output limit, instead of acting on it",
+} as const;
+
+export type Feature = keyof typeof FEATURES;
+export type Features = Record<Feature, boolean>;
+
+const NAMES = Object.keys(FEATURES) as Feature[];
+const every = (on: boolean) => Object.fromEntries(NAMES.map((n) => [n, on])) as Features;
+
+export const ALL: Features = every(true);
+
+export function parseFeatures(spec = ""): Features {
+  const features = every(true);
+  for (const token of spec.split(/[\s,]+/).filter(Boolean)) {
+    if (token === "all" || token === "none") {
+      Object.assign(features, every(token === "all"));
+      continue;
+    }
+    const name = token.replace(/^[+-]/, "");
+    if (!NAMES.includes(name as Feature)) {
+      throw new Error(`FEATURES: unknown feature "${name}". Use all, none, or +name / -name with: ${NAMES.join(", ")}`);
+    }
+    features[name as Feature] = !token.startsWith("-");
+  }
+  return features;
+}
+
+export function describeFeatures(features: Features): string {
+  const off = NAMES.filter((n) => !features[n]);
+  return off.length ? `features: all on except ${off.join(", ")}` : "features: all on";
+}

@@ -31,13 +31,14 @@ The next port isn't chosen yet. When it is, it gets its own row here and its own
 
 ## Destination 1: One-file agent
 
-The first destination was the smallest agent I could build that still does real work. It takes a task in plain English, then works on it the way a developer would: it looks around, runs commands, reads the output, and keeps going until the job is done. The whole agent is one TypeScript file, `agent.ts`, with no SDK and no dependencies.
+The first destination was the smallest agent I could build that still does real work. It takes a task in plain English, then works on it the way a developer would: it looks around, runs commands, reads the output, and keeps going until the job is done. It's a handful of small TypeScript files, started from `agent.ts`, with no SDK and no dependencies.
 
-- **Small.** Two files you can read in one sitting: the loop in `agent.ts` and the tools in `tools.ts`. Nothing hidden behind layers.
+- **Code map.** Start with `agent.ts`, then follow the prompts in `prompts.ts`, the tools in `tools.ts` and the run controls in `reliability.ts`.
 - **Real tools.** `bash`, `read`, `write`, `edit` and `patch`, called through native tool calling, with forgiving edits and Codex-style multi-file patches.
 - **Zero dependencies.** It uses Node's built-in `fetch` and nothing else.
 - **Works with any model.** It speaks the standard OpenAI-style chat API, so it runs on local models through Ollama, on hosted APIs, or on AWS Bedrock.
 - **Benchmark-ready.** It runs on Terminal-Bench, Aider Polyglot and SWE-bench, so every change gets a score.
+- **Every feature switches off.** Native tools, streaming, reasoning replay and the rest each turn off on their own, so you can measure exactly what each one is worth.
 
 ### Try it
 
@@ -55,9 +56,50 @@ Keel works in the folder you run it from, so try it in a scratch directory first
 | `BASE_URL` | `http://localhost:8000/v1` | The chat API to call |
 | `MODEL` | required | The model name |
 | `API_KEY` | `none` | Bearer token, if your API needs one |
-| `ADAPTER` | `native` | `native` for tool calling, or `text` for one fenced bash block per reply |
+| `FEATURES` | all on | Features to switch, in order: `-streaming` turns one off, `none,+native_tools` starts from nothing. `--disable-features streaming` does the same on the command line. See `features/` |
 | `MAX_STEPS` | `200` | Model replies allowed per task |
 | `EFFORT` | unset | Reasoning effort, sent as `reasoning_effort`, for example `low`, `high` or `max` |
+| `CONTEXT_WINDOW` | automatic | Override the context window in tokens. On port 11434 Keel looks up the loaded model in Ollama's `/api/ps`, falls back to 4,096 and checks again after the first reply. Other endpoints default to 128,000. |
+| `USAGE_FILE` | unset | Save request counts, token totals and context events as JSON. |
+
+### Coding features
+
+[Configure and evaluate eight opt-in features](CODING.md) for scoped instructions, planning, repository mapping, search, working memory, Git, test feedback and self-review.
+
+### Model profiles
+
+Use a starter profile for local Ollama or try the offline fixture without a model.
+
+```sh
+node agent.ts --config profiles/qwen.json "List the top-level files"
+node agent.ts --config profiles/devstral.json --disable-features streaming "Explain README.md"
+node agent.ts --replay fixtures/retry.json
+```
+
+See [profiles and reliability](RELIABILITY.md) for GPT-OSS, switch precedence, verification, limits and recovery. Only load trusted profiles. They can select a destination for requests and execute a verifier.
+
+[Model control experiments](MODEL-CONTROL.md) cover opt-in observation editing, resource feedback and paired tool discovery trials. Try the offline example with `node agent.ts --replay fixtures/control.json`.
+
+### Explore an agent run
+
+With a model configured, record a task and open the resulting `traces/index.html` in a browser.
+
+```sh
+TRACE=metrics TASK_ID=parser-01 EXPERIMENT_ID=baseline node agent.ts "Run the parser tests"
+npm run traces
+```
+
+Use **Import traces** to read additional run folders locally. Press `/` to search. Select a context bar to inspect the intervention at that step. The **Features** tab shows which switches were on and which actions occurred. A completed run may still be wrong. See [trace recording and analysis](OBSERVABILITY.md) for capture levels, verification and comparisons.
+
+### What does context management buy us?
+
+Run the same task in fresh directories with the same model and window. Compare `FEATURES=all` with `FEATURES=-context_management`. This switch controls the whole policy. With it off, Keel passes the full history to the provider, which may truncate or reject it. Set the provider's own window separately. A smaller Keel window alone simulates pressure.
+
+With it on, Keel estimates the formatted messages and tool definitions, then adjusts using reported prompt tokens. At 50% and 75% it tries to trim to 40% and 65%, protecting the latest three exchanges. Above 85%, or after a partial second trim, it asks for a tool-free summary. It keeps the original task, the latest exchange and a small sample of paths, identifiers and result lines. This heuristic can miss facts. Check exact answers as well as task completion.
+
+Keel reserves 10% of the window (up to 4,096 tokens) for replies. Under pressure it can clip even recent results, keeping both ends. It retries a context rejection once if it can shrink the request. These estimates cannot prevent silent provider truncation.
+
+Compare `trims`, `emergency_trims`, `compactions`, `failed_compactions` and `overflow_retries`. Missing event counters mean zero. The `summary_requests`, `summary_input_tokens` and `summary_output_tokens` counts are included in the overall totals. Record `context_window` and `window_source` alongside your results. A single comparison measures the combined policy, not the effect of each individual stage.
 
 ### Run it on a benchmark
 
@@ -101,6 +143,10 @@ The docs site has the full write-up of this destination:
 - [Benchmarks](https://keeljourney.dev/destinations/one-file-agent/benchmarks/): the scoreboard for every run.
 - [Running the benchmarks](https://keeljourney.dev/destinations/one-file-agent/benchmarks/running/): Terminal-Bench, Aider Polyglot, SWE-bench Verified and Lite.
 
+## Evaluate Keel
+
+Run `npm run eval` for 10 E0 mechanics checks and 65 scripted E1 trials. The [evaluation guide](eval/README.md) covers the 12 behavioral tasks, opt-in local Ollama trials, saved grades and trace comparisons. CI [compares both tiers against saved baselines](eval/README.md#compare-against-a-baseline) and reports per-task changes in pass counts and resource use. External benchmark scores remain under `bench/` and `runs/`.
+
 ## Develop
 
 ```
@@ -110,14 +156,20 @@ npm test
 python3 -m unittest discover -s bench -p "test_*.py"
 ```
 
-The TypeScript tests run the real agent loop against a scripted fake model, so they finish in under a second and need no model or network.
+The tests require no model credentials or remote provider. Integration tests use local loopback servers.
 
 ## What's inside
 
 ```
-agent.ts                the agent loop and its adapters
+agent.ts                the entry point: reads the task and switches, picks a mode, runs it
+prompts.ts              everything Keel says to the model
+model.ts                one request to the model, with retries and token counts
+messages.ts             the message and adapter types every file shares
+text-mode.ts            the original harness: one fenced bash block per reply
 tools.ts                bash, read, write, edit and patch
-test/                   tests for the loop, adapters, tools and Bedrock proxy
+features/               feature registry, adapters and context management
+test/                   tests for the loop, adapters, tools, features and Bedrock proxy
+eval/                   scripted mechanics and behavioral probes with independent grading
 bench/keel_agent.py     plugs the agent into Harbor for benchmarking
 bench/swebench_lite.py  runs and grades SWE-bench Lite
 bench/setup.sh          readies a new machine for benchmarking

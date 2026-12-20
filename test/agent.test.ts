@@ -2,6 +2,7 @@ import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
+import { runBash, textAdapter } from "../text-mode.ts";
 
 type WireMessage = { role: string; content: string; reasoning?: string; reasoning_details?: unknown };
 type Wire = { model: string; messages: WireMessage[]; reasoning_effort?: string };
@@ -44,7 +45,7 @@ function run(replies: Reply[], maxSteps?: number) {
   script = [...replies];
   requests = [];
   connections = [];
-  return keel.agent(keel.textAdapter("fake"), "the task", maxSteps);
+  return keel.agent(textAdapter("fake"), "the task", maxSteps);
 }
 
 const lastWire = (n: number) => requests[n].messages[requests[n].messages.length - 1];
@@ -200,7 +201,7 @@ describe("connection", () => {
 
 describe("textAdapter.fromWire", () => {
   const parse = (content: string) =>
-    keel.textAdapter("m").fromWire({ choices: [{ message: { role: "assistant", content } }] });
+    textAdapter("m").fromWire({ choices: [{ message: { role: "assistant", content } }] });
 
   test("one bash block becomes one tool call and is stripped from the text", () => {
     const msg = parse("Look around.\n\n```bash\nls -la\n```");
@@ -221,16 +222,16 @@ describe("textAdapter.fromWire", () => {
 
 describe("runBash", () => {
   test("reports the exit code and combines stdout and stderr", () => {
-    assert.equal(keel.runBash("echo out; echo err >&2; exit 3"), "exit=3\nout\nerr\n");
+    assert.equal(runBash("echo out; echo err >&2; exit 3"), "exit=3\nout\nerr\n");
   });
 
   test("keeps only the last 10000 characters of long output", () => {
-    const out = keel.runBash("head -c 20000 /dev/zero | tr '\\0' x");
+    const out = runBash("head -c 20000 /dev/zero | tr '\\0' x");
     assert.equal(out.length, 10_000);
   });
 
   test("each command runs in a fresh shell", () => {
-    keel.runBash("export KEEL_TEST_VAR=1");
-    assert.equal(keel.runBash('echo "[$KEEL_TEST_VAR]"'), "exit=0\n[]\n");
+    runBash("export KEEL_TEST_VAR=1");
+    assert.equal(runBash('echo "[$KEEL_TEST_VAR]"'), "exit=0\n[]\n");
   });
 });

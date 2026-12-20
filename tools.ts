@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { command, type Output } from "./subprocess.ts";
 // The native tools: bash, read, write, edit and patch, each a plain function from arguments to text.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -58,7 +60,11 @@ export function clip(text: string, max = MAX_OUTPUT_CHARS): string {
 
 const resolve = (p: string) => path.resolve(process.cwd(), p);
 
-const seen = new Map<string, string>();
+// Reading a file in one agent must never authorize another agent to edit it.
+const fileState = new AsyncLocalStorage<Map<string, string>>();
+const direct = new Map<string, string>();
+const seen = () => fileState.getStore() ?? direct;
+export const withFileState = <T>(run:()=>T) => fileState.run(new Map(),run);
 const fingerprint = (content: string | Buffer) => createHash("sha256").update(content).digest("hex");
 function identity(p: string): string {
   const full = resolve(p);
@@ -68,11 +74,12 @@ function identity(p: string): string {
     return full;
   }
 }
-const remember = (p: string, content: string) => seen.set(identity(p), fingerprint(content));
+const remember = (p: string, content: string) => seen().set(identity(p), fingerprint(content));
 
 export function forgetFiles(): void {
-  seen.clear();
+  seen().clear();
 }
+
 
 function readText(p: string): string {
   const full = resolve(p);
@@ -103,6 +110,10 @@ export function shell(command: string, timeoutS = DEFAULT_TIMEOUT_S): string {
     timeout: Math.min(Math.max(timeoutS, 1), MAX_TIMEOUT_S) * 1000,
     maxBuffer: 50 * 1024 * 1024,
   });
+  return shellOutput(r, timeoutS);
+}
+
+function shellOutput(r: Output, timeoutS: number) {
   const output = `${r.stdout ?? ""}${r.stderr ?? ""}`;
   if (r.error && (r.error as NodeJS.ErrnoException).code === "ETIMEDOUT") {
     return clip(`${output}\n[timed out after ${timeoutS}s; the command was stopped]`);
@@ -135,7 +146,7 @@ export function readFile(p: string, offset = 1, limit = DEFAULT_READ_LINES): str
 function requireRead(p: string, action: string): void {
   const full = resolve(p);
   if (!fs.existsSync(full) || fs.statSync(full).isDirectory()) return;
-  const known = seen.get(identity(p));
+  const known = seen().get(identity(p));
   if (known === undefined) throw new ToolError(`${p}: read the file before you ${action} it`);
   if (known !== fingerprint(fs.readFileSync(full))) {
     throw new ToolError(`${p} has changed since you last read it. Read it again before you ${action} it.`);
@@ -551,5 +562,18 @@ export function runTool(name: string, args: unknown): { output: string; isError:
     if (e instanceof ToolError) return { output: `error: ${e.message}`, isError: true };
     const err = e as NodeJS.ErrnoException;
     return { output: `error: ${err.code ? `${err.code} ` : ""}${err.message}`, isError: true };
+  }
+}
+
+export async function asyncShell(args: unknown, signal?: AbortSignal) {
+  if (!args || typeof args !== "object" || Array.isArray(args)) return runTool("bash", args);
+  try {
+    const cmd = str(args as Args, "command", { allowEmpty: true })!;
+    const seconds = num(args as Args, "timeout") ?? DEFAULT_TIMEOUT_S;
+    const r = await command(["bash", "-c", cmd], Math.min(Math.max(seconds, 1), MAX_TIMEOUT_S) * 1000, signal);
+    return { output: shellOutput(r, seconds), isError: false };
+  } catch (e) {
+    if (e instanceof ToolError) return { output: "error: " + e.message, isError: true };
+    throw e;
   }
 }

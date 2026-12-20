@@ -1,0 +1,393 @@
+import { test, afterEach, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import {
+  readFileSync,
+  writeFileSync,
+  mkdtempSync,
+  mkdirSync,
+  symlinkSync,
+  rmSync,
+  existsSync,
+  readdirSync,
+} from "node:fs";
+import { execFileSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { configure, profile, type Options } from "../config.ts";
+import { execute, parseArgs } from "../agent.ts";
+import { nativeAdapter } from "../features/native-tools.ts";
+import { textAdapter } from "../text-mode.ts";
+import { ALL, parseFeatures } from "../features/index.ts";
+import { codingNames, type CodingName } from "../features/policies.ts";
+import { GitTools, workspace } from "../features/workspace.ts";
+import { Session } from "../reliability.ts";
+import { newUsage, payload } from "../model.ts";
+import { say } from "../messages.ts";
+
+const cwd = process.cwd(),
+  env = { ...process.env },
+  fetch = globalThis.fetch;
+let root: string;
+type Wire = { messages: { role: string; content: string }[]; tools: { function: { name: string } }[] };
+const requests: Wire[] = [];
+const call = (name: string, args: unknown = {}) => ({ function: { name, arguments: JSON.stringify(args) } });
+function serve(...script: unknown[]) {
+  requests.length = 0;
+  globalThis.fetch = async (_, init) => {
+    requests.push(JSON.parse(String(init?.body)));
+    const next = script.shift() ?? "done";
+    const message =
+      typeof next === "string" ? { content: next } : { tool_calls: Array.isArray(next) ? next : [next] };
+    return Response.json({
+      choices: [{ message, finish_reason: "stop" }],
+      usage: { prompt_tokens: 100, completion_tokens: 5 },
+    });
+  };
+}
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "keel-p0-"));
+  process.chdir(root);
+  Object.assign(process.env, { TRACE: "off", MODEL: "fake", CONTEXT_WINDOW: "32000", RETRY_DELAY_MS: "0" });
+  delete process.env.USAGE_FILE;
+  serve();
+});
+afterEach(() => {
+  process.chdir(cwd);
+  rmSync(root, { recursive: true, force: true });
+  globalThis.fetch = fetch;
+  process.env = { ...env };
+});
+const run = (names: string, opts: Options = {}, steps = 12) =>
+  execute(nativeAdapter("fake"), "task", steps, parseFeatures(names), opts);
+const last = (n: number) => requests[n].messages.at(-1)!.content;
+const tools = (n: number) => requests[n].tools.map((t) => t.function.name);
+const argv = (s: string) => [process.execPath, "-e", s];
+function git(...args: string[]) {
+  return execFileSync("git", args, { encoding: "utf8" });
+}
+test("sparse coding flags preserve defaults and ordered overrides", () => {
+  const cfg = {
+    features: {
+      planning: { control: "harness" },
+      working_memory: true,
+      git: { control: "model", allowUndo: true },
+      test_feedback: { control: "hybrid", maxRetries: 2 },
+    },
+    testCommand: ["true"],
+  };
+  writeFileSync("cfg", JSON.stringify(cfg));
+  const c = configure(["--config", "cfg", "--disable-features", "working_memory", "task"], {
+    FEATURES: "-git",
+  });
+  const flags = parseArgs(c.rest, c.features).features;
+  assert.equal(flags.git, false);
+  assert.equal(flags.working_memory, false);
+  assert.equal(flags.planning, true);
+  assert.equal(c.options.coding?.planning?.control, "harness");
+  assert.deepEqual(parseFeatures("+git,none,all"), ALL);
+  for (const bad of [
+    { planning: { control: "oops" } },
+    { git: { control: "model", allowUndo: 1 } },
+    { test_feedback: { control: "hybrid", maxRetries: 6 } },
+    { self_review: { control: "off", unknown: 1 } },
+  ])
+    assert.throws(() => profile({ features: bad }));
+  assert.throws(() => profile({ testCommand: "echo bad" }));
+});
+test("all 256 coding masks expose only their selected tools", () => {
+  for (let i = 0; i < 256; i++) {
+    const names = codingNames.filter((_, j) => i & (1 << j));
+    const s = new Session(
+      newUsage(),
+      parseFeatures(names.join(",")),
+      { testCommand: ["true"] },
+      "task",
+      "mock",
+    );
+    const actual = s.control
+      .schemas()
+      .map((t) => t.name)
+      .filter((n) => codingNames.includes(n as CodingName));
+    assert.deepEqual(actual.sort(), names.filter((n) => !["test_feedback", "self_review"].includes(n)).sort());
+  }
+});
+test("scope and map exclude ignored, hidden and symlink files", async () => {
+  git("init", "-q");
+  mkdirSync("src");
+  mkdirSync("else");
+  writeFileSync(".gitignore", "ignored.ts\n");
+  writeFileSync("ignored.ts", "hidden");
+  writeFileSync("AGENTS.md", "root rule");
+  writeFileSync("src/AGENTS.md", "nested rule");
+  writeFileSync("else/AGENTS.md", "unrelated");
+  writeFileSync(".env", "secret");
+  symlinkSync(".env", "alias");
+  const rules = await workspace("instructions", { path: "src/new.ts" });
+  assert.ok(rules.indexOf("root rule") < rules.indexOf("nested rule"));
+  assert.doesNotMatch(rules, /unrelated/);
+  const map = await workspace("repository_map", {});
+  assert.match(map, /AGENTS/);
+  assert.doesNotMatch(map, /ignored.ts|alias|\.env/);
+  await run("instructions,repository_map", { coding: { repository_map: { control: "harness" } } });
+  assert.match(requests[0].messages[1].content, /root rule/);
+  assert.match(requests[0].messages[1].content, /repository_map/);
+  assert.doesNotMatch(requests[0].messages[0].content, /root rule/);
+});
+test("all search modes, scope bounds and no file editing grant", async () => {
+  mkdirSync("src");
+  writeFileSync("src/code.ts", "const x = 1;\nfunction lookup() {}\nlookup();\nlookupOther();\n");
+  assert.match(await workspace("code_search", { query: "**/*.ts", mode: "glob" }), /code.ts/);
+  assert.match(await workspace("code_search", { query: "lookup", mode: "symbol" }), /code.ts:2:/);
+  assert.equal((await workspace("code_search", { query: "lookup", mode: "references" })).split("\n").length, 2);
+  await assert.rejects(workspace("code_search", { query: "x", path: "../" }));
+  serve(call("code_search", { query: "function" }), call("write", { path: "src/code.ts", content: "bad" }));
+  await run("code_search");
+  assert.match(last(2), /read the file/);
+});
+test("progressive exposure enforces the prior load boundary", async () => {
+  serve(
+    [call("keel", { action: "load", tool: "planning" }), call("planning", { action: "list" })],
+    call("planning", { action: "list" }),
+  );
+  await run("planning", { tools: { exposure: "progressive" } });
+  assert.ok(!tools(0).includes("planning"));
+  assert.ok(tools(1).includes("planning"));
+  assert.match(last(1), /Unavailable/);
+  assert.equal(last(2), "[]");
+});
+const plan = call("planning", { action: "set", steps: [{ title: "first" }, { title: "second", after: [1] }] });
+const complete = (id: number) => call("planning", { action: "complete", id });
+test("required plans block work, dependency violations and premature completion", async () => {
+  serve(
+    call("write", { path: "bad", content: "bad" }),
+    plan,
+    complete(2),
+    "done",
+    "done",
+    complete(1),
+    complete(2),
+  );
+  const r = await run("planning", { coding: { planning: { control: "harness" } } });
+  assert.ok(!existsSync("bad"));
+  assert.equal(r.termination, "model_finished");
+  assert.match(last(3), /prerequisites/);
+  assert.match(last(5), /Finish the plan/);
+});
+test("memory and plan persist through checkpoint and clear between runs", async () => {
+  serve(plan, call("working_memory", { action: "set", key: "project", value: "FROST" }));
+  await run("planning,working_memory", { checkpoint: "checkpoint" }, 2);
+  serve(call("working_memory", { action: "get", key: "project" }));
+  await run("planning,working_memory", { resume: "checkpoint" });
+  assert.match(last(1), /FROST/);
+  assert.match(requests[0].messages[1].content, /first/);
+  serve(call("working_memory", { action: "get", key: "project" }));
+  await run("working_memory");
+  assert.match(last(1), /Unknown key/);
+});
+test("compacted history still receives session state and summary requests stay tool-free", async () => {
+  const u = newUsage(),
+    f = parseFeatures("working_memory,planning");
+  const s = new Session(u, f, {}, "task", "mock");
+  s.coding.state.memory = [["goal", "PERSIST"]];
+  s.coding.state.steps = [{ title: "CHECK", done: false, after: [] }];
+  const history = [say("system", "s"), say("user", "task"), say("user", "summary")];
+  const wire = payload(nativeAdapter("mock"), history, f, "agent", u);
+  assert.match(JSON.stringify(wire.messages), /PERSIST/);
+  assert.match(JSON.stringify(wire.messages), /CHECK/);
+  assert.equal(payload(nativeAdapter("mock"), history, f, "summary", u).tools, undefined);
+});
+test("Git inspection and guarded undo preserve staged and dirty text", async () => {
+  git("init", "-q");
+  writeFileSync("f", "staged");
+  git("add", "f");
+  writeFileSync("f", "dirty");
+  const g = new GitTools();
+  assert.match(await g.run({ action: "status" }, false), /f/);
+  assert.match(await g.run({ action: "diff" }, false), /dirty/);
+  serve(
+    call("read", { path: "f" }),
+    call("write", { path: "f", content: "new" }),
+    call("git", { action: "undo", path: "f" }),
+  );
+  await run("git", { coding: { git: { control: "model", allowUndo: true } } });
+  assert.equal(readFileSync("f", "utf8"), "dirty");
+  assert.equal(git("show", ":f"), "staged");
+  const capture = g.capture("f")!;
+  writeFileSync("f", "mine");
+  capture();
+  writeFileSync("f", "outside");
+  await assert.rejects(g.run({ action: "undo", path: "f" }, true));
+  assert.equal(readFileSync("f", "utf8"), "outside");
+});
+test("feedback repairs before independent verification and never replays a command", async () => {
+  const testCommand = argv(
+    'require("fs").appendFileSync("count","x");if(!require("fs").existsSync("fixed")){console.log("NEEDS_REPAIR");process.exit(1)}',
+  );
+  serve("done", "confirm", call("write", { path: "fixed", content: "yes" }));
+  const r = await run("test_feedback", { testCommand, record: "record", verify: ["true"] });
+  assert.equal(r.verification, "passed");
+  assert.match(last(2), /NEEDS_REPAIR/);
+  assert.equal(readFileSync("count", "utf8"), "xx");
+  const replay = await run("test_feedback", { replay: "record", testCommand: argv("process.exit(9)") });
+  assert.equal(replay.termination, "model_finished");
+  assert.equal(readFileSync("count", "utf8"), "xx");
+});
+test("test failures have an independent retry bound and count against tools", async () => {
+  await assert.rejects(run("test_feedback"), /testCommand/);
+  const opts: Options = {
+    testCommand: ["false"],
+    coding: { test_feedback: { control: "harness", maxRetries: 1 } },
+  };
+  assert.equal((await run("test_feedback", opts)).termination, "tests_failed");
+  assert.equal((await run("test_feedback", { ...opts, limits: { tools: 1 } })).termination, "tool_limit");
+});
+test("review replaces existing confirmation and can cause revisions", async () => {
+  serve("proposal", call("write", { path: "fix", content: "ok" }), "revised", "verified");
+  const r = await run("self_review");
+  assert.match(last(1), /Review the proposed/);
+  assert.equal(r.output, "verified");
+  assert.equal(r.usage.steps, 4);
+});
+test("text mode can use memory through the intercepted CLI", async () => {
+  const block = (s: string) => "```bash\n" + s + "\n```";
+  serve(
+    block('keel working_memory {"action":"set","key":"x","value":"memo"}'),
+    block('keel working_memory {"action":"get","key":"x"}'),
+  );
+  await execute(textAdapter("fake"), "task", 3, parseFeatures("-native_tools,working_memory"));
+  assert.equal(last(2), "memo");
+});
+test("metrics omit sensitive data while recording feature activity", async () => {
+  process.env.TRACE = "metrics";
+  process.env.TRACE_DIR = join(root, "events");
+  serve(call("working_memory", { action: "set", key: "a", value: "PRIVATE" }));
+  await run("working_memory");
+  const log = readFileSync(join(root, "events", readdirSync("events")[0], "events.jsonl"), "utf8");
+  assert.match(log, /coding.action/);
+  assert.doesNotMatch(log, /PRIVATE/);
+});
+test("nested guidance is scoped, precedes a write and replays without touching the tree", async () => {
+  mkdirSync("child");
+  mkdirSync("sibling");
+  writeFileSync("AGENTS.md", "ROOT_RULE");
+  writeFileSync("child/AGENTS.md", "CHILD_RULE");
+  writeFileSync("sibling/AGENTS.md", "SIBLING_RULE");
+  const write = call("write", { path: "child/work", content: "abc" });
+  serve(write, write);
+  await run("instructions", { record: "tape" });
+  assert.doesNotMatch(requests[0].messages[1].content, /CHILD_RULE|SIBLING_RULE/);
+  assert.match(requests[1].messages[1].content, /CHILD_RULE/);
+  assert.doesNotMatch(requests[1].messages[1].content, /SIBLING_RULE/);
+  assert.match(last(1), /retry/);
+  writeFileSync("child/work", "external");
+  writeFileSync("child/AGENTS.md", "changed");
+  assert.equal((await run("instructions", { replay: "tape" })).termination, "model_finished");
+  assert.equal(readFileSync("child/work", "utf8"), "external");
+});
+test("policy drift on replay fails closed and distinct memory writes are progress", async () => {
+  const set = (value: string) => call("working_memory", { action: "set", key: "status", value });
+  serve(set("one"), set("two"));
+  const r = await run("working_memory", { record: "tape", staleSteps: 1 });
+  assert.equal(r.termination, "model_finished");
+  await assert.rejects(run("-working_memory", { replay: "tape" }), /policy changed/);
+  await assert.rejects(
+    run("working_memory", { replay: "tape", coding: { working_memory: { control: "harness" } } }),
+    /policy changed/,
+  );
+});
+test("a newer native creation invalidates an earlier undo snapshot", async () => {
+  writeFileSync("a", "before");
+  serve(
+    call("read", { path: "a" }),
+    call("write", { path: "a", content: "mine" }),
+    call("write", { path: "./b", content: "next" }),
+    call("git", { action: "undo", path: "a" }),
+  );
+  await run("git", { coding: { git: { control: "model", allowUndo: true } } });
+  assert.equal(readFileSync("a", "utf8"), "mine");
+  assert.match(last(4), /No matching/);
+});
+test("model-initiated tests use fixed argv and cannot be redirected by tool arguments", async () => {
+  const testCommand = argv('console.log("trusted")');
+  serve(call("test_feedback", { command: "bad" }), call("test_feedback"));
+  await run("test_feedback", { testCommand, coding: { test_feedback: { control: "model" } } });
+  assert.match(last(1), /Invalid arguments/);
+  assert.match(last(2), /trusted/);
+});
+test("a passing public test cannot replace the independent verifier", async () => {
+  const r = await run("test_feedback", { testCommand: ["true"], verify: ["false"] });
+  assert.equal(r.termination, "verification_failed");
+});
+test("Git ignored instructions stay out of the model context", async () => {
+  git("init", "-q");
+  mkdirSync("src");
+  writeFileSync(".gitignore", "src/AGENTS.md\n");
+  writeFileSync("AGENTS.md", "visible");
+  writeFileSync("src/AGENTS.md", "ignored");
+  const out = await workspace("instructions", { path: "src/index.ts" });
+  assert.match(out, /visible/);
+  assert.doesNotMatch(out, /ignored/);
+});
+test("instruction discovery rejects oversized patches before touching files", async () => {
+  for (const count of [9, 33]) {
+    const paths = Array.from({ length: count }, (_, i) => "d" + count + "-" + i);
+    for (const d of paths) {
+      mkdirSync(d);
+      writeFileSync(d + "/AGENTS.md", "rule");
+    }
+    serve(
+      call("patch", {
+        patch: ["*** Begin Patch", ...paths.map((d) => "*** Add File: " + d + "/x\n+x"), "*** End Patch"].join(
+          "\n",
+        ),
+      }),
+    );
+    assert.equal((await run("instructions")).termination, "instruction_limit");
+    assert.ok(paths.every((d) => !existsSync(d + "/x")));
+  }
+});
+test("recording stores the policy after an explicit enable override", async () => {
+  serve(call("planning", { action: "list" }));
+  await run("planning", { record: "tape", coding: { planning: { control: "off" } } });
+  assert.equal((await run("planning", { replay: "tape" })).termination, "model_finished");
+});
+test("a sibling feature does not expose disabled tools", async () => {
+  serve(call("git", { action: "status" }));
+  await run("planning");
+  assert.ok(!tools(0).includes("git"));
+  assert.match(last(1), /Unavailable|unknown tool/);
+});
+
+test("text review restarts after an intervening tool call", async () => {
+  const block = (s: string) => "```bash\n" + s + "\n```";
+  const submit = block("echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT");
+  serve(submit, block("echo checked"), submit, submit);
+  const r = await execute(textAdapter("fake"), "task", 6, parseFeatures("-native_tools,self_review"));
+  assert.equal(r.termination, "model_finished");
+  assert.match(last(3), /Review the proposed solution/);
+});
+test("the coding grader rejects a correct answer after a different memory lookup", async () => {
+  const { codingCases, probe } = await import("../eval/coding.ts");
+  const c = codingCases(1).find((c) => c.tier === "E1" && c.name === "working-memory")!;
+  const adapter = nativeAdapter("fake");
+  const grade = probe(c, adapter);
+  const events = ["set", "get"].flatMap((action, i) => {
+    adapter.fromWire({
+      choices: [
+        { message: { tool_calls: [call("working_memory", { action, key: "other", value: c.expected })] } },
+      ],
+    });
+    return [
+      { name: "coding.action", step: i + 1, data: { feature: "working_memory", action, error: false } },
+      { name: "tool.ended", step: i + 1, data: { tool: "working_memory", error: false } },
+    ];
+  });
+  adapter.toWire(
+    [{ role: "tool", parts: [{ type: "tool_result", callId: "x", output: c.expected! }] }],
+    [{ name: "working_memory", description: "memory", parameters: { type: "object", properties: {} } }],
+  );
+  assert.deepEqual(
+    grade({ events, reads: [], termination: c.termination, complete: true, output: c.expected! }),
+    ["wrong memory round trip"],
+  );
+});

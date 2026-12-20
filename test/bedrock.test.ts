@@ -1,7 +1,7 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { fromConverse, streamConverter, toConverse, type OpenAIRequest, type StreamEvent } from "../bedrock/convert.ts";
-import { readReply } from "../agent.ts";
+import { readReply } from "../features/streaming.ts";
 
 const req = (messages: OpenAIRequest["messages"], extra: Partial<OpenAIRequest> = {}): OpenAIRequest => ({
   model: "m",

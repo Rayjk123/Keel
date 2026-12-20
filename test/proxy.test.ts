@@ -4,6 +4,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 import { CLIENT_CONFIG, converseInput, effortFields, handler } from "../bedrock/proxy.mjs";
+import { nativeAdapter } from "../features/native-tools.ts";
 
 const request = (model: string, extra: object = {}) =>
   converseInput({ model, messages: [{ role: "user", content: "hi" }], ...extra });
@@ -204,7 +205,7 @@ describe("Keel through the proxy", () => {
   test("replays hidden reasoning with its signature on the next request", async () => {
     scripts = [tool, [text("Done."), ...stopped("end_turn")]];
     inputs = [];
-    assert.equal(await keel.agent(keel.nativeAdapter("us.anthropic.claude-haiku-5-5"), "task", 2), "stopped: step limit reached");
+    assert.equal(await keel.agent(nativeAdapter("us.anthropic.claude-haiku-5-5"), "task", 2), "stopped: step limit reached");
     assert.deepEqual((inputs[1].messages[1] as { content: unknown[] }).content, [
       { reasoningContent: { reasoningText: { text: "", signature: "sig" } } },
       { toolUse: { toolUseId: "t1", name: "bash", input: { command: "echo hi" } } },
@@ -214,7 +215,7 @@ describe("Keel through the proxy", () => {
   test("stops without a retry when the conversation overflows the context window", async () => {
     scripts = [[text("partial"), ...stopped("model_context_window_exceeded")]];
     inputs = [];
-    const result = await keel.agent(keel.nativeAdapter("us.anthropic.claude-haiku-5-5"), "task");
+    const result = await keel.agent(nativeAdapter("us.anthropic.claude-haiku-5-5"), "task");
     assert.match(result, /^stopped: the model request failed: 400 .*maximum context length of us\.anthropic\.claude-haiku-5-5/);
     assert.equal(inputs.length, 1);
   });

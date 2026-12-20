@@ -9,8 +9,8 @@ from harbor.agents.installed.node_install import nvm_node_install_snippet
 from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 
-ROOT = Path(__file__).resolve().parent.parent
-SOURCES = ("agent.ts", "tools.ts")
+from manifest import CONTEXT_FIELDS, ROOT, SOURCES
+
 REMOTE_DIR = "/tmp/keel"
 REMOTE_AGENT_PATH = f"{REMOTE_DIR}/agent.ts"
 DEFAULT_BASE_URL = "http://host.docker.internal:11434/v1"
@@ -35,9 +35,9 @@ class KeelAgent(BaseInstalledAgent):
 
     @override
     async def configure(self, environment: BaseEnvironment) -> None:
-        await self.exec_as_root(environment, command="mkdir -p /tmp/keel && chmod 777 /tmp/keel")
-        for name in SOURCES:
-            await environment.upload_file(ROOT / name, f"{REMOTE_DIR}/{name}")
+        await self.exec_as_root(environment, command="mkdir -p /tmp/keel/features && chmod -R 777 /tmp/keel")
+        for path in SOURCES:
+            await environment.upload_file(path, f"{REMOTE_DIR}/{path.relative_to(ROOT)}")
 
     @override
     def populate_context_post_run(self, context: AgentContext) -> None:
@@ -49,6 +49,7 @@ class KeelAgent(BaseInstalledAgent):
         context.n_cache_tokens = usage.get("cache_read_tokens")
         context.n_output_tokens = usage.get("output_tokens")
         context.metadata = {"steps": usage.get("steps"), "cache_write_tokens": usage.get("cache_write_tokens")}
+        context.metadata.update({key: usage[key] for key in CONTEXT_FIELDS if key in usage})
 
     @override
     @with_prompt_template
@@ -58,7 +59,11 @@ class KeelAgent(BaseInstalledAgent):
         env = {
             "BASE_URL": os.environ.get("KEEL_BASE_URL", DEFAULT_BASE_URL),
             "MODEL": self.model_name.split("/", 1)[-1],
-            "ADAPTER": os.environ.get("KEEL_ADAPTER", "native"),
+            "FEATURES": os.environ.get("KEEL_FEATURES", ""),
+            "TRACE": os.environ.get("KEEL_TRACE", "metrics"),
+            "TRACE_DIR": "/logs/agent/traces",
+            "EXPERIMENT_ID": os.environ.get("TRIAL", "harbor"),
+            "TRACE_PROVIDER": self.model_name.split("/", 1)[0],
             "USAGE_FILE": f"/logs/agent/{USAGE_FILE}",
         }
         if os.environ.get("KEEL_API_KEY"):
@@ -67,6 +72,8 @@ class KeelAgent(BaseInstalledAgent):
             env["MAX_STEPS"] = os.environ["KEEL_MAX_STEPS"]
         if os.environ.get("KEEL_EFFORT"):
             env["EFFORT"] = os.environ["KEEL_EFFORT"]
+        if os.environ.get("KEEL_CONTEXT_WINDOW"):
+            env["CONTEXT_WINDOW"] = os.environ["KEEL_CONTEXT_WINDOW"]
         await self.exec_as_agent(
             environment,
             command=(
