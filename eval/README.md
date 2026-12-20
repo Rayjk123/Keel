@@ -67,3 +67,35 @@ A scripted pass checks the harness and scoring contract. A live pass measures co
 - `results.jsonl` appends one row per trial with reasons, termination, timing, usage and a trace reference. The report command checks planned trial identities and rejects duplicates. It reads saved grades without contacting a provider.
 - `report.md` groups results by task and exposure. Follow failed rows to per-run metrics, events and `verification.json`. Metrics omit raw model replies. An answer mismatch can include formatting errors.
 - Add cases in `tasks.ts`, scripted responses and any narrow read permissions in `driver.ts`, and success criteria in `grade.ts`. Add negative evidence in `test/eval.test.ts` and update the suite size check deliberately. The scripted driver extracts answers from observations. Keep expected answers out of provider requests.
+
+## Compare against a baseline
+
+CI compares both offline tiers to the checked-in snapshots in `eval/baselines/`, captured from commit `c1af8024`. To run the same comparisons locally, choose fresh output directories.
+
+```sh
+npm run eval:e0 -- --baseline eval/baselines/e0.json --out traces/check-e0
+npm run eval:e1 -- --baseline eval/baselines/e1.json --out traces/check-e1
+```
+
+Open `comparison.md` for pass counts, changes in resource use by task and exposure, and individual regressions or improvements. `comparison.json` contains each pair with its original failure reasons, measurements and available trace references. The CI summary includes the Markdown comparisons. Download the evaluation artifact to review the traces.
+
+To compare saved runs without invoking a provider, pass the older directory or snapshot first and the newer directory second.
+
+```sh
+npm run eval:compare -- traces/check-e1 traces/next-e1
+npm run eval:compare -- eval/baselines/e1.json traces/next-e1
+```
+
+The comparison pairs by tier, behavior, variant, tool exposure and repetition. Results may be reordered. Both sides must have the same trial inventory, task definitions and budgets, driver and grader fingerprints, control settings, provider and model. Missing trials, duplicates, runner errors and incomplete trace grades invalidate comparisons. The comparator uses saved grades. It does not rerun the grader or check the contents of archived trace files.
+
+A pass becoming a failure counts as a regression even if a different trial improved. Standalone comparison exits 1 on any regression, 2 for incompatible or invalid inputs and 0 otherwise. When using `--baseline` with the evaluation runner, the usual failure gate still applies to all failed trials, including existing failures. CI retains the reports on failure.
+
+Deltas are candidate minus baseline, including failed attempts. Requests and tool counts are summed. Elapsed milliseconds sum individual trial times. Token totals appear for live runs only. A dash indicates an unavailable measurement or a percentage with a zero baseline. Resource changes are informational. Timing depends on hardware and load. A single change in live outcome may be sampling noise. Repeat live trials and verify model digests before drawing conclusions.
+
+### Refresh deliberately
+
+```sh
+npm run eval:baseline -- traces/check-e1 traces/proposed-e1.json
+```
+
+This exports a new snapshot without trace paths or task transcripts and refuses to overwrite an existing file. Review changes before replacing a checked-in snapshot. A change to task definitions, scripted behavior or the grader requires a fresh reference run under the revised protocol. Keep the reference harness revision and the reason for the change in the commit history.

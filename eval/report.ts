@@ -18,7 +18,7 @@ export type Row = {
   output: number;
   ms: number;
 };
-export function report(rows: Row[], expected: number, order?: [string, number][]) {
+export function validatePlan(rows: Row[], expected: number, order?: [string, number][]) {
   const scheduled = order && new Set(order.map((pair) => JSON.stringify(pair)));
   if (scheduled && scheduled.size !== expected) throw Error("Invalid evaluation plan");
   const seen = new Set<string>();
@@ -30,6 +30,10 @@ export function report(rows: Row[], expected: number, order?: [string, number][]
     seen.add(key);
   }
   if (!expected || !rows.length) throw Error("No evaluation results");
+  return seen;
+}
+export function report(rows: Row[], expected: number, order?: [string, number][]) {
+  const seen = validatePlan(rows, expected, order);
   const groups = new Map<string, Row[]>();
   for (const row of rows) {
     const key = [row.tier, row.name, row.exposure].join(" | ");

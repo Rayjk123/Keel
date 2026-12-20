@@ -141,7 +141,7 @@ The docs site has the full write-up of this destination:
 
 ## Evaluate Keel
 
-Run `npm run eval` for 10 E0 mechanics checks and 65 scripted E1 trials. The [evaluation guide](eval/README.md) covers the 12 behavioral tasks, opt-in local Ollama trials, saved grades and trace comparisons. External benchmark scores remain under `bench/` and `runs/`.
+Run `npm run eval` for 10 E0 mechanics checks and 65 scripted E1 trials. The [evaluation guide](eval/README.md) covers the 12 behavioral tasks, opt-in local Ollama trials, saved grades and trace comparisons. CI [compares both tiers against saved baselines](eval/README.md#compare-against-a-baseline) and reports per-task changes in pass counts and resource use. External benchmark scores remain under `bench/` and `runs/`.
 
 ## Develop
 

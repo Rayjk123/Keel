@@ -21,6 +21,7 @@ import { toolCallsOf } from "../messages.ts";
 import { load } from "../scripts/traces.mjs";
 import { guard, scripted } from "./driver.ts";
 import { grade } from "./grade.ts";
+import { compareRun, publish } from "./compare.ts";
 import { report, type Row } from "./report.ts";
 import { behavioral, behaviors, mechanics, id, type Case } from "./tasks.ts";
 
@@ -33,6 +34,7 @@ const { values: args } = parseArgs({
     variants: { type: "string" },
     repeat: { type: "string" },
     out: { type: "string" },
+    baseline: { type: "string" },
   },
 });
 const live = args.model;
@@ -239,3 +241,15 @@ const summary = report(rows, plan.length, order);
 writeFileSync(join(out, "report.md"), summary);
 console.log(summary);
 if (rows.some((r) => r.failed.length)) process.exitCode = 1;
+
+if (args.baseline !== undefined) {
+  try {
+    publish(compareRun(args.baseline, out), out);
+  } catch (error) {
+    const reason = (error as Error).message;
+    save("comparison.json", { incompatible: true, reason });
+    writeFileSync(join(out, "comparison.md"), "## Comparison unavailable\n\n" + reason + "\n");
+    console.error(reason);
+    process.exitCode = 2;
+  }
+}
