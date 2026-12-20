@@ -1,3 +1,4 @@
+import { trace, stop } from "../observability.ts";
 // native_tools: send bash, read, write, edit and patch as native tools and read structured tool calls back. Off, Keel runs in text mode.
 import { managedChat } from "./context-management.ts";
 import { say, textOf, toolCallsOf, type Adapter, type Message, type Part, type ToolCallPart } from "../messages.ts";
@@ -119,8 +120,10 @@ export function runNativeTool(call: ToolCallPart): Part {
 export async function nativeLoop(adapter: Adapter, task: string, maxSteps: number, usage: Usage, features: Features): Promise<string> {
   const messages: Message[] = [say("system", NATIVE_SYSTEM), say("user", task)];
   const next = managedChat(features);
+  const rec = trace(usage);
   let pending: string | undefined;
   for (let step = 0; step < maxSteps; step++) {
+    if (rec) rec.step = step + 1;
     const msg = await next(adapter, messages, usage);
     const cutOff = cutOffNote(msg, features);
     if (cutOff) {
@@ -132,12 +135,12 @@ export async function nativeLoop(adapter: Adapter, task: string, maxSteps: numbe
     const calls = toolCallsOf(msg.parts);
     if (calls.length) {
       pending = undefined;
-      messages.push({ role: "tool", parts: calls.map(runNativeTool) });
+      messages.push({ role: "tool", parts: calls.map(c => rec ? rec.tool(c, () => runNativeTool(c)) : runNativeTool(c)) });
       continue;
     }
     if (pending !== undefined) return textOf(msg.parts) || pending || "finished without a summary";
     pending = textOf(msg.parts);
     messages.push(say("user", CONFIRM_DONE));
   }
-  return "stopped: step limit reached";
+  return stop(usage, "step_limit", "stopped: step limit reached");
 }

@@ -1,3 +1,5 @@
+import { trace, redact } from "./observability.ts";
+import { textOf, toolCallsOf } from "./messages.ts";
 // One request to the model: send the history, read the reply, count its tokens, and retry when the server fails.
 import { writeFileSync } from "node:fs";
 import type { Features } from "./features/index.ts";
@@ -86,9 +88,23 @@ export async function chat(adapter: Adapter, messages: Message[], usage: Usage, 
   const idleTimeoutMs = Number(process.env.IDLE_TIMEOUT_MS ?? 300_000);
   const stalled = `no data from the model server for ${idleTimeoutMs / 1000} seconds`;
   const wire = payload(adapter, messages, features, purpose);
+  const rec = trace(usage);
+  if (rec) {
+    const reasoning = messages.flatMap(m => m.parts).filter(p => p.type === "reasoning");
+    const bytes = reasoning.reduce((n, r) => n + Buffer.byteLength(JSON.stringify(r)), 0);
+    rec.event("reasoning.replay", { enabled: features.reasoning_replay, available_bytes: bytes, replayed_bytes: features.reasoning_replay ? bytes : 0 });
+  }
   let last = "";
   for (let attempt = 0; attempt <= RETRIES; attempt++) {
-    if (attempt) await new Promise((r) => setTimeout(r, retryDelayMs * attempt));
+    if (attempt) {
+      const wait = rec?.start("retry", { attempt: attempt + 1, delay_ms: retryDelayMs * attempt });
+      await new Promise((r) => setTimeout(r, retryDelayMs * attempt));
+      if (wait) rec!.end(wait, {});
+    }
+    const span = rec?.start("model", { purpose, attempt: attempt + 1, streaming: features.streaming,
+      messages: wire.messages.length, tools: wire.tools?.length ?? 0, schema_bytes: wire.tools ? Buffer.byteLength(JSON.stringify(wire.tools)) : 0 });
+    let headers: number | undefined;
+    let firstChunk: number | undefined;
     const idle = new AbortController();
     let timer: NodeJS.Timeout | undefined;
     const alive = () => {
@@ -109,8 +125,12 @@ export async function chat(adapter: Adapter, messages: Message[], usage: Usage, 
         }),
         signal: idle.signal,
       });
+      if (span) headers = Math.round((performance.now() - span.start)*100)/100;
       status = res.status;
-      if (res.ok) reply = await readReply(res, alive);
+      if (res.ok) reply = await readReply(res, () => {
+        if (span && firstChunk === undefined) firstChunk = Math.round((performance.now() - span.start)*100)/100;
+        alive();
+      });
       else last = `${res.status} ${(await res.text()).slice(0, 2000)}`;
     } catch (e) {
       const err = e as Error;
@@ -126,12 +146,30 @@ export async function chat(adapter: Adapter, messages: Message[], usage: Usage, 
         usage.summary_output_tokens = (usage.summary_output_tokens ?? 0) + (reply.usage?.completion_tokens ?? 0);
       }
       count(usage, reply.usage, purpose === "agent" ? JSON.stringify(wire.messages).length : 0);
-      return adapter.fromWire(reply);
+      let message: Message;
+      try { message = adapter.fromWire(reply); }
+      catch (error) {
+        if (span) rec!.end(span, { purpose, error: true, category: "invalid_reply", status,
+          input_tokens: reply.usage?.prompt_tokens, output_tokens: reply.usage?.completion_tokens });
+        throw error;
+      }
+      if (rec && span) {
+        const calls = toolCallsOf(message.parts);
+        rec.end(span, { purpose, status, headers_ms: headers, first_chunk_ms: firstChunk, finish: message.finish,
+          input_tokens: reply.usage?.prompt_tokens, output_tokens: reply.usage?.completion_tokens,
+          cache_read_tokens: reply.usage?.prompt_tokens_details?.cached_tokens,
+          cache_write_tokens: reply.usage?.prompt_tokens_details?.cache_write_tokens, calls: calls.length,
+          ...(rec.full ? { response: redact(textOf(message.parts)) } : {}) });
+        if (message.finish === "length") rec.event("cutoff.detected", { retry: purpose === "agent" && features.cut_off_retry });
+      }
+      return message;
     }
     if (reply?.error) {
       status = Number(reply.error.code) || 500;
       last = `${status} ${JSON.stringify({ error: reply.error }).slice(0, 2000)}`;
     }
+    if (span) rec!.end(span, { purpose, status, headers_ms: headers, first_chunk_ms: firstChunk, error: true,
+      category: idle.signal.aborted ? "timeout" : status ? "provider" : headers === undefined ? "transport" : "response" });
     console.error(`model request failed (${last.slice(0, 200)}), attempt ${attempt + 1} of ${RETRIES + 1}`);
     if (features.context_management && status && /context[_ ](?:length|window)[_ ]exceeded|maximum context length|exceeds?.{0,30}context (?:size|length|window)|(?:input|prompt) (?:is )?too long/i.test(last)) {
       throw new ContextOverflow(last);

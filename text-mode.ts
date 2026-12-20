@@ -1,3 +1,4 @@
+import { trace, stop } from "./observability.ts";
 // Text mode, the original harness: the model writes one fenced bash block per reply, and finishes by echoing a completion command.
 import { spawnSync } from "node:child_process";
 import { managedChat } from "./features/context-management.ts";
@@ -74,9 +75,11 @@ function runTextTool(call: ToolCallPart): Part {
 export async function textLoop(adapter: Adapter, task: string, maxSteps: number, usage: Usage, features: Features): Promise<string> {
   const messages: Message[] = [say("system", TEXT_SYSTEM), say("user", task)];
   const next = managedChat(features);
+  const rec = trace(usage);
   let noCommandStreak = 0;
   try {
     for (let step = 0; step < maxSteps; step++) {
+      if (rec) rec.step = step + 1;
       const msg = await next(adapter, messages, usage);
       const cutOff = cutOffNote(msg, features);
       if (cutOff) {
@@ -87,15 +90,15 @@ export async function textLoop(adapter: Adapter, task: string, maxSteps: number,
       if (calls.length) {
         noCommandStreak = 0;
         messages.push(msg);
-        messages.push({ role: "tool", parts: calls.map(runTextTool) });
+        messages.push({ role: "tool", parts: calls.map(c => rec ? rec.tool(c, () => runTextTool(c), e => e instanceof Submitted) : runTextTool(c)) });
         continue;
       }
-      if (++noCommandStreak >= MAX_CONSECUTIVE_NO_COMMAND) return `stopped: no command in ${noCommandStreak} consecutive replies`;
+      if (++noCommandStreak >= MAX_CONSECUTIVE_NO_COMMAND) return stop(usage, "no_command", `stopped: no command in ${noCommandStreak} consecutive replies`);
       messages.push(say("user", NO_COMMAND));
     }
   } catch (e) {
     if (e instanceof Submitted) return e.summary || textOf(messages[messages.length - 1].parts);
     throw e;
   }
-  return "stopped: step limit reached";
+  return stop(usage, "step_limit", "stopped: step limit reached");
 }

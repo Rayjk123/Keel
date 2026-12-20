@@ -1,3 +1,4 @@
+import { trace } from "../observability.ts";
 // Two progressive trims, then model summarization. A separate hard budget
 // protects both requests if one result jumps past all the thresholds.
 import { say, textOf, toolCallsOf, type Adapter, type Message } from "../messages.ts";
@@ -79,7 +80,10 @@ function makeRoom(messages: Message[], limit: number, size: Size, usage: Usage) 
       p.output = p.output.slice(0, keep) + "\n[... clipped ...]\n" + p.output.slice(-keep);
     }
   }
-  if (size(messages) < before) usage.emergency_trims = (usage.emergency_trims ?? 0) + 1;
+  if (size(messages) < before) {
+    usage.emergency_trims = (usage.emergency_trims ?? 0) + 1;
+    trace(usage)?.event("context.emergency", { before, after: size(messages), limit });
+  }
   return size(messages) <= limit;
 }
 
@@ -132,12 +136,14 @@ export function contextManager(features: Features) {
     const limit = window - Math.min(4096, Math.ceil(window * 0.1));
     const size = (history: Message[]) => estimate(adapter, history, usage, features);
     const pct = (tokens: number) => Math.round(100 * tokens / window) + "%";
+    trace(usage)?.event("context.measured", { tokens_estimated: size(messages), window, limit, source: usage.window_source });
     remember(notes, messages);
     let fellShort = false;
     while (stage < TRIMS.length && size(messages) > window * TRIMS[stage].at) {
       const before = size(messages);
       trim(messages, window * TRIMS[stage].to, size);
       const after = size(messages);
+      trace(usage)?.event("context.trim", { stage: stage + 1, before, after, target: Math.floor(window * TRIMS[stage].to), changed: after < before });
       if (after >= before) break;
       fellShort = after > window * TRIMS[stage].to;
       stage++;
@@ -147,7 +153,10 @@ export function contextManager(features: Features) {
     const used = size(messages);
     const due = used > window * 0.85 || (fellShort && stage === TRIMS.length);
     if (due && !largeSummary && failed < 2 && messages.length > 3 && messages.length >= compactedAt + 4) {
-      if (await compact(adapter, messages, usage, features, size, limit, notes)) {
+      const span = trace(usage)?.start("context.compact", { before: used, window, trigger: used > window * 0.85 ? "threshold" : "partial_trim" });
+      const changed = await compact(adapter, messages, usage, features, size, limit, notes);
+      if (span) trace(usage)?.end(span, { before: used, after: size(messages), changed, error: !changed, observations: notes.size });
+      if (changed) {
         console.error(`context: compacted from ${pct(used)} to ${pct(size(messages))} of ${window} tokens`);
         failed = stage = 0;
         compactedAt = messages.length;
@@ -167,6 +176,9 @@ export function contextManager(features: Features) {
 export function managedChat(features: Features) {
   const fit = contextManager(features);
   return async (adapter: Adapter, messages: Message[], usage: Usage) => {
+    if (!features.context_management && trace(usage)) {
+      trace(usage)?.event("context.measured", { enabled: false, tokens_estimated: estimate(adapter, messages, usage, features) });
+    }
     await fit(adapter, messages, usage);
     try {
       return await chat(adapter, messages, usage, features);
@@ -176,6 +188,7 @@ export function managedChat(features: Features) {
       const before = size(messages);
       makeRoom(messages, Math.floor(before * 0.75), size, usage);
       if (size(messages) >= before) throw error;
+      trace(usage)?.event("context.retry", { before, after: size(messages) });
       usage.overflow_retries = (usage.overflow_retries ?? 0) + 1;
       saveUsage(usage);
       return chat(adapter, messages, usage, features);

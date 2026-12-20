@@ -1,3 +1,4 @@
+import { begin, stop } from "./observability.ts";
 // Keel's entry point: read the task and the feature switches, then run the adapter they pick until the model is done.
 import { pathToFileURL } from "node:url";
 import { ALL, describeFeatures, parseFeatures, type Features } from "./features/index.ts";
@@ -6,11 +7,16 @@ import type { Adapter } from "./messages.ts";
 import { ModelError, newUsage } from "./model.ts";
 
 export async function agent(adapter: Adapter, task: string, maxSteps = 200, features: Features = ALL): Promise<string> {
+  const usage = newUsage();
+  const close = await begin(usage, task, process.env.MODEL ?? "custom", features, maxSteps);
   try {
-    return await adapter.loop(adapter, task, maxSteps, newUsage(), features);
+    return await adapter.loop(adapter, task, maxSteps, usage, features);
   } catch (e) {
-    if (e instanceof ModelError) return `stopped: the model request failed: ${e.message}`;
+    if (e instanceof ModelError) return stop(usage, "model_error", `stopped: the model request failed: ${e.message}`);
+    stop(usage, "exception", "");
     throw e;
+  } finally {
+    await close?.();
   }
 }
 

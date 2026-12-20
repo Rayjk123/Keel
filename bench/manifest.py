@@ -39,6 +39,7 @@ def main() -> None:
         "model_name": model.split("/", 1)[-1],
         "harness": os.environ.get("HARNESS") or features.harness(chosen),
         "features": chosen,
+        "trace": os.environ.get("KEEL_TRACE", "metrics"),
         "effort": os.environ.get("KEEL_EFFORT") or "default",
         "context_window": int(os.environ["KEEL_CONTEXT_WINDOW"]) if os.environ.get("KEEL_CONTEXT_WINDOW") else "default",
         "keel_commit": out("git", "-C", str(ROOT), "rev-parse", "HEAD"),

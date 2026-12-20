@@ -60,6 +60,10 @@ class KeelAgent(BaseInstalledAgent):
             "BASE_URL": os.environ.get("KEEL_BASE_URL", DEFAULT_BASE_URL),
             "MODEL": self.model_name.split("/", 1)[-1],
             "FEATURES": os.environ.get("KEEL_FEATURES", ""),
+            "TRACE": os.environ.get("KEEL_TRACE", "metrics"),
+            "TRACE_DIR": "/logs/agent/traces",
+            "EXPERIMENT_ID": os.environ.get("TRIAL", "harbor"),
+            "TRACE_PROVIDER": self.model_name.split("/", 1)[0],
             "USAGE_FILE": f"/logs/agent/{USAGE_FILE}",
         }
         if os.environ.get("KEEL_API_KEY"):

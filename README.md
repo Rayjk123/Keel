@@ -62,6 +62,17 @@ Keel works in the folder you run it from, so try it in a scratch directory first
 | `CONTEXT_WINDOW` | automatic | Override the context window in tokens. On port 11434 Keel looks up the loaded model in Ollama's `/api/ps`, falls back to 4,096 and checks again after the first reply. Other endpoints default to 128,000. |
 | `USAGE_FILE` | unset | Save request counts, token totals and context events as JSON. |
 
+### Explore an agent run
+
+With a model configured, record a task and open the resulting `traces/index.html` in a browser.
+
+```sh
+TRACE=metrics TASK_ID=parser-01 EXPERIMENT_ID=baseline node agent.ts "Run the parser tests"
+npm run traces
+```
+
+Use **Import traces** to read additional run folders locally. Press `/` to search. Select a context bar to inspect the intervention at that step. The **Features** tab shows which switches were on and which actions occurred. A completed run may still be wrong. See [trace recording and analysis](OBSERVABILITY.md) for capture levels, verification and comparisons.
+
 ### What does context management buy us?
 
 Run the same task in fresh directories with the same model and window. Compare `FEATURES=all` with `FEATURES=-context_management`. This switch controls the whole policy. With it off, Keel passes the full history to the provider, which may truncate or reject it. Set the provider's own window separately. A smaller Keel window alone simulates pressure.

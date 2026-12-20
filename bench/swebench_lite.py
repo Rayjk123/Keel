@@ -79,6 +79,8 @@ def solve(row: dict, out_dir: Path, run_id: str, model: str, base_url: str, time
                 *[arg for src in SOURCES for arg in ("-v", f"{src}:/opt/keel/{src.relative_to(ROOT)}:ro")],
                 "-v", f"{trial}:/out",
                 "-e", f"BASE_URL={base_url}", "-e", f"MODEL={model}", "-e", "USAGE_FILE=/out/usage.json",
+                "-e", f"TRACE={os.environ.get('KEEL_TRACE', 'metrics')}", "-e", "TRACE_DIR=/out/traces",
+                "-e", f"TASK_ID={instance_id}", "-e", f"EXPERIMENT_ID={run_id}",
                 "-e", f"FEATURES={os.environ.get('KEEL_FEATURES', '')}",
                 *(["-e", "API_KEY"] if os.environ.get("KEEL_API_KEY") else []),
                 *(["-e", f"EFFORT={os.environ['KEEL_EFFORT']}"] if os.environ.get("KEEL_EFFORT") else []),
