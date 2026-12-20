@@ -1,3 +1,4 @@
+import { session, failureClass } from "./reliability.ts";
 // The harness knows about spans and events, never the transport. A future OTLP
 // sink can translate the hex IDs, timestamps, durations and attributes here.
 import { randomBytes, randomUUID, createHash } from "node:crypto";
@@ -136,7 +137,11 @@ export class Recorder {
     this.emit(span, span.name + ".ended", data, true);
   }
 
-  tool(call: ToolCallPart, execute: () => Part, isSubmission: (error: unknown) => boolean = () => false) {
+  async tool(
+    call: ToolCallPart,
+    execute: () => Promise<Part>,
+    isSubmission: (error: unknown) => boolean = () => false,
+  ) {
     const tool = ["bash", "read", "edit", "write", "patch"].includes(call.name) ? call.name : "unknown";
     const args = JSON.stringify(call.args) ?? "";
     const key = createHash("sha256")
@@ -150,7 +155,7 @@ export class Recorder {
     });
     this.seen.add(key);
     try {
-      const result = execute();
+      const result = await execute();
       if (result.type === "tool_result") {
         const output = result.output;
         const exit = tool === "bash" ? /(?:^exit=|\[exit code: )(-?\d+)/.exec(output)?.[1] : undefined;
@@ -191,6 +196,8 @@ export class Recorder {
 }
 
 export function stop(usage: Usage, reason: string, message: string) {
+  const run = session(usage);
+  if (run) run.reason = reason;
   const recorder = trace(usage);
   if (recorder) recorder.reason = reason;
   return message;
@@ -248,6 +255,11 @@ export async function begin(usage: Usage, task: string, model: string, features:
       model,
       features: { ...features },
       max_steps: maxSteps,
+      limits: session(usage)?.options.limits,
+      replay: !!session(usage)?.tape?.replay,
+      resumed: !!session(usage)?.restored,
+      loop_repeats: session(usage)?.options.loopRepeats ?? 4,
+      stale_steps: session(usage)?.options.staleSteps ?? 8,
       mode,
       revision: process.env.KEEL_REVISION,
       provider: process.env.TRACE_PROVIDER,
@@ -263,7 +275,19 @@ export async function begin(usage: Usage, task: string, model: string, features:
     }
     return async () => {
       const { calibration, ...counts } = usage;
-      const result = { termination: recorder.reason, verification: "unverified", usage: counts };
+      const run = session(usage);
+      const result = {
+        termination: recorder.reason,
+        classification: failureClass(recorder.reason),
+        verification: run?.verification ?? "unverified",
+        usage: counts,
+        requests: run?.requests,
+        tools: run?.tools,
+      };
+      if (["passed", "failed"].includes(result.verification))
+        await json("verification", { run_id: recorder.run, result: result.verification }).catch(() =>
+          console.error("trace: verification unavailable"),
+        );
       recorder.end(recorder.root, result);
       active.delete(usage);
       const recording = await recorder.close();

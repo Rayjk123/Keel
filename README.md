@@ -33,7 +33,7 @@ The next port isn't chosen yet. When it is, it gets its own row here and its own
 
 The first destination was the smallest agent I could build that still does real work. It takes a task in plain English, then works on it the way a developer would: it looks around, runs commands, reads the output, and keeps going until the job is done. It's a handful of small TypeScript files, started from `agent.ts`, with no SDK and no dependencies.
 
-- **Small.** Files you can read in one sitting: a 60-line entry point in `agent.ts`, the prompts in `prompts.ts`, the tools in `tools.ts`, and every optional feature in its own file under `features/`. Nothing hidden behind layers.
+- **Code map.** Start with `agent.ts`, then follow the prompts in `prompts.ts`, the tools in `tools.ts` and the run controls in `reliability.ts`.
 - **Real tools.** `bash`, `read`, `write`, `edit` and `patch`, called through native tool calling, with forgiving edits and Codex-style multi-file patches.
 - **Zero dependencies.** It uses Node's built-in `fetch` and nothing else.
 - **Works with any model.** It speaks the standard OpenAI-style chat API, so it runs on local models through Ollama, on hosted APIs, or on AWS Bedrock.
@@ -61,6 +61,18 @@ Keel works in the folder you run it from, so try it in a scratch directory first
 | `EFFORT` | unset | Reasoning effort, sent as `reasoning_effort`, for example `low`, `high` or `max` |
 | `CONTEXT_WINDOW` | automatic | Override the context window in tokens. On port 11434 Keel looks up the loaded model in Ollama's `/api/ps`, falls back to 4,096 and checks again after the first reply. Other endpoints default to 128,000. |
 | `USAGE_FILE` | unset | Save request counts, token totals and context events as JSON. |
+
+### Model profiles
+
+Use a starter profile for local Ollama or try the offline fixture without a model.
+
+```sh
+node agent.ts --config profiles/qwen.json "List the top-level files"
+node agent.ts --config profiles/devstral.json --disable-features streaming "Explain README.md"
+node agent.ts --replay fixtures/retry.json
+```
+
+See [profiles and reliability](RELIABILITY.md) for GPT-OSS, switch precedence, verification, limits and recovery. Only load trusted profiles. They can select a destination for requests and execute a verifier.
 
 ### Explore an agent run
 
@@ -145,7 +157,7 @@ model.ts                one request to the model, with retries and token counts
 messages.ts             the message and adapter types every file shares
 text-mode.ts            the original harness: one fenced bash block per reply
 tools.ts                bash, read, write, edit and patch
-features/               one file per feature you can switch off, named after its switch
+features/               feature registry, adapters and context management
 test/                   tests for the loop, adapters, tools, features and Bedrock proxy
 bench/keel_agent.py     plugs the agent into Harbor for benchmarking
 bench/swebench_lite.py  runs and grades SWE-bench Lite

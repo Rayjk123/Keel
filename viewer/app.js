@@ -14,6 +14,7 @@ const color = {
   Tool: "#0f977a",
   Context: "#9163cb",
   Retry: "#d28126",
+  Guard: "#786240",
   Run: "#81989c",
   Error: "#cf503e",
 };
@@ -59,7 +60,9 @@ function operations(r) {
               ? "Retry"
               : name === "run"
                 ? "Run"
-                : "Context";
+                : /^(progress|checkpoint|verification|guard)\./.test(name)
+                  ? "Guard"
+                  : "Context";
       const title =
         name === "tool"
           ? "Tool · " + e.data.tool
@@ -96,6 +99,7 @@ function metadataMatch(r) {
     r.meta.task_id,
     r.meta.task,
     r.termination,
+    r.classification,
     r.verification,
   ]).includes(query);
 }
@@ -183,6 +187,7 @@ function render() {
     esc(date(r)) +
     " &nbsp; · &nbsp; " +
     esc(words(r.termination)) +
+    (r.classification && r.classification !== "none" ? " · " + esc(words(r.classification)) : "") +
     "</div>" +
     (!r.complete
       ? '<div class="alert">Partial trace. Events or the final summary are missing. Excluded from aggregate reports.</div>'
@@ -220,6 +225,18 @@ function render() {
         " retries requested from " +
         count("cutoff.detected").length +
         " cutoffs",
+      loop_detection:
+        count("progress.evaluated").filter((e) => e.data.cycle_length > 0).length + " repeated cycles",
+      progress_detection:
+        count("progress.evaluated").filter((e) => !e.data.new_observation).length + " repeated observations",
+      execution_budgets:
+        r.classification === "budget"
+          ? words(r.termination)
+          : Object.keys(m.limits ?? {}).length + " limit settings",
+      completion_verification: r.verification,
+      checkpoints: count("checkpoint.saved").filter((e) => !e.data.busy).length + " saved boundaries",
+      cancellation: r.termination === "cancelled" ? "Interrupted" : "No cancellation",
+      adaptive_retry: count("retry.started").filter((e) => e.data.adaptive).length + " adaptive waits",
       context_management:
         (u.trims ?? 0) +
         " trims · " +
@@ -320,7 +337,7 @@ function timeline() {
   $("body").innerHTML =
     chart(r) +
     '<div class="split"><section class="panel"><div class="row toolbar"><div class="group">' +
-    ["All", "Model", "Tool", "Context", "Retry", "Error"]
+    ["All", "Model", "Tool", "Context", "Retry", "Guard", "Error"]
       .map(
         (k) =>
           '<button class="chip ' +
@@ -470,6 +487,7 @@ $("files").onchange = async function () {
         meta,
         events,
         usage: summary?.usage ?? end?.data.usage ?? {},
+        classification: summary?.classification ?? end?.data.classification,
         termination: String(summary?.termination ?? end?.data.termination ?? "incomplete"),
         verification:
           v?.run_id === meta.run_id && ["passed", "failed"].includes(v.result) ? v.result : "unverified",
@@ -542,6 +560,9 @@ function config(pair) {
     ["Provider", (r) => r.meta.provider],
     ["Model", (r) => r.meta.model],
     ["Context window", (r) => r.usage.context_window],
+    ["Loop repeats", (r) => r.meta.loop_repeats],
+    ["Stale steps", (r) => r.meta.stale_steps],
+    ["Limits", (r) => JSON.stringify(r.meta.limits)],
     ["Step limit", (r) => r.meta.max_steps],
     ["Capture", (r) => r.meta.mode],
     ["Source", (r) => r.meta.source_sha256],

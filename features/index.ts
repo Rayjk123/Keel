@@ -5,6 +5,13 @@ export const FEATURES = {
   reasoning_replay: "send the model's reasoning back with its reply on every later turn",
   cut_off_retry: "tell the model when a reply hits the output limit, instead of acting on it",
   context_management: "keep long tasks inside the context window: trim old reasoning and tool output, then compact the history into a summary",
+  loop_detection: "stop repeated identical actions and short cycles with unchanged results",
+  progress_detection: "stop after consecutive turns without new tool observations",
+  execution_budgets: "enforce configured request, tool, time, token and cost limits",
+  completion_verification: "run the configured independent check on claimed completion",
+  checkpoints: "save and resume explicit task checkpoints at step boundaries",
+  cancellation: "interrupt active requests, waits and subprocesses on cancellation",
+  adaptive_retry: "back off on transient errors and respect provider Retry-After",
 } as const;
 
 export type Feature = keyof typeof FEATURES;

@@ -43,6 +43,7 @@ export async function load(root) {
       meta,
       events,
       complete: !!complete,
+      classification: summary?.classification ?? end?.data.classification,
       termination: summary?.termination ?? end?.data.termination ?? "incomplete",
       usage: summary?.usage ?? end?.data.usage ?? {},
       ms: end?.duration_ms ?? events.at(-1)?.elapsed_ms ?? 0,

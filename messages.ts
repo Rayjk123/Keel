@@ -20,6 +20,7 @@ export type Message = {
 export type Loop = (adapter: Adapter, task: string, maxSteps: number, usage: Usage, features: Features) => Promise<string>;
 
 export interface Adapter {
+  model?: string;
   loop: Loop;
   toWire(messages: Message[], tools: ToolDef[]): object;
   fromWire(response: unknown): Message;

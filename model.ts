@@ -1,3 +1,6 @@
+import { setTimeout as waitFor } from "node:timers/promises";
+import { session } from "./reliability.ts";
+import { Halt } from "./trajectory.ts";
 import { trace, redact } from "./observability.ts";
 import { textOf, toolCallsOf } from "./messages.ts";
 // One request to the model: send the history, read the reply, count its tokens, and retry when the server fails.
@@ -45,12 +48,22 @@ export const newUsage = (): Usage => ({
 type Purpose = "agent" | "summary";
 
 export function payload(adapter: Adapter, messages: Message[], features: Features, purpose: Purpose = "agent") {
-  const wire = adapter.toWire(forReplay(messages, features), TOOLS) as { model: string; messages: unknown[]; tools?: unknown[] };
+  const wire = adapter.toWire(forReplay(messages, features), TOOLS) as {
+    model: string;
+    messages: unknown[];
+    tools?: unknown[];
+  };
   if (purpose === "summary") delete wire.tools;
   return wire;
 }
 
-export function estimate(adapter: Adapter, messages: Message[], usage: Usage, features: Features, purpose: Purpose = "agent") {
+export function estimate(
+  adapter: Adapter,
+  messages: Message[],
+  usage: Usage,
+  features: Features,
+  purpose: Purpose = "agent",
+) {
   const wire = payload(adapter, messages, features, purpose);
   const chars = JSON.stringify(wire.messages).length;
   const fixed = wire.tools ? JSON.stringify(wire.tools).length : 0;
@@ -60,7 +73,9 @@ export function estimate(adapter: Adapter, messages: Message[], usage: Usage, fe
   // removal, and keep a conservative floor for newly added text.
   const rate = Math.max(0.15, (last.tokens - fixed / 3) / last.chars);
   const delta = chars - last.chars;
-  return Math.ceil(Math.max((chars + fixed) / 6, last.tokens + delta * (delta < 0 ? rate : Math.max(rate, 1 / 3))));
+  return Math.ceil(
+    Math.max((chars + fixed) / 6, last.tokens + delta * (delta < 0 ? rate : Math.max(rate, 1 / 3))),
+  );
 }
 
 export function saveUsage(usage: Usage) {
@@ -69,6 +84,13 @@ export function saveUsage(usage: Usage) {
 }
 
 const RETRIES = 3;
+export function retryDelay(attempt: number, base: number, adaptive: boolean, header: string | null) {
+  if (!adaptive) return base * attempt;
+  const backoff = base * 2 ** (attempt - 1);
+  const server =
+    header === null ? 0 : /^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header) - Date.now();
+  return Math.min(60000, Math.max(backoff, Number.isFinite(server) ? server : 0));
+}
 
 function count(usage: Usage, u: WireReply["usage"], sentChars: number) {
   usage.steps++;
@@ -80,7 +102,13 @@ function count(usage: Usage, u: WireReply["usage"], sentChars: number) {
   saveUsage(usage);
 }
 
-export async function chat(adapter: Adapter, messages: Message[], usage: Usage, features: Features, purpose: Purpose = "agent"): Promise<Message> {
+export async function chat(
+  adapter: Adapter,
+  messages: Message[],
+  usage: Usage,
+  features: Features,
+  purpose: Purpose = "agent",
+): Promise<Message> {
   const baseUrl = process.env.BASE_URL ?? "http://localhost:8000/v1";
   const apiKey = process.env.API_KEY ?? "none";
   const effort = process.env.EFFORT;
@@ -90,19 +118,44 @@ export async function chat(adapter: Adapter, messages: Message[], usage: Usage, 
   const wire = payload(adapter, messages, features, purpose);
   const rec = trace(usage);
   if (rec) {
-    const reasoning = messages.flatMap(m => m.parts).filter(p => p.type === "reasoning");
+    const reasoning = messages.flatMap((m) => m.parts).filter((p) => p.type === "reasoning");
     const bytes = reasoning.reduce((n, r) => n + Buffer.byteLength(JSON.stringify(r)), 0);
-    rec.event("reasoning.replay", { enabled: features.reasoning_replay, available_bytes: bytes, replayed_bytes: features.reasoning_replay ? bytes : 0 });
+    rec.event("reasoning.replay", {
+      enabled: features.reasoning_replay,
+      available_bytes: bytes,
+      replayed_bytes: features.reasoning_replay ? bytes : 0,
+    });
   }
+  const run = session(usage);
+  let retryAfter: string | null = null;
   let last = "";
   for (let attempt = 0; attempt <= RETRIES; attempt++) {
+    run?.before("request");
     if (attempt) {
-      const wait = rec?.start("retry", { attempt: attempt + 1, delay_ms: retryDelayMs * attempt });
-      await new Promise((r) => setTimeout(r, retryDelayMs * attempt));
-      if (wait) rec!.end(wait, {});
+      const delay = run?.tape?.replay
+        ? 0
+        : retryDelay(attempt, retryDelayMs, features.adaptive_retry, retryAfter);
+      const wait = rec?.start("retry", {
+        attempt: attempt + 1,
+        delay_ms: delay,
+        adaptive: features.adaptive_retry,
+      });
+      try {
+        await waitFor(delay, undefined, { signal: run?.signal });
+      } finally {
+        if (wait) rec!.end(wait, {});
+      }
+      run?.check();
+      retryAfter = null;
     }
-    const span = rec?.start("model", { purpose, attempt: attempt + 1, streaming: features.streaming,
-      messages: wire.messages.length, tools: wire.tools?.length ?? 0, schema_bytes: wire.tools ? Buffer.byteLength(JSON.stringify(wire.tools)) : 0 });
+    const span = rec?.start("model", {
+      purpose,
+      attempt: attempt + 1,
+      streaming: features.streaming,
+      messages: wire.messages.length,
+      tools: wire.tools?.length ?? 0,
+      schema_bytes: wire.tools ? Buffer.byteLength(JSON.stringify(wire.tools)) : 0,
+    });
     let headers: number | undefined;
     let firstChunk: number | undefined;
     const idle = new AbortController();
@@ -115,66 +168,129 @@ export async function chat(adapter: Adapter, messages: Message[], usage: Usage, 
     let reply: WireReply | undefined;
     try {
       alive();
-      const res = await fetch(`${baseUrl}/chat/completions`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}`, Connection: "close" },
-        body: JSON.stringify({
-          ...wire,
-          ...streamFields(features),
-          ...(effort ? { reasoning_effort: effort } : {}),
-        }),
-        signal: idle.signal,
-      });
-      if (span) headers = Math.round((performance.now() - span.start)*100)/100;
+      const res = run?.tape?.replay
+        ? run.tape.response(purpose)
+        : await fetch(`${baseUrl}/chat/completions`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${apiKey}`,
+              Connection: "close",
+            },
+            body: JSON.stringify({
+              ...wire,
+              ...streamFields(features),
+              ...(effort ? { reasoning_effort: effort } : {}),
+            }),
+            signal: run?.signal ? AbortSignal.any([idle.signal, run.signal]) : idle.signal,
+          });
+      if (span) headers = Math.round((performance.now() - span.start) * 100) / 100;
       status = res.status;
-      if (res.ok) reply = await readReply(res, () => {
-        if (span && firstChunk === undefined) firstChunk = Math.round((performance.now() - span.start)*100)/100;
-        alive();
-      });
+      retryAfter = res.headers.get("retry-after");
+      if (res.ok)
+        reply = await readReply(res, () => {
+          if (span && firstChunk === undefined)
+            firstChunk = Math.round((performance.now() - span.start) * 100) / 100;
+          alive();
+        });
       else last = `${res.status} ${(await res.text()).slice(0, 2000)}`;
     } catch (e) {
+      if (e instanceof Halt) {
+        if (span) rec!.end(span, { error: true, purpose, category: e.reason });
+        throw e;
+      }
       const err = e as Error;
       status = 0;
       last = `${err.name}: ${err.message}${err.cause instanceof Error ? ` (${err.cause.name}: ${err.cause.message})` : ""}`;
     } finally {
       clearTimeout(timer);
     }
+    if (status >= 200 && status < 300 && !reply) {
+      if (span) rec!.end(span, { purpose, error: true, category: "invalid_reply" });
+      throw new Halt("invalid_reply");
+    }
     if (reply && !reply.error) {
+      if (!reply.choices?.[0]?.message || typeof reply.choices[0].message !== "object") {
+        if (span) rec!.end(span, { purpose, error: true, category: "invalid_reply" });
+        throw new Halt("invalid_reply");
+      }
+      run?.tape?.record(purpose, reply);
       if (purpose === "summary") {
         usage.summary_requests = (usage.summary_requests ?? 0) + 1;
         usage.summary_input_tokens = (usage.summary_input_tokens ?? 0) + (reply.usage?.prompt_tokens ?? 0);
-        usage.summary_output_tokens = (usage.summary_output_tokens ?? 0) + (reply.usage?.completion_tokens ?? 0);
+        usage.summary_output_tokens =
+          (usage.summary_output_tokens ?? 0) + (reply.usage?.completion_tokens ?? 0);
       }
       count(usage, reply.usage, purpose === "agent" ? JSON.stringify(wire.messages).length : 0);
       let message: Message;
-      try { message = adapter.fromWire(reply); }
-      catch (error) {
-        if (span) rec!.end(span, { purpose, error: true, category: "invalid_reply", status,
-          input_tokens: reply.usage?.prompt_tokens, output_tokens: reply.usage?.completion_tokens });
-        throw error;
+      try {
+        message = adapter.fromWire(reply);
+      } catch (error) {
+        if (span)
+          rec!.end(span, {
+            purpose,
+            error: true,
+            category: "invalid_reply",
+            status,
+            input_tokens: reply.usage?.prompt_tokens,
+            output_tokens: reply.usage?.completion_tokens,
+          });
+        if (error instanceof Halt) throw error;
+        throw new Halt("invalid_reply");
       }
       if (rec && span) {
         const calls = toolCallsOf(message.parts);
-        rec.end(span, { purpose, status, headers_ms: headers, first_chunk_ms: firstChunk, finish: message.finish,
-          input_tokens: reply.usage?.prompt_tokens, output_tokens: reply.usage?.completion_tokens,
+        rec.end(span, {
+          purpose,
+          status,
+          headers_ms: headers,
+          first_chunk_ms: firstChunk,
+          finish: message.finish,
+          input_tokens: reply.usage?.prompt_tokens,
+          output_tokens: reply.usage?.completion_tokens,
           cache_read_tokens: reply.usage?.prompt_tokens_details?.cached_tokens,
-          cache_write_tokens: reply.usage?.prompt_tokens_details?.cache_write_tokens, calls: calls.length,
-          ...(rec.full ? { response: redact(textOf(message.parts)) } : {}) });
-        if (message.finish === "length") rec.event("cutoff.detected", { retry: purpose === "agent" && features.cut_off_retry });
+          cache_write_tokens: reply.usage?.prompt_tokens_details?.cache_write_tokens,
+          calls: calls.length,
+          ...(rec.full ? { response: redact(textOf(message.parts)) } : {}),
+        });
+        if (message.finish === "length")
+          rec.event("cutoff.detected", { retry: purpose === "agent" && features.cut_off_retry });
       }
+      run?.account(reply.usage?.prompt_tokens, reply.usage?.completion_tokens);
       return message;
     }
     if (reply?.error) {
       status = Number(reply.error.code) || 500;
       last = `${status} ${JSON.stringify({ error: reply.error }).slice(0, 2000)}`;
     }
-    if (span) rec!.end(span, { purpose, status, headers_ms: headers, first_chunk_ms: firstChunk, error: true,
-      category: idle.signal.aborted ? "timeout" : status ? "provider" : headers === undefined ? "transport" : "response" });
+    if (span)
+      rec!.end(span, {
+        purpose,
+        status,
+        headers_ms: headers,
+        first_chunk_ms: firstChunk,
+        error: true,
+        category: idle.signal.aborted
+          ? "timeout"
+          : status
+            ? "provider"
+            : headers === undefined
+              ? "transport"
+              : "response",
+      });
+    run?.check();
+    run?.tape?.fault(status);
     console.error(`model request failed (${last.slice(0, 200)}), attempt ${attempt + 1} of ${RETRIES + 1}`);
-    if (features.context_management && status && /context[_ ](?:length|window)[_ ]exceeded|maximum context length|exceeds?.{0,30}context (?:size|length|window)|(?:input|prompt) (?:is )?too long/i.test(last)) {
+    if (
+      features.context_management &&
+      status &&
+      /context[_ ](?:length|window)[_ ]exceeded|maximum context length|exceeds?.{0,30}context (?:size|length|window)|(?:input|prompt) (?:is )?too long/i.test(
+        last,
+      )
+    ) {
       throw new ContextOverflow(last);
     }
-    if (status && status < 500 && status !== 429) break;
+    if (status && status < 500 && status !== 429 && !(features.adaptive_retry && status === 408)) break;
   }
   throw new ModelError(last);
 }

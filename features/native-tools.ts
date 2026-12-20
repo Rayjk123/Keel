@@ -1,11 +1,20 @@
+import { session, Session } from "../reliability.ts";
 import { trace, stop } from "../observability.ts";
 // native_tools: send bash, read, write, edit and patch as native tools and read structured tool calls back. Off, Keel runs in text mode.
 import { managedChat } from "./context-management.ts";
-import { say, textOf, toolCallsOf, type Adapter, type Message, type Part, type ToolCallPart } from "../messages.ts";
+import {
+  say,
+  textOf,
+  toolCallsOf,
+  type Adapter,
+  type Message,
+  type Part,
+  type ToolCallPart,
+} from "../messages.ts";
 import type { Usage } from "../model.ts";
 import { CONFIRM_DONE, NATIVE_SYSTEM } from "../prompts.ts";
 import { textAdapter } from "../text-mode.ts";
-import { runTool } from "../tools.ts";
+import { asyncShell, runTool } from "../tools.ts";
 import { cutOffNote } from "./cut-off-retry.ts";
 import type { Features } from "./index.ts";
 import { reasoningOf, reasoningParts, type Reasoning } from "./reasoning-replay.ts";
@@ -43,6 +52,7 @@ export function nativeAdapter(model: string): Adapter {
   const PROVIDER = "openai-tools";
   let nextCallId = 0;
   return {
+    model,
     loop: nativeLoop,
     toWire(messages, tools) {
       const wire: NativeWireMessage[] = messages.flatMap((m): NativeWireMessage[] => {
@@ -55,11 +65,15 @@ export function nativeAdapter(model: string): Adapter {
           const calls = toolCallsOf(m.parts).map((c) => ({
             id: c.id,
             type: "function",
-            function: { name: c.name, arguments: c.args instanceof BadArguments ? c.args.raw : JSON.stringify(c.args ?? {}) },
+            function: {
+              name: c.name,
+              arguments: c.args instanceof BadArguments ? c.args.raw : JSON.stringify(c.args ?? {}),
+            },
           }));
           const text = textOf(m.parts);
           const reasoning = reasoningOf(m.parts);
-          if (calls.length) return [{ role: "assistant", content: text || null, tool_calls: calls, ...reasoning }];
+          if (calls.length)
+            return [{ role: "assistant", content: text || null, tool_calls: calls, ...reasoning }];
           return [{ role: "assistant", content: text, ...reasoning }];
         }
         return [{ role: m.role, content: textOf(m.parts) }];
@@ -67,13 +81,21 @@ export function nativeAdapter(model: string): Adapter {
       return {
         model,
         messages: wire,
-        tools: tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } })),
+        tools: tools.map((t) => ({
+          type: "function",
+          function: { name: t.name, description: t.description, parameters: t.parameters },
+        })),
       };
     },
 
     fromWire(response) {
       const choice = (
-        response as { choices: { message: { content?: string | null; tool_calls?: WireToolCall[] } & Reasoning; finish_reason?: string }[] }
+        response as {
+          choices: {
+            message: { content?: string | null; tool_calls?: WireToolCall[] } & Reasoning;
+            finish_reason?: string;
+          }[];
+        }
       ).choices[0];
       const msg = choice.message;
       const parts = reasoningParts(msg);
@@ -97,7 +119,9 @@ function describeCall(call: ToolCallPart): string {
   if (call.name === "bash" && typeof a.command === "string") return `$ ${a.command}`;
   if (typeof a.path === "string") return `> ${call.name} ${a.path}`;
   if (call.name === "patch" && typeof a.patch === "string") {
-    const files = [...a.patch.matchAll(/^\*\*\*\s*(?:Update|Add|Delete|Move)\s+File:\s*(.+)$/gm)].map((m) => m[1]);
+    const files = [...a.patch.matchAll(/^\*\*\*\s*(?:Update|Add|Delete|Move)\s+File:\s*(.+)$/gm)].map(
+      (m) => m[1],
+    );
     return `> patch ${files.join(", ")}`;
   }
   return `> ${call.name}`;
@@ -117,12 +141,21 @@ export function runNativeTool(call: ToolCallPart): Part {
   return { type: "tool_result", callId: call.id, output, isError };
 }
 
-export async function nativeLoop(adapter: Adapter, task: string, maxSteps: number, usage: Usage, features: Features): Promise<string> {
-  const messages: Message[] = [say("system", NATIVE_SYSTEM), say("user", task)];
+export async function nativeLoop(
+  adapter: Adapter,
+  task: string,
+  maxSteps: number,
+  usage: Usage,
+  features: Features,
+): Promise<string> {
+  const run = session(usage) ?? new Session(usage, features, {}, task, "custom");
+  const messages: Message[] = run.restored?.messages ?? [say("system", NATIVE_SYSTEM), say("user", task)];
   const next = managedChat(features);
   const rec = trace(usage);
-  let pending: string | undefined;
-  for (let step = 0; step < maxSteps; step++) {
+  let pending = run.restored?.pending;
+  for (let step = run.restored?.step ?? 0; step < maxSteps; step++) {
+    run.save({ messages, step, pending });
+    run.check();
     if (rec) rec.step = step + 1;
     const msg = await next(adapter, messages, usage);
     const cutOff = cutOffNote(msg, features);
@@ -135,12 +168,23 @@ export async function nativeLoop(adapter: Adapter, task: string, maxSteps: numbe
     const calls = toolCallsOf(msg.parts);
     if (calls.length) {
       pending = undefined;
-      messages.push({ role: "tool", parts: calls.map(c => rec ? rec.tool(c, () => runNativeTool(c)) : runNativeTool(c)) });
+      const parts = await run.batch(calls, async (c) => {
+        if (c.name !== "bash" || c.args instanceof BadArguments) return runNativeTool(c);
+        console.error(describeCall(c));
+        return { type: "tool_result", callId: c.id, ...(await asyncShell(c.args, run.signal)) };
+      });
+      messages.push({ role: "tool", parts });
+      try {
+        run.observe(calls, parts);
+      } finally {
+        run.save({ messages, step: step + 1 });
+      }
       continue;
     }
     if (pending !== undefined) return textOf(msg.parts) || pending || "finished without a summary";
     pending = textOf(msg.parts);
     messages.push(say("user", CONFIRM_DONE));
   }
+  run.save({ messages, step: maxSteps, pending });
   return stop(usage, "step_limit", "stopped: step limit reached");
 }

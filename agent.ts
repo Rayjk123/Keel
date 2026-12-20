@@ -1,28 +1,88 @@
+import { configure, type Options } from "./config.ts";
+import { Session, failureClass } from "./reliability.ts";
+import { Halt, readFixture } from "./trajectory.ts";
+import { withFileState } from "./tools.ts";
 import { begin, stop } from "./observability.ts";
 // Keel's entry point: read the task and the feature switches, then run the adapter they pick until the model is done.
 import { pathToFileURL } from "node:url";
 import { ALL, describeFeatures, parseFeatures, type Features } from "./features/index.ts";
 import { adapterFor } from "./features/native-tools.ts";
 import type { Adapter } from "./messages.ts";
-import { ModelError, newUsage } from "./model.ts";
+import { ContextOverflow, ModelError, newUsage } from "./model.ts";
 
-export async function agent(adapter: Adapter, task: string, maxSteps = 200, features: Features = ALL): Promise<string> {
+export async function execute(
+  adapter: Adapter,
+  task: string,
+  maxSteps = 200,
+  features: Features = ALL,
+  options: Options = {},
+) {
   const usage = newUsage();
-  const close = await begin(usage, task, process.env.MODEL ?? "custom", features, maxSteps);
+  const model = adapter.model ?? process.env.MODEL ?? "custom";
+  const run = new Session(usage, features, options, task, model);
+
+  const close = await begin(usage, task, model, features, maxSteps);
+  let output = "";
   try {
-    return await adapter.loop(adapter, task, maxSteps, usage, features);
+    if (run.restored && maxSteps < run.restored.step)
+      throw new Halt("checkpoint_error", "maxSteps below saved step");
+    output = await withFileState(() => adapter.loop(adapter, task, maxSteps, usage, features));
+    run.tape?.check();
+    run.check();
+    if (run.reason === "model_finished") {
+      run.finish();
+      await run.verify(output);
+    }
   } catch (e) {
-    if (e instanceof ModelError) return stop(usage, "model_error", `stopped: the model request failed: ${e.message}`);
-    stop(usage, "exception", "");
-    throw e;
+    if (run.signal?.aborted) e = run.signal.reason instanceof Halt ? run.signal.reason : new Halt("cancelled");
+    if (e instanceof Halt) output = stop(usage, e.reason, "stopped: " + e.message);
+    else if (e instanceof ModelError) {
+      const reason =
+        e instanceof ContextOverflow || e.message.includes("cannot fit")
+          ? "context_exhausted"
+          : e.message.startsWith("429 ")
+            ? "rate_limit"
+            : e.message.includes("TimeoutError")
+              ? "provider_timeout"
+              : "model_error";
+      output = stop(usage, reason, `stopped: the model request failed: ${e.message}`);
+    } else {
+      stop(usage, "exception", "");
+      throw e;
+    }
   } finally {
-    await close?.();
+    clearTimeout(run.timer);
+    try {
+      if (run.reason !== "model_finished") run.persistCounters();
+      run.tape?.save();
+    } finally {
+      await close?.();
+    }
   }
+  return {
+    output,
+    termination: run.reason,
+    classification: failureClass(run.reason),
+    verification: run.verification,
+    usage,
+  };
+}
+export async function agent(
+  adapter: Adapter,
+  task: string,
+  maxSteps = 200,
+  features: Features = ALL,
+  options: Options = {},
+) {
+  return (await execute(adapter, task, maxSteps, features, options)).output;
 }
 
-const USAGE = 'usage: node agent.ts [--disable-features a,b] "<task>"';
+const USAGE = 'usage: node agent.ts [--config profile.json] [--disable-features a,b] "<task>"';
 
-export function parseArgs(argv: string[], env = process.env.FEATURES ?? ""): { task: string; features: Features } {
+export function parseArgs(
+  argv: string[],
+  env = process.env.FEATURES ?? "",
+): { task: string; features: Features } {
   const disabled: string[] = [];
   let i = 0;
   for (; i < argv.length && argv[i].startsWith("--"); i++) {
@@ -34,29 +94,58 @@ export function parseArgs(argv: string[], env = process.env.FEATURES ?? ""): { t
     if (arg === "--disable-features" || arg.startsWith("--disable-features=")) {
       const value = arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : argv[++i];
       if (!value) throw new Error(`--disable-features needs a list of features\n${USAGE}`);
-      disabled.push(...value.split(",").map((n) => n.trim()).filter(Boolean));
+      disabled.push(
+        ...value
+          .split(",")
+          .map((n) => n.trim())
+          .filter(Boolean),
+      );
       continue;
     }
     throw new Error(`unknown option ${arg}\n${USAGE}`);
   }
-  for (const name of disabled) if (/^[+-]/.test(name)) throw new Error(`--disable-features takes plain names, not "${name}"`);
+  for (const name of disabled)
+    if (/^[+-]/.test(name)) throw new Error(`--disable-features takes plain names, not "${name}"`);
   const features = parseFeatures([env, ...disabled.map((n) => `-${n}`)].join(","));
   return { task: argv.slice(i).join(" "), features };
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const model = process.env.MODEL;
-  if (!model) {
-    console.error("set MODEL to the model name your server serves");
-    process.exit(1);
+async function main() {
+  if (process.argv[2] === "--help") {
+    console.log(
+      USAGE +
+        "\nChoose one state option from --record FILE, --replay FILE, --checkpoint FILE or --resume FILE. See RELIABILITY.md.",
+    );
+    return;
   }
-  let args: ReturnType<typeof parseArgs>;
-  try {
-    args = parseArgs(process.argv.slice(2));
-  } catch (e) {
-    console.error((e as Error).message);
-    process.exit(2);
+  const { rest, features, steps, options } = configure(process.argv.slice(2));
+  const replay = options.replay ? readFixture(options.replay) : undefined;
+  const recorded = Object.entries(replay?.features ?? {}).map(([key, on]) => (on ? "+" : "-") + key);
+  const args = parseArgs(rest, [...recorded, features].join(","));
+  const model = process.env.MODEL ?? replay?.model;
+  if (!model) throw Error("set MODEL or provide a model profile");
+  process.env.MODEL = model;
+  const task = args.task || replay?.task;
+  if (!task) throw Error(USAGE);
+  const controller = new AbortController();
+  const cancel = () => controller.abort(new Halt("cancelled"));
+  if (args.features.cancellation) {
+    process.once("SIGINT", cancel);
+    process.once("SIGTERM", cancel);
   }
   console.error(describeFeatures(args.features));
-  agent(adapterFor(args.features, model), args.task, Number(process.env.MAX_STEPS ?? 200), args.features).then(console.log);
+  const result = await execute(adapterFor(args.features, model), task, steps, args.features, {
+    ...options,
+    signal: controller.signal,
+  });
+  console.log(result.output);
+  if (result.termination !== "model_finished") {
+    console.error("Keel stopped", result.termination, "(" + result.classification + ")");
+    process.exitCode = result.termination === "cancelled" ? 130 : 1;
+  }
 }
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
+  main().catch((e) => {
+    console.error(e.message);
+    process.exitCode = 2;
+  });
