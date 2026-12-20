@@ -139,6 +139,10 @@ The docs site has the full write-up of this destination:
 - [Benchmarks](https://keeljourney.dev/destinations/one-file-agent/benchmarks/): the scoreboard for every run.
 - [Running the benchmarks](https://keeljourney.dev/destinations/one-file-agent/benchmarks/running/): Terminal-Bench, Aider Polyglot, SWE-bench Verified and Lite.
 
+## Evaluate Keel
+
+Run `npm run eval` for 10 E0 mechanics checks and 65 scripted E1 trials. The [evaluation guide](eval/README.md) covers the 12 behavioral tasks, opt-in local Ollama trials, saved grades and trace comparisons. External benchmark scores remain under `bench/` and `runs/`.
+
 ## Develop
 
 ```
@@ -148,7 +152,7 @@ npm test
 python3 -m unittest discover -s bench -p "test_*.py"
 ```
 
-The TypeScript tests run the real agent loop against a scripted fake model, so they finish in under a second and need no model or network.
+The tests require no model credentials or remote provider. Integration tests use local loopback servers.
 
 ## What's inside
 
@@ -161,6 +165,7 @@ text-mode.ts            the original harness: one fenced bash block per reply
 tools.ts                bash, read, write, edit and patch
 features/               feature registry, adapters and context management
 test/                   tests for the loop, adapters, tools, features and Bedrock proxy
+eval/                   scripted mechanics and behavioral probes with independent grading
 bench/keel_agent.py     plugs the agent into Harbor for benchmarking
 bench/swebench_lite.py  runs and grades SWE-bench Lite
 bench/setup.sh          readies a new machine for benchmarking
