@@ -4,6 +4,7 @@ export const FEATURES = {
   streaming: "stream every reply, so a request fails only when the connection goes quiet",
   reasoning_replay: "send the model's reasoning back with its reply on every later turn",
   cut_off_retry: "tell the model when a reply hits the output limit, instead of acting on it",
+  context_management: "keep long tasks inside the context window: trim old reasoning and tool output, then compact the history into a summary",
 } as const;
 
 export type Feature = keyof typeof FEATURES;

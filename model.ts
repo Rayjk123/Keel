@@ -1,0 +1,142 @@
+// One request to the model: send the history, read the reply, count its tokens, and retry when the server fails.
+import { writeFileSync } from "node:fs";
+import type { Features } from "./features/index.ts";
+import { forReplay } from "./features/reasoning-replay.ts";
+import { readReply, streamFields, type WireReply } from "./features/streaming.ts";
+import type { Adapter, Message } from "./messages.ts";
+import { TOOLS } from "./tools.ts";
+
+export class ModelError extends Error {}
+export class ContextOverflow extends ModelError {}
+
+export type Usage = {
+  steps: number;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  trims: number;
+  compactions: number;
+  calibration?: { chars: number; tokens: number };
+  context_window?: number;
+  window_source?: string;
+  emergency_trims?: number;
+  overflow_retries?: number;
+  failed_compactions?: number;
+  summary_requests?: number;
+  summary_input_tokens?: number;
+  summary_output_tokens?: number;
+};
+
+export const newUsage = (): Usage => ({
+  steps: 0,
+  input_tokens: 0,
+  output_tokens: 0,
+  cache_read_tokens: 0,
+  cache_write_tokens: 0,
+  trims: 0,
+  compactions: 0,
+});
+
+// Estimate the same messages the adapter sends. The tool schema is fixed for a run,
+// so changes in history size should not multiply that overhead.
+type Purpose = "agent" | "summary";
+
+export function payload(adapter: Adapter, messages: Message[], features: Features, purpose: Purpose = "agent") {
+  const wire = adapter.toWire(forReplay(messages, features), TOOLS) as { model: string; messages: unknown[]; tools?: unknown[] };
+  if (purpose === "summary") delete wire.tools;
+  return wire;
+}
+
+export function estimate(adapter: Adapter, messages: Message[], usage: Usage, features: Features, purpose: Purpose = "agent") {
+  const wire = payload(adapter, messages, features, purpose);
+  const chars = JSON.stringify(wire.messages).length;
+  const fixed = wire.tools ? JSON.stringify(wire.tools).length : 0;
+  const last = purpose === "agent" ? usage.calibration : undefined;
+  if (!last) return Math.ceil((chars + fixed) / 3);
+  // Anchor at the last reported prompt. Scale only the variable part on
+  // removal, and keep a conservative floor for newly added text.
+  const rate = Math.max(0.15, (last.tokens - fixed / 3) / last.chars);
+  const delta = chars - last.chars;
+  return Math.ceil(Math.max((chars + fixed) / 6, last.tokens + delta * (delta < 0 ? rate : Math.max(rate, 1 / 3))));
+}
+
+export function saveUsage(usage: Usage) {
+  const { calibration, ...counts } = usage;
+  if (process.env.USAGE_FILE) writeFileSync(process.env.USAGE_FILE, JSON.stringify(counts) + "\n");
+}
+
+const RETRIES = 3;
+
+function count(usage: Usage, u: WireReply["usage"], sentChars: number) {
+  usage.steps++;
+  if (u?.prompt_tokens && sentChars) usage.calibration = { chars: sentChars, tokens: u.prompt_tokens };
+  usage.input_tokens += u?.prompt_tokens ?? 0;
+  usage.output_tokens += u?.completion_tokens ?? 0;
+  usage.cache_read_tokens += u?.prompt_tokens_details?.cached_tokens ?? 0;
+  usage.cache_write_tokens += u?.prompt_tokens_details?.cache_write_tokens ?? 0;
+  saveUsage(usage);
+}
+
+export async function chat(adapter: Adapter, messages: Message[], usage: Usage, features: Features, purpose: Purpose = "agent"): Promise<Message> {
+  const baseUrl = process.env.BASE_URL ?? "http://localhost:8000/v1";
+  const apiKey = process.env.API_KEY ?? "none";
+  const effort = process.env.EFFORT;
+  const retryDelayMs = Number(process.env.RETRY_DELAY_MS ?? 2000);
+  const idleTimeoutMs = Number(process.env.IDLE_TIMEOUT_MS ?? 300_000);
+  const stalled = `no data from the model server for ${idleTimeoutMs / 1000} seconds`;
+  const wire = payload(adapter, messages, features, purpose);
+  let last = "";
+  for (let attempt = 0; attempt <= RETRIES; attempt++) {
+    if (attempt) await new Promise((r) => setTimeout(r, retryDelayMs * attempt));
+    const idle = new AbortController();
+    let timer: NodeJS.Timeout | undefined;
+    const alive = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => idle.abort(new DOMException(stalled, "TimeoutError")), idleTimeoutMs);
+    };
+    let status = 0;
+    let reply: WireReply | undefined;
+    try {
+      alive();
+      const res = await fetch(`${baseUrl}/chat/completions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}`, Connection: "close" },
+        body: JSON.stringify({
+          ...wire,
+          ...streamFields(features),
+          ...(effort ? { reasoning_effort: effort } : {}),
+        }),
+        signal: idle.signal,
+      });
+      status = res.status;
+      if (res.ok) reply = await readReply(res, alive);
+      else last = `${res.status} ${(await res.text()).slice(0, 2000)}`;
+    } catch (e) {
+      const err = e as Error;
+      status = 0;
+      last = `${err.name}: ${err.message}${err.cause instanceof Error ? ` (${err.cause.name}: ${err.cause.message})` : ""}`;
+    } finally {
+      clearTimeout(timer);
+    }
+    if (reply && !reply.error) {
+      if (purpose === "summary") {
+        usage.summary_requests = (usage.summary_requests ?? 0) + 1;
+        usage.summary_input_tokens = (usage.summary_input_tokens ?? 0) + (reply.usage?.prompt_tokens ?? 0);
+        usage.summary_output_tokens = (usage.summary_output_tokens ?? 0) + (reply.usage?.completion_tokens ?? 0);
+      }
+      count(usage, reply.usage, purpose === "agent" ? JSON.stringify(wire.messages).length : 0);
+      return adapter.fromWire(reply);
+    }
+    if (reply?.error) {
+      status = Number(reply.error.code) || 500;
+      last = `${status} ${JSON.stringify({ error: reply.error }).slice(0, 2000)}`;
+    }
+    console.error(`model request failed (${last.slice(0, 200)}), attempt ${attempt + 1} of ${RETRIES + 1}`);
+    if (features.context_management && status && /context[_ ](?:length|window)[_ ]exceeded|maximum context length|exceeds?.{0,30}context (?:size|length|window)|(?:input|prompt) (?:is )?too long/i.test(last)) {
+      throw new ContextOverflow(last);
+    }
+    if (status && status < 500 && status !== 429) break;
+  }
+  throw new ModelError(last);
+}

@@ -40,6 +40,10 @@ trap 'kill $GUARD 2>/dev/null' EXIT
 pick() { sed 's/^/-i /' "bench/subsets/$1.txt" | tr '\n' ' '; }
 
 for MODEL in $MODELS; do
+  case "$MODEL" in
+    ollama/*) export KEEL_CONTEXT_WINDOW="${CONTEXT_WINDOW:-32768}" ;;
+    *) export KEEL_CONTEXT_WINDOW="${CONTEXT_WINDOW:-}" ;;
+  esac
   slug="$(echo "${MODEL#*/}" | tr -c 'A-Za-z0-9.\n' '-' | sed 's/-*$//')"
   if [ -z "${RUN:-}" ]; then
     RUN="$slug"

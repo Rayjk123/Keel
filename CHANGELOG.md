@@ -12,11 +12,13 @@ All notable changes to this project are documented here. The format follows [Kee
 - Retries when the model server fails, and a clean stop instead of a crash when it keeps failing.
 - Tool calling through the Bedrock proxy, with the translation in `bedrock/convert.ts`.
 - `KEEL_API_KEY` passes an API key to benchmark runs, so Keel can be benchmarked through OpenRouter and other hosted APIs. Harbor keeps the key out of its logs.
-- Harness features that switch on and off one at a time, so each can be benchmarked on its own: native tools, streaming, reasoning replay and the cut-off retry. `FEATURES` sets them, for example `FEATURES=-streaming`, as does `--disable-features streaming` on the command line, and `features.ts` lists them.
+- Harness features that switch on and off one at a time, so each can be benchmarked on its own: native tools, streaming, reasoning replay, cut-off retry and context management. `FEATURES` sets them, for example `FEATURES=-streaming`, as does `--disable-features streaming` on the command line, and `features/index.ts` lists them.
 - `KEEL_FEATURES` and `KEEL_MAX_STEPS` for benchmark runs. Runs record every feature in their manifest, and `bench/baseline.sh` names the harness after what is off, such as `native-tools-no-streaming`.
 - Tests for both adapters, every tool, the patch format and the Bedrock translation.
+- Context management, a feature of its own (`context_management`): at half the context window Keel trims old reasoning and tool output, again at 75%, and past 85% the model summarizes its work and the task continues from the summary. `CONTEXT_WINDOW` sets the window, with automatic detection for loaded Ollama models. Usage records summary token costs, emergency trims and retries separately.
 
 ### Changed
+- `agent.ts` is now a short entry point. The prompts live in `prompts.ts`, the model request in `model.ts`, text mode in `text-mode.ts`, and each switchable feature in its own file under `features/`, named after its switch.
 - In native mode a task ends when the model replies without a tool call and confirms once, instead of running a completion command.
 - Long command output keeps its start and its end.
 - The docs now live at https://keeljourney.dev.

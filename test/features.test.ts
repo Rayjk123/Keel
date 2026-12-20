@@ -5,7 +5,9 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
-import { ALL, FEATURES, describeFeatures, parseFeatures, type Features } from "../features.ts";
+import { ALL, FEATURES, describeFeatures, parseFeatures, type Features } from "../features/index.ts";
+import { adapterFor, nativeAdapter, nativeLoop } from "../features/native-tools.ts";
+import { textAdapter, textLoop } from "../text-mode.ts";
 
 type WireMessage = { role: string; content: string | null; reasoning?: string; tool_call_id?: string };
 type Wire = { messages: WireMessage[]; stream?: boolean; stream_options?: unknown };
@@ -47,7 +49,7 @@ const say = (content: string, extra: Partial<Reply> = {}): Reply => ({ content, 
 function run(replies: Reply[], features: Features, native = true) {
   script = [...replies];
   requests = [];
-  return keel.agent(native ? keel.nativeAdapter("fake") : keel.textAdapter("fake"), "the task", 20, features);
+  return keel.agent(native ? nativeAdapter("fake") : textAdapter("fake"), "the task", 20, features);
 }
 
 describe("parseFeatures", () => {
@@ -114,8 +116,8 @@ describe("parseArgs", () => {
 
 describe("native_tools", () => {
   test("picks the adapter", () => {
-    assert.equal(keel.adapterFor(ALL, "m").native, true);
-    assert.equal(keel.adapterFor(without("native_tools"), "m").native, false);
+    assert.equal(adapterFor(ALL, "m").loop, nativeLoop);
+    assert.equal(adapterFor(without("native_tools"), "m").loop, textLoop);
   });
 });
 

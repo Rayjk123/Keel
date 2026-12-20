@@ -1,0 +1,143 @@
+// native_tools: send bash, read, write, edit and patch as native tools and read structured tool calls back. Off, Keel runs in text mode.
+import { managedChat } from "./context-management.ts";
+import { say, textOf, toolCallsOf, type Adapter, type Message, type Part, type ToolCallPart } from "../messages.ts";
+import type { Usage } from "../model.ts";
+import { CONFIRM_DONE, NATIVE_SYSTEM } from "../prompts.ts";
+import { textAdapter } from "../text-mode.ts";
+import { runTool } from "../tools.ts";
+import { cutOffNote } from "./cut-off-retry.ts";
+import type { Features } from "./index.ts";
+import { reasoningOf, reasoningParts, type Reasoning } from "./reasoning-replay.ts";
+
+type WireToolCall = { id?: string; type?: string; function: { name: string; arguments: unknown } };
+type NativeWireMessage =
+  | { role: "system" | "user"; content: string }
+  | ({ role: "assistant"; content: string | null; tool_calls?: WireToolCall[] } & Reasoning)
+  | { role: "tool"; tool_call_id: string; content: string };
+
+export function adapterFor(features: Features, model: string): Adapter {
+  return features.native_tools ? nativeAdapter(model) : textAdapter(model);
+}
+
+export class BadArguments {
+  raw: string;
+  reason: string;
+  constructor(raw: string, reason: string) {
+    this.raw = raw;
+    this.reason = reason;
+  }
+}
+
+function parseArguments(raw: unknown): unknown {
+  if (raw === undefined || raw === null || raw === "") return {};
+  if (typeof raw !== "string") return raw;
+  try {
+    return JSON.parse(raw);
+  } catch (e) {
+    return new BadArguments(raw, (e as Error).message);
+  }
+}
+
+export function nativeAdapter(model: string): Adapter {
+  const PROVIDER = "openai-tools";
+  let nextCallId = 0;
+  return {
+    loop: nativeLoop,
+    toWire(messages, tools) {
+      const wire: NativeWireMessage[] = messages.flatMap((m): NativeWireMessage[] => {
+        if (m.role === "tool") {
+          return m.parts.flatMap((p): NativeWireMessage[] =>
+            p.type === "tool_result" ? [{ role: "tool", tool_call_id: p.callId, content: p.output }] : [],
+          );
+        }
+        if (m.role === "assistant") {
+          const calls = toolCallsOf(m.parts).map((c) => ({
+            id: c.id,
+            type: "function",
+            function: { name: c.name, arguments: c.args instanceof BadArguments ? c.args.raw : JSON.stringify(c.args ?? {}) },
+          }));
+          const text = textOf(m.parts);
+          const reasoning = reasoningOf(m.parts);
+          if (calls.length) return [{ role: "assistant", content: text || null, tool_calls: calls, ...reasoning }];
+          return [{ role: "assistant", content: text, ...reasoning }];
+        }
+        return [{ role: m.role, content: textOf(m.parts) }];
+      });
+      return {
+        model,
+        messages: wire,
+        tools: tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } })),
+      };
+    },
+
+    fromWire(response) {
+      const choice = (
+        response as { choices: { message: { content?: string | null; tool_calls?: WireToolCall[] } & Reasoning; finish_reason?: string }[] }
+      ).choices[0];
+      const msg = choice.message;
+      const parts = reasoningParts(msg);
+      const text = (msg.content ?? "").trim();
+      if (text) parts.push({ type: "text", text });
+      for (const call of msg.tool_calls ?? []) {
+        parts.push({
+          type: "tool_call",
+          id: call.id || `call_${nextCallId++}`,
+          name: (call.function?.name ?? "").split(/[<"'\s]/)[0],
+          args: parseArguments(call.function?.arguments),
+        });
+      }
+      return { role: "assistant", parts, provider: PROVIDER, raw: msg, finish: choice.finish_reason };
+    },
+  };
+}
+
+function describeCall(call: ToolCallPart): string {
+  const a = (call.args ?? {}) as Record<string, unknown>;
+  if (call.name === "bash" && typeof a.command === "string") return `$ ${a.command}`;
+  if (typeof a.path === "string") return `> ${call.name} ${a.path}`;
+  if (call.name === "patch" && typeof a.patch === "string") {
+    const files = [...a.patch.matchAll(/^\*\*\*\s*(?:Update|Add|Delete|Move)\s+File:\s*(.+)$/gm)].map((m) => m[1]);
+    return `> patch ${files.join(", ")}`;
+  }
+  return `> ${call.name}`;
+}
+
+export function runNativeTool(call: ToolCallPart): Part {
+  console.error(describeCall(call));
+  if (call.args instanceof BadArguments) {
+    return {
+      type: "tool_result",
+      callId: call.id,
+      output: `error: the arguments for ${call.name} are not valid JSON (${call.args.reason}). Send them again as a JSON object.`,
+      isError: true,
+    };
+  }
+  const { output, isError } = runTool(call.name, call.args);
+  return { type: "tool_result", callId: call.id, output, isError };
+}
+
+export async function nativeLoop(adapter: Adapter, task: string, maxSteps: number, usage: Usage, features: Features): Promise<string> {
+  const messages: Message[] = [say("system", NATIVE_SYSTEM), say("user", task)];
+  const next = managedChat(features);
+  let pending: string | undefined;
+  for (let step = 0; step < maxSteps; step++) {
+    const msg = await next(adapter, messages, usage);
+    const cutOff = cutOffNote(msg, features);
+    if (cutOff) {
+      pending = undefined;
+      messages.push(cutOff);
+      continue;
+    }
+    messages.push(msg);
+    const calls = toolCallsOf(msg.parts);
+    if (calls.length) {
+      pending = undefined;
+      messages.push({ role: "tool", parts: calls.map(runNativeTool) });
+      continue;
+    }
+    if (pending !== undefined) return textOf(msg.parts) || pending || "finished without a summary";
+    pending = textOf(msg.parts);
+    messages.push(say("user", CONFIRM_DONE));
+  }
+  return "stopped: step limit reached";
+}

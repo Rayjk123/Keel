@@ -73,7 +73,7 @@ Each cell is tasks passed out of tasks attempted. Every run uses the same 10 han
 - **Pass means the official tests passed.** Terminal-Bench and Aider Polyglot run each task's own tests in its container. SWE-bench Lite is graded by the SWE-bench harness.
 - **Errors count as failures.** If a task can't start or can't be graded, it scores zero, because the harness is what has to cope with it.
 - **Same tasks every time.** The task lists are fixed, so runs are comparable. Growing a list starts a new series.
-- **Everything is recorded.** Each run lives in `runs/<trial>/<run>/` with a `manifest.json` holding the commit, the hashes of `agent.ts` and `tools.ts`, the machine and the exact tasks, next to every trial's logs.
+- **Everything is recorded.** Each run lives in `runs/<trial>/<run>/` with a `manifest.json` holding the commit, the hash of every harness file, the machine and the exact tasks, next to every trial's logs.
 
 ## Models, effort and harness changes
 

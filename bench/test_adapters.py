@@ -72,6 +72,14 @@ class KeelAgentUsage(unittest.TestCase):
             "metadata": {"steps": 3, "cache_write_tokens": 200},
         })
 
+    def test_context_cost_is_a_subset_of_usage(self) -> None:
+        usage = {**USAGE, "compactions": 1, "summary_input_tokens": 300, "window_source": "ollama"}
+        (self.agent.logs_dir / "usage.json").write_text(json.dumps(usage))
+        self.agent.populate_context_post_run(self.context)
+        self.assertEqual(self.context.n_input_tokens, 900)
+        self.assertEqual(self.context.metadata["summary_input_tokens"], 300)
+        self.assertEqual(self.context.metadata["window_source"], "ollama")
+
     def test_no_usage_file_leaves_the_agent_result_empty(self) -> None:
         self.agent.populate_context_post_run(self.context)
         (self.agent.logs_dir / "usage.json").write_text("{trunc")

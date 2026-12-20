@@ -6,8 +6,8 @@ import features
 
 class Features(unittest.TestCase):
     def test_names_match_features_ts(self) -> None:
-        source = (features.ROOT / "features.ts").read_text()
-        self.assertEqual(features.NAMES, ["native_tools", "streaming", "reasoning_replay", "cut_off_retry"])
+        source = (features.ROOT / "features" / "index.ts").read_text()
+        self.assertEqual(features.NAMES, ["native_tools", "streaming", "reasoning_replay", "cut_off_retry", "context_management"])
         for name in features.NAMES:
             self.assertRegex(source, rf"\n  {re.escape(name)}: \"")
 

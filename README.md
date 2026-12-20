@@ -31,9 +31,9 @@ The next port isn't chosen yet. When it is, it gets its own row here and its own
 
 ## Destination 1: One-file agent
 
-The first destination was the smallest agent I could build that still does real work. It takes a task in plain English, then works on it the way a developer would: it looks around, runs commands, reads the output, and keeps going until the job is done. The whole agent is one TypeScript file, `agent.ts`, with no SDK and no dependencies.
+The first destination was the smallest agent I could build that still does real work. It takes a task in plain English, then works on it the way a developer would: it looks around, runs commands, reads the output, and keeps going until the job is done. It's a handful of small TypeScript files, started from `agent.ts`, with no SDK and no dependencies.
 
-- **Small.** A few files you can read in one sitting: the loop in `agent.ts`, the tools in `tools.ts` and the feature switches in `features.ts`. Nothing hidden behind layers.
+- **Small.** Files you can read in one sitting: a 60-line entry point in `agent.ts`, the prompts in `prompts.ts`, the tools in `tools.ts`, and every optional feature in its own file under `features/`. Nothing hidden behind layers.
 - **Real tools.** `bash`, `read`, `write`, `edit` and `patch`, called through native tool calling, with forgiving edits and Codex-style multi-file patches.
 - **Zero dependencies.** It uses Node's built-in `fetch` and nothing else.
 - **Works with any model.** It speaks the standard OpenAI-style chat API, so it runs on local models through Ollama, on hosted APIs, or on AWS Bedrock.
@@ -56,9 +56,21 @@ Keel works in the folder you run it from, so try it in a scratch directory first
 | `BASE_URL` | `http://localhost:8000/v1` | The chat API to call |
 | `MODEL` | required | The model name |
 | `API_KEY` | `none` | Bearer token, if your API needs one |
-| `FEATURES` | all on | Features to switch, in order: `-streaming` turns one off, `none,+native_tools` starts from nothing. `--disable-features streaming` does the same on the command line. See `features.ts` |
+| `FEATURES` | all on | Features to switch, in order: `-streaming` turns one off, `none,+native_tools` starts from nothing. `--disable-features streaming` does the same on the command line. See `features/` |
 | `MAX_STEPS` | `200` | Model replies allowed per task |
 | `EFFORT` | unset | Reasoning effort, sent as `reasoning_effort`, for example `low`, `high` or `max` |
+| `CONTEXT_WINDOW` | automatic | Override the context window in tokens. On port 11434 Keel looks up the loaded model in Ollama's `/api/ps`, falls back to 4,096 and checks again after the first reply. Other endpoints default to 128,000. |
+| `USAGE_FILE` | unset | Save request counts, token totals and context events as JSON. |
+
+### What does context management buy us?
+
+Run the same task in fresh directories with the same model and window. Compare `FEATURES=all` with `FEATURES=-context_management`. This switch controls the whole policy. With it off, Keel passes the full history to the provider, which may truncate or reject it. Set the provider's own window separately. A smaller Keel window alone simulates pressure.
+
+With it on, Keel estimates the formatted messages and tool definitions, then adjusts using reported prompt tokens. At 50% and 75% it tries to trim to 40% and 65%, protecting the latest three exchanges. Above 85%, or after a partial second trim, it asks for a tool-free summary. It keeps the original task, the latest exchange and a small sample of paths, identifiers and result lines. This heuristic can miss facts. Check exact answers as well as task completion.
+
+Keel reserves 10% of the window (up to 4,096 tokens) for replies. Under pressure it can clip even recent results, keeping both ends. It retries a context rejection once if it can shrink the request. These estimates cannot prevent silent provider truncation.
+
+Compare `trims`, `emergency_trims`, `compactions`, `failed_compactions` and `overflow_retries`. Missing event counters mean zero. The `summary_requests`, `summary_input_tokens` and `summary_output_tokens` counts are included in the overall totals. Record `context_window` and `window_source` alongside your results. A single comparison measures the combined policy, not the effect of each individual stage.
 
 ### Run it on a benchmark
 
@@ -116,9 +128,13 @@ The TypeScript tests run the real agent loop against a scripted fake model, so t
 ## What's inside
 
 ```
-agent.ts                the agent loop and its adapters
+agent.ts                the entry point: reads the task and switches, picks a mode, runs it
+prompts.ts              everything Keel says to the model
+model.ts                one request to the model, with retries and token counts
+messages.ts             the message and adapter types every file shares
+text-mode.ts            the original harness: one fenced bash block per reply
 tools.ts                bash, read, write, edit and patch
-features.ts             the harness features you can switch off
+features/               one file per feature you can switch off, named after its switch
 test/                   tests for the loop, adapters, tools, features and Bedrock proxy
 bench/keel_agent.py     plugs the agent into Harbor for benchmarking
 bench/swebench_lite.py  runs and grades SWE-bench Lite

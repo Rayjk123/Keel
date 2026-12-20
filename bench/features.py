@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-NAMES = re.findall(r"^  (\w+):", (ROOT / "features.ts").read_text().split("} as const")[0], re.M)
+NAMES = re.findall(r"^  (\w+):", (ROOT / "features" / "index.ts").read_text().split("} as const")[0], re.M)
 
 
 def parse(spec: str = "") -> dict[str, bool]:

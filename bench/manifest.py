@@ -10,6 +10,11 @@ from pathlib import Path
 import features
 
 ROOT = Path(__file__).resolve().parent.parent
+SOURCES = sorted([*ROOT.glob("*.ts"), *ROOT.glob("features/*.ts")])
+CONTEXT_FIELDS = (
+    "context_window", "window_source", "trims", "emergency_trims", "compactions",
+    "failed_compactions", "overflow_retries", "summary_requests", "summary_input_tokens", "summary_output_tokens",
+)
 SUBSETS = ["terminal-bench-4.0", "terminal-bench-4.1", "terminal-bench-2.0", "aider-polyglot", "swebench-lite"]
 
 
@@ -35,10 +40,11 @@ def main() -> None:
         "harness": os.environ.get("HARNESS") or features.harness(chosen),
         "features": chosen,
         "effort": os.environ.get("KEEL_EFFORT") or "default",
+        "context_window": int(os.environ["KEEL_CONTEXT_WINDOW"]) if os.environ.get("KEEL_CONTEXT_WINDOW") else "default",
         "keel_commit": out("git", "-C", str(ROOT), "rev-parse", "HEAD"),
         "agent_ts_sha256": hashlib.sha256((ROOT / "agent.ts").read_bytes()).hexdigest(),
         "tools_ts_sha256": hashlib.sha256((ROOT / "tools.ts").read_bytes()).hexdigest(),
-        "features_ts_sha256": hashlib.sha256((ROOT / "features.ts").read_bytes()).hexdigest(),
+        "source_sha256": {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in SOURCES},
         "workers": int(os.environ.get("WORKERS", "2")),
         "machine": {
             "os": platform.platform(),
