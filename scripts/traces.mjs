@@ -89,10 +89,10 @@ async function main(args) {
     return;
   }
   const asset = (name) => readFile(new URL("../viewer/" + name, import.meta.url), "utf8");
-  const [css, js] = await Promise.all([asset("style.css"), asset("app.js")]);
+  const [css, compare, js] = await Promise.all([asset("style.css"), asset("compare.js"), asset("app.js")]);
   const html = (await asset("index.html"))
     .replace("/*STYLE*/", () => css)
-    .replace("/*APP*/", () => js)
+    .replace("/*APP*/", () => compare + "\n" + js)
     .replace("/*RUNS*/", () => JSON.stringify(runs).replaceAll("<", "\\u003c"));
   await mkdir("traces", { recursive: true });
   const out = resolve("traces/index.html");

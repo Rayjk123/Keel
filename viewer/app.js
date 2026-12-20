@@ -118,6 +118,10 @@ function matches(r) {
 function render() {
   query = $("find").value.trim().toLowerCase();
   for (const r of runs) r.ops ??= operations(r);
+  const comparing = location.hash === "#compare";
+  document.body.classList.toggle("comparing", comparing);
+  $("find").placeholder = comparing ? "Search both timelines…" : "Search runs, tools, events…";
+  if (comparing) return compareView();
   const visible = runs.filter(matches);
   if (!visible.includes(current)) {
     current = visible[0];
@@ -159,7 +163,7 @@ function render() {
     u = r.usage;
   const tools = r.ops.filter((e) => e.kind === "Tool");
   $("main").innerHTML =
-    '<div class="eyebrow">' +
+    '<button class="compare-btn" data-compare>⇄ &nbsp; Compare runs</button><div class="eyebrow">' +
     esc(m.experiment || "Local run") +
     " &nbsp; / &nbsp; " +
     esc(m.run_id.slice(0, 8)) +
@@ -376,6 +380,26 @@ function timeline() {
 document.addEventListener("click", (ev) => {
   const d = ev.target.closest("button")?.dataset;
   if (!d) return;
+  if (d.compare != null || d.back != null) {
+    $("find").value = $("status").value = "";
+    location.hash = d.compare != null ? "compare" : "timeline";
+    return;
+  }
+  if (d.swap != null) {
+    [current, other] = [other, current];
+    render();
+    return;
+  }
+  if (d.jump != null) {
+    $("find").value = "";
+    render();
+    const target = $("step-" + d.jump);
+    if (target) {
+      target.open = true;
+      target.scrollIntoView({ block: "center" });
+    }
+    return;
+  }
   if (d.run != null) {
     current = runs[d.run];
     category = "All";
@@ -465,7 +489,163 @@ $("files").onchange = async function () {
   if (!imported) return alert("No Keel trace folders found.");
   $("find").value = $("status").value = "";
   category = "All";
-  current = null;
+  current = other = null;
   render();
 };
+
+let other;
+window.addEventListener("hashchange", () => {
+  selected = null;
+  category = "All";
+  tab = "Timeline";
+  $("main").scrollTop = 0;
+  render();
+});
+
+function chooseRun(r, label) {
+  const options = runs.map((item, i) => {
+    const m = item.meta;
+    const name = [m.task_id, m.model, m.run_id.slice(0, 8)].join(" · ");
+    return '<option value="' + i + '" ' + (item === r ? "selected" : "") + ">" + esc(name) + "</option>";
+  });
+  return `<section class="panel pick"><label><span class="eyebrow">Run ${label}</span>
+    <select id="pick${label}" aria-label="Run ${label}">${options.join("")}</select></label>
+    <div class="row"><span class="group"><span class="pill ${status(r)}">${status(r)}</span>
+    <span class="pill">Verification · ${esc(r.verification)}</span></span>
+    <small>${esc(words(r.termination))} · ${esc(date(r))}</small></div></section>`;
+}
+
+function compareMetrics(pair) {
+  const items = [
+    ["Elapsed", (r) => r.ms, duration],
+    ["Requests", (r) => r.usage.steps],
+    ["Tool calls", (r) => r.ops.filter((e) => e.kind === "Tool").length],
+    ["Input tokens", (r) => r.usage.input_tokens],
+    ["Output tokens", (r) => r.usage.output_tokens],
+    ["Trims", (r) => r.usage.trims],
+    ["Compactions", (r) => r.usage.compactions],
+  ];
+  return items
+    .map(([label, get, format = fmt]) => {
+      const [a, b] = pair.map(get);
+      const delta = pair.every((r) => r.complete) && Number.isFinite(a) && Number.isFinite(b) ? b - a : null;
+      const change =
+        delta === null ? "—" : delta === 0 ? "0" : (delta > 0 ? "+" : "−") + format(Math.abs(delta));
+      return `<div><small>${label}</small><div class="pair-value"><b>${format(a)}</b> → <b>${format(b)}</b></div><span class="mono">${change}</span></div>`;
+    })
+    .join("");
+}
+
+function config(pair) {
+  const keys = new Set(pair.flatMap((r) => Object.keys(r.meta.features ?? {})));
+  const settings = [
+    ["Provider", (r) => r.meta.provider],
+    ["Model", (r) => r.meta.model],
+    ["Context window", (r) => r.usage.context_window],
+    ["Step limit", (r) => r.meta.max_steps],
+    ["Capture", (r) => r.meta.mode],
+    ["Source", (r) => r.meta.source_sha256],
+    ...Array.from(keys, (key) => [words(key), (r) => r.meta.features?.[key]]),
+  ];
+  const value = (v) => (v === true ? "On" : v === false ? "Off" : (v ?? "Unknown"));
+  return settings
+    .map(([key, get]) => {
+      const [a, b] = pair.map(get);
+      return `<div class="setting ${a !== b ? "different" : ""}"><span>${esc(key)}</span><span>${esc(value(a))}</span><span>${esc(value(b))}</span></div>`;
+    })
+    .join("");
+}
+
+function stepCell(ops) {
+  if (!ops.length) return '<div class="lane sub">No recorded step</div>';
+  const actions = ops.filter(
+    (e) =>
+      e.name !== "context.measured" &&
+      e.name !== "reasoning.replay" &&
+      !(e.name === "context.trim" && !e.data.changed),
+  );
+  const tokens = ops.find((e) => e.name === "context.measured")?.data.tokens_estimated;
+  const elapsed = Math.max(...ops.map((e) => e.at + (e.duration_ms ?? 0))) - ops[0].at;
+  const changes = actions.findLast((e) => e.data.changed && e.data.after != null);
+  const tags = actions
+    .map((e) => "<span>" + dot(color[e.error ? "Error" : e.kind]) + esc(e.title) + "</span>")
+    .join("");
+  return `<div class="lane"><div class="legend">${tags}</div><small>${duration(elapsed)} · ${fmt(tokens)}${changes ? " → " + fmt(changes.data.after) : ""} estimated tokens</small></div>`;
+}
+
+function stepData(ops) {
+  return (
+    "<div>" +
+    ops
+      .map(
+        (
+          e,
+        ) => `<details><summary>${dot(color[e.error ? "Error" : e.kind])}${esc(e.title)} · ${duration(e.duration_ms)}</summary>
+    ${fields({ start: duration(e.at), ...e.data })}</details>`,
+      )
+      .join("") +
+    "</div>"
+  );
+}
+
+function compareView() {
+  current ??= runs[0];
+  const head =
+    '<div class="row"><h1>Compare runs</h1><button class="compare-btn" data-back>← Trace explorer</button></div>';
+  if (!current || !other || !runs.includes(other) || current.meta.run_id === other.meta.run_id)
+    other = current && suggest(current, runs);
+  if (!other) {
+    $("main").innerHTML =
+      head + '<div class="panel empty">Import at least two distinct runs to compare them.</div>';
+    return;
+  }
+  const pair = [current, other],
+    rows = align(...pair);
+  const first = rows.find((row) => row.differs);
+  const warning = [
+    !sameTask(...pair) && "Task identifiers or prompts differ. Treat this as an exploratory comparison.",
+    pair.some((r) => !r.complete) &&
+      "At least one trace is partial. Deltas are hidden and missing steps may reflect lost events.",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const visible = rows.filter(
+    (row) => !query || row.sides.some((ops) => ops.some((o) => o.search.includes(query))),
+  );
+  const body = visible
+    .map(
+      (row) => `<details id="step-${Number(row.step)}" class="step-pair ${row.differs ? "different" : ""}">
+    <summary><span class="step-num">${esc(row.step)}</span>${row.sides.map(stepCell).join("")}</summary>
+    <div class="op-pair">${row.sides.map(stepData).join("")}</div></details>`,
+    )
+    .join("");
+  const message = first
+    ? `<button class="jump" data-jump="${Number(first.step)}">First action difference · Step ${esc(first.step)} ↓</button>`
+    : "No recorded action differences";
+  $("main").innerHTML =
+    head +
+    `
+    <div class="picks">${chooseRun(current, "A")}<button class="swap" data-swap aria-label="Swap runs">⇄</button>${chooseRun(other, "B")}</div>
+    ${warning ? '<div class="alert">' + warning + "</div>" : ""}
+    <div class="panel comparison"><div class="row"><h2>Run metrics</h2><small>A → B &nbsp; · &nbsp; Change below each pair</small></div>
+    <div class="metrics">${compareMetrics(pair)}</div>
+    <details class="config"><summary>Configuration &nbsp; · &nbsp; Context window ${fmt(current.usage.context_window)} → ${fmt(other.usage.context_window)}</summary>
+    <div class="setting"><b>Setting</b><b>Run A</b><b>Run B</b></div>${config(pair)}</details></div>
+    <section class="panel"><div class="row compact"><h2>Steps side by side</h2>${message}</div>
+    <p class="sub hint">Aligned by step number. Highlighted rows differ in actions, recorded arguments or errors. Expand a row to inspect both sides.</p>
+    <div class="lane-labels"><small>Step</small><b>Run A</b><b>Run B</b></div>
+    ${body || '<div class="empty">No matching steps.</div>'}</section>`;
+  for (const side of ["A", "B"])
+    $("pick" + side).onchange = (ev) => {
+      const next = runs[Number(ev.target.value)];
+      if (side === "A") {
+        if (next === other) other = current;
+        current = next;
+      } else {
+        if (next === current) current = other;
+        other = next;
+      }
+      render();
+    };
+}
 render();

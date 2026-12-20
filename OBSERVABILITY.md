@@ -45,3 +45,11 @@ npm run bench:traces
 ```
 
 Inspect accepts a directory and optional run ID prefix. Analyze and compare report descriptive totals for complete recordings. They do not pair tasks. The benchmark uses concurrent calls in a single process with two instant mock replies each. It measures recording and file costs without inference. It does not measure isolated worker memory or the percentage overhead of a real model run.
+
+## Compare two individual runs
+
+Open **Compare runs** in the explorer, or append `#compare` to the snapshot URL. Run A starts with the selected trace. For B, the viewer prefers a complete run of the same task with a different context window or feature configuration. It compares captured task text when available on both sides and falls back to task IDs. Captured text may be redacted or truncated, so check the task and configuration before interpreting differences.
+
+Select either run or use the swap button. Each metric shows A → B and the signed difference B minus A. Partial recordings suppress deltas. The configuration section highlights differences in the model, source fingerprint, capture mode, window, step limit and feature switches.
+
+Rows align by agent step. Retries and summaries stay inside that step. **First action difference** jumps to the first changed sequence of model calls, tool calls, interventions, finishes or errors. It compares tool arguments only when both traces use full capture. Timing, token counts and response text alone do not trigger a highlight. Expand a step and its operations to inspect those details. Search filters both columns together. A missing step may mean early termination or lost events.
