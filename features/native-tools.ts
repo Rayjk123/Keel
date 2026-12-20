@@ -181,9 +181,14 @@ export async function nativeLoop(
       }
       continue;
     }
-    if (pending !== undefined) return textOf(msg.parts) || pending || "finished without a summary";
+    if (pending !== undefined) {
+      if (await run.coding.finish(messages))
+        return textOf(msg.parts) || pending || "finished without a summary";
+      pending = undefined;
+      continue;
+    }
     pending = textOf(msg.parts);
-    messages.push(say("user", CONFIRM_DONE));
+    messages.push(say("user", run.coding.confirmation ?? CONFIRM_DONE));
   }
   run.save({ messages, step: maxSteps, pending });
   return stop(usage, "step_limit", "stopped: step limit reached");

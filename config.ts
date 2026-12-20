@@ -1,4 +1,5 @@
 // Explicit JSON profiles. No implicit workspace config or secret interpolation.
+import { CODING, codingNames, policy, type Policies, type CodingName } from "./features/policies.ts";
 import { readFileSync } from "node:fs";
 import { FEATURES, parseFeatures, type Features } from "./features/index.ts";
 
@@ -13,18 +14,23 @@ export type Limits = {
 };
 export type ContextPolicy = { control: "off" | "harness" | "model" | "hybrid"; fallbackThreshold?: number };
 export type Controls = {
+  coding?: Policies;
+  testCommand?: string[];
   context?: ContextPolicy;
   tools?: { exposure: "all" | "progressive" };
   resourceFeedback?: boolean;
 };
-export type Profile = Pick<Controls, "tools" | "resourceFeedback"> & {
+export type Profile = Pick<Controls, "tools" | "resourceFeedback" | "testCommand"> & {
   model?: string;
   baseUrl?: string;
   maxSteps?: number;
   contextWindow?: number;
   trace?: "off" | "metrics" | "full";
   effort?: string;
-  features?: Partial<Omit<Features, "context_management">> & { context_management?: boolean | ContextPolicy };
+  features?: Partial<Omit<Features, "context_management" | CodingName>> &
+    Partial<Record<CodingName, boolean | NonNullable<Policies[CodingName]>>> & {
+      context_management?: boolean | ContextPolicy;
+    };
   limits?: Limits;
   verify?: string[];
   loopRepeats?: number;
@@ -59,6 +65,7 @@ export function profile(value: unknown): Profile {
       "resourceFeedback",
       "limits",
       "verify",
+      "testCommand",
       "loopRepeats",
       "staleSteps",
     ],
@@ -74,9 +81,13 @@ export function profile(value: unknown): Profile {
   }
   if ("trace" in p && !["off", "full", "metrics"].includes(p.trace!)) throw Error("invalid trace");
   if ("features" in p) {
-    keys(p.features, Object.keys(FEATURES), "features");
+    keys(p.features, [...Object.keys(FEATURES), ...codingNames], "features");
     for (const [k, v] of Object.entries(p.features!)) {
       if (typeof v === "boolean") continue;
+      if (Object.hasOwn(CODING, k)) {
+        policy(k as CodingName, v);
+        continue;
+      }
       if (k !== "context_management") throw Error("features require booleans");
       keys(v, ["control", "fallbackThreshold"], "context_management");
       const c = v as ContextPolicy;
@@ -90,6 +101,13 @@ export function profile(value: unknown): Profile {
         throw Error("invalid fallbackThreshold");
     }
   }
+  if (
+    "testCommand" in p &&
+    (!Array.isArray(p.testCommand) ||
+      !p.testCommand[0] ||
+      p.testCommand.some((v) => typeof v !== "string" || v.includes("\0")))
+  )
+    throw Error("testCommand must be an argv array");
   if ("resourceFeedback" in p && typeof p.resourceFeedback !== "boolean")
     throw Error("invalid resourceFeedback");
   if ("tools" in p) {
@@ -175,6 +193,11 @@ export function configure(
     steps,
     options: {
       ...opts,
+      testCommand: p.testCommand,
+      coding: Object.fromEntries(
+        codingNames.filter((k) => p.features?.[k] !== undefined).map((k) => [k, policy(k, p.features![k])]),
+      ),
+
       context:
         typeof context === "object"
           ? context

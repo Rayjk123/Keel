@@ -113,8 +113,8 @@ export async function textLoop(
   const next = managedChat(features);
   const rec = trace(usage);
   let noCommandStreak = run.restored?.streak ?? 0;
-  try {
-    for (let step = run.restored?.step ?? 0; step < maxSteps; step++) {
+  for (let step = run.restored?.step ?? 0; step < maxSteps; step++) {
+    try {
       run.save({ messages, step, streak: noCommandStreak });
       run.check();
       if (rec) rec.step = step + 1;
@@ -129,6 +129,7 @@ export async function textLoop(
         noCommandStreak = 0;
         messages.push(msg);
         const parts = await run.batch(calls, messages, (c) => runTextTool(c, run.signal));
+        run.coding.state.reviewed = false;
         messages.push({ role: "tool", parts });
         try {
           run.observe(calls, parts);
@@ -140,10 +141,17 @@ export async function textLoop(
       if (++noCommandStreak >= MAX_CONSECUTIVE_NO_COMMAND)
         return stop(usage, "no_command", `stopped: no command in ${noCommandStreak} consecutive replies`);
       messages.push(say("user", NO_COMMAND));
+    } catch (e) {
+      if (!(e instanceof Submitted)) throw e;
+      const answer = e.summary || textOf(messages[messages.length - 1].parts);
+      if (run.coding.policies.self_review && !run.coding.state.reviewed) {
+        run.coding.state.reviewed = true;
+        messages.push(say("user", run.coding.confirmation! + " Submit again when done."));
+        continue;
+      }
+      if (await run.coding.finish(messages)) return answer;
+      run.coding.state.reviewed = false;
     }
-  } catch (e) {
-    if (e instanceof Submitted) return e.summary || textOf(messages[messages.length - 1].parts);
-    throw e;
   }
   run.save({ messages, step: maxSteps, streak: noCommandStreak });
   return stop(usage, "step_limit", "stopped: step limit reached");

@@ -54,7 +54,7 @@ function operations(r) {
       const kind =
         name === "model"
           ? "Model"
-          : name === "tool" || name.startsWith("capability.")
+          : name === "tool" || name.startsWith("capability.") || name.startsWith("coding.")
             ? "Tool"
             : name === "retry" || name.includes("cutoff")
               ? "Retry"
@@ -259,6 +259,16 @@ function render() {
         summaries.length +
         " attempts",
     };
+    for (const [name, policy] of Object.entries(m.coding ?? {})) {
+      const activity = count("coding.action").filter((e) => e.data.feature === name);
+      stats[name] =
+        policy.control +
+        " · " +
+        activity.length +
+        " events · " +
+        activity.filter((e) => e.data.error).length +
+        " errors";
+    }
     $("body").innerHTML =
       '<div class="panel"><h2>Feature activity</h2>' +
       Object.entries(m.features ?? {})
@@ -269,7 +279,7 @@ function render() {
             "</b><span>" +
             (v ? "On" : "Off") +
             "</span><span>" +
-            esc(stats[k]) +
+            esc(stats[k] ?? "Inactive") +
             "</span></div>",
         )
         .join("") +

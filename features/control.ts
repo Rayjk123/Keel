@@ -41,6 +41,9 @@ export class Control {
   get enabled() {
     return this.editable || !!this.run.options.tools || !!this.run.options.resourceFeedback;
   }
+  get catalog(): ToolDef[] {
+    return this.run.coding.enabled ? [...TOOLS, ...this.run.coding.definitions] : TOOLS;
+  }
   get actions() {
     return [
       "help",
@@ -60,15 +63,15 @@ export class Control {
       ...(this.run.options.tools
         ? [
             "load with tool name makes its schema available on the next request. Available: " +
-              TOOLS.map((t) => t.name).join(", "),
+              this.catalog.map((t) => t.name).join(", "),
           ]
         : []),
     ].join(" ");
   }
   schemas(): ToolDef[] {
-    if (!this.enabled) return TOOLS;
+    if (!this.enabled) return this.catalog;
     if (!this.run.features.native_tools) return [];
-    const visible = TOOLS.filter(
+    const visible = this.catalog.filter(
       (t) => !this.progressive || t.name === "bash" || this.state.loaded.includes(t.name),
     );
     return [
@@ -85,7 +88,9 @@ export class Control {
             ...(this.editable
               ? { id: { type: "integer", minimum: 1 }, summary: { type: "string", maxLength: 2000 } }
               : {}),
-            ...(this.run.options.tools ? { tool: { type: "string", enum: TOOLS.map((t) => t.name) } } : {}),
+            ...(this.run.options.tools
+              ? { tool: { type: "string", enum: this.catalog.map((t) => t.name) } }
+              : {}),
           },
         },
       },
@@ -105,6 +110,7 @@ export class Control {
     };
   }
   decorate(messages: Message[]) {
+    messages = this.run.coding.decorate(messages);
     if (!this.enabled || messages[0]?.role !== "system") return messages;
     const notes: string[] = [];
     if (!this.run.features.native_tools)
@@ -175,7 +181,7 @@ export class Control {
     if (action === "help") return done(this.help);
     if (action === "status") return done(this.status());
     if (action === "load") {
-      const tool = TOOLS.find((t) => t.name === a.tool);
+      const tool = this.catalog.find((t) => t.name === a.tool);
       if (!tool) return done("Unknown tool. Use help.", true);
       if (!this.state.loaded.includes(tool.name)) this.state.loaded.push(tool.name);
       this.run.usage.calibration = undefined;

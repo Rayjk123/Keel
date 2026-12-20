@@ -1,3 +1,5 @@
+import { codingNames, policy } from "./features/policies.ts";
+import { Coding, type CodingState } from "./features/coding.ts";
 import { Control, type ControlState } from "./features/control.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync, renameSync } from "node:fs";
@@ -13,7 +15,8 @@ const sessions = new WeakMap<Usage, Session>();
 export const session = (u: Usage) => sessions.get(u);
 export function failureClass(reason: string) {
   if (reason === "model_finished") return "none";
-  if (reason === "verification_failed" || reason === "verification_error") return "verification";
+  if (reason === "tests_failed" || reason === "verification_failed" || reason === "verification_error")
+    return "verification";
   if (reason === "model_error" || reason === "provider_timeout" || reason === "rate_limit") return "provider";
   if (reason === "loop_detected" || reason === "no_progress" || reason === "no_command")
     return "agent_behavior";
@@ -27,6 +30,7 @@ export function failureClass(reason: string) {
 type State = { step: number; messages: Message[]; pending?: string; streak?: number };
 type Snapshot = State & {
   control?: ControlState;
+  coding?: CodingState;
   version: 1;
   identity: string;
   usage: Usage;
@@ -39,6 +43,7 @@ type Snapshot = State & {
 };
 export class Session {
   control: Control;
+  coding: Coding;
   remainingMs() {
     return Number.isFinite(this.deadline)
       ? Math.max(0, Math.floor(this.deadline - performance.now()))
@@ -69,7 +74,7 @@ export class Session {
       throw Error("conflicting state files");
     if (o.replay) {
       this.tape = new Tape(o, task, model, f);
-      const { context, tools, resourceFeedback } = this.tape.data.controls ?? {};
+      const { coding, context, tools, resourceFeedback } = this.tape.data.controls ?? {};
       if (context !== undefined && (!context || typeof context !== "object"))
         throw Error("invalid recorded context");
       profile({
@@ -79,6 +84,7 @@ export class Session {
       });
       o = {
         ...o,
+        coding: { ...coding, ...o.coding },
         context: o.context ?? context,
         tools: o.tools ?? tools,
         resourceFeedback: o.resourceFeedback ?? resourceFeedback,
@@ -86,6 +92,16 @@ export class Session {
     }
     this.options = o;
     this.features = f;
+    this.coding = new Coding(this);
+    if (this.tape?.replay) {
+      const recorded = this.tape.data;
+      for (const name of codingNames) {
+        const on = recorded.features?.[name];
+        const expected = on ? policy(name, recorded.controls?.coding?.[name] ?? true) : undefined;
+        if (JSON.stringify(expected) !== JSON.stringify(this.coding.policies[name]))
+          throw new Halt("replay_mismatch", "coding policy changed: " + name);
+      }
+    }
     this.control = new Control(this);
     this.identity = createHash("sha256")
       .update(
@@ -94,11 +110,12 @@ export class Session {
           model,
           f,
           process.cwd(),
+          ...(this.coding.enabled ? [this.coding.identity] : []),
           ...(this.control.enabled ? [this.control.settings] : []),
         ]),
       )
       .digest("hex");
-    if (o.record) this.tape = new Tape(o, task, model, f);
+    if (o.record) this.tape = new Tape({ ...o, coding: this.coding.policies }, task, model, f);
     if (o.checkpoint || o.resume) {
       if (!f.checkpoints || this.tape)
         throw new Halt("checkpoint_error", "checkpoints require their switch and a live run");
@@ -124,6 +141,19 @@ export class Session {
           !Array.isArray(saved.observed)
         )
           throw new Halt("checkpoint_error", "unsafe or mismatched checkpoint");
+        if (this.coding.enabled) {
+          if (
+            !saved.coding ||
+            !Array.isArray(saved.coding.scopes) ||
+            !Array.isArray(saved.coding.steps) ||
+            !Array.isArray(saved.coding.changes) ||
+            !Array.isArray(saved.coding.memory) ||
+            !Number.isSafeInteger(saved.coding.failures) ||
+            saved.coding.failures < 0
+          )
+            throw new Halt("checkpoint_error", "invalid coding state");
+          this.coding.state = saved.coding;
+        }
         if (this.control.enabled) {
           if (
             !saved.control ||
@@ -194,6 +224,7 @@ export class Session {
       ...state,
       version: 1,
       identity: this.identity,
+      coding: this.coding.enabled ? this.coding.state : undefined,
       control: this.control.enabled ? this.control.state : undefined,
       busy,
       history: this.history,
@@ -212,24 +243,53 @@ export class Session {
     renameSync(tmp, this.path);
     trace(this.usage)?.event("checkpoint.saved", { step: state.step, busy });
   }
+  async feedback() {
+    this.before("tool");
+    if (this.checkpoint) this.save(this.checkpoint, true);
+    const call: ToolCallPart = {
+      name: "test_feedback",
+      id: "automatic",
+      args: { automatic: true },
+      type: "tool_call",
+    };
+    const execute = async (): Promise<Part> => ({
+      type: "tool_result",
+      callId: call.id,
+      ...(await this.coding.tests()),
+    });
+    const dispatch = () => (this.tape ? this.tape.tool(call, execute) : execute());
+    const rec = trace(this.usage);
+    const result = await (rec ? rec.tool(call, dispatch) : dispatch());
+    if (result.type !== "tool_result") throw new Halt("invalid_reply");
+    return result;
+  }
   async batch(calls: ToolCallPart[], messages: Message[], execute: (c: ToolCallPart) => Promise<Part>) {
     const cap = this.features.execution_budgets ? this.options.limits?.tools : undefined;
     if (cap && this.tools + calls.length > cap) throw new Halt("tool_limit");
     if (this.checkpoint) this.save(this.checkpoint, true);
     const results: Part[] = [];
     const available = this.control.progressive ? this.control.schemas().map((t) => t.name) : undefined;
+    let defer = false;
     for (const call of calls) {
       this.before("tool");
-      const dispatch = async () => this.control.invoke(call, messages, available) ?? execute(call);
+      if (this.coding.enabled) defer = (await this.coding.prepare(call)) || defer;
+      const normal = async () => this.control.invoke(call, messages, available) ?? execute(call);
+      const dispatch = () =>
+        this.coding.enabled ? this.coding.dispatch(call, available, normal, defer) : normal();
       const run = async () => {
         const part = this.tape ? await this.tape.tool(call, dispatch) : await dispatch();
         if (this.tape?.replay) {
           // Replay only applies in-memory operations. A newly blocked call must
           // never look successful just because the recorded observation did.
-          const applied = this.control.invoke(call, messages, available);
+          const applied =
+            this.coding.enabled &&
+            (this.coding.decode(call) !== call || codingNames.some((n) => n === call.name))
+              ? undefined
+              : this.control.invoke(call, messages, available);
           if (applied && part.type === "tool_result" && !!applied.isError !== !!part.isError)
             throw new Halt("replay_mismatch", "runtime action outcome differs");
         }
+        if (this.coding.enabled) this.coding.observe(call, part);
         this.control.tag(call, part);
         return part;
       };
@@ -248,7 +308,12 @@ export class Session {
     const outputs = parts.map((p) => (p.type === "tool_result" ? [p.isError ?? false, p.output] : null));
     const key = hash([calls.map((c) => [c.name, c.args]), outputs]);
     // Distinct successful edits often have identical acknowledgments.
-    const mutation = calls.some((c, i) => ["write", "edit", "patch"].includes(c.name) && !outputs[i]?.[0]);
+    const mutation = calls.some(
+      (c, i) =>
+        ["write", "edit", "patch", "working_memory", "planning"].includes(
+          this.coding.enabled ? this.coding.decode(c).name : c.name,
+        ) && !outputs[i]?.[0],
+    );
     const observation = mutation ? key : hash(outputs);
     const fresh = !this.observed.has(observation);
     this.observed.add(observation);

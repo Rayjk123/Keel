@@ -112,9 +112,17 @@ export function readRun(dir: string): Snapshot {
     environment: [m.platform, m.arch, m.node].join("/"),
     contract: {
       cases: digest(Object.fromEntries(cases)),
-      controls: digest({ features, context, resourceFeedback, loopRepeats, staleSteps, profile_sha256 }),
-      grader: m.source_sha256["eval/grade.ts"],
-      driver: m.source_sha256["eval/driver.ts"],
+      controls: digest({
+        features,
+        context,
+        resourceFeedback,
+        loopRepeats,
+        staleSteps,
+        profile_sha256,
+        ...(m.codingSuite ? { codingConditions: m.codingConditions } : {}),
+      }),
+      grader: m.source_sha256[m.codingSuite ? "eval/coding.ts" : "eval/grade.ts"],
+      driver: m.source_sha256[m.codingSuite ? "eval/coding.ts" : "eval/driver.ts"],
     },
     trials,
   });

@@ -1,3 +1,5 @@
+import { policy, type CodingName } from "../features/policies.ts";
+import { codingCases, setup, probe, codingScript } from "./coding.ts";
 import {
   appendFileSync,
   mkdirSync,
@@ -28,6 +30,7 @@ import { behavioral, behaviors, mechanics, id, type Case } from "./tasks.ts";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const { values: args } = parseArgs({
   options: {
+    coding: { type: "boolean" },
     tier: { type: "string" },
     task: { type: "string" },
     model: { type: "string" },
@@ -47,10 +50,14 @@ function positive(raw: string, max: number) {
 }
 const variants = positive(args.variants ?? (live ? "1" : "5"), 5);
 const repeats = positive(args.repeat ?? "1", 20);
-const cases = [
-  ...mechanics(),
-  ...Array.from({ length: variants }, (_, i) => behaviors.flatMap((n) => behavioral(i + 1, n))).flat(),
-].filter(
+const cases = (
+  args.coding
+    ? codingCases(variants)
+    : [
+        ...mechanics(),
+        ...Array.from({ length: variants }, (_, i) => behaviors.flatMap((n) => behavioral(i + 1, n))).flat(),
+      ]
+).filter(
   (c) => (args.tier === undefined || args.tier === c.tier) && (args.task === undefined || args.task === c.name),
 );
 if (!cases.length) throw Error("No matching cases");
@@ -130,6 +137,23 @@ save("manifest.json", {
   platform: process.platform,
   arch: process.arch,
   features: flags,
+  codingSuite: args.coding,
+  codingConditions: args.coding
+    ? Object.fromEntries(
+        cases.map((c) => {
+          const key = c.name.replaceAll("-", "_") as CodingName;
+          return [
+            id(c),
+            {
+              [key]: policy(
+                key,
+                c.tier === "E0" ? false : key === "instructions" ? { control: "model" } : true,
+              ),
+            },
+          ];
+        }),
+      )
+    : undefined,
   ...controls,
   profile_sha256: profile ? hash(readFileSync(profile)) : undefined,
   expected: plan.length,
@@ -161,33 +185,43 @@ async function trial(c: Case, round: number): Promise<Row> {
     ms: 0,
   };
   const temp = mkdtempSync(join(tmpdir(), "keel-eval-"));
+  const savedEnv = { ...process.env };
   const cwd = process.cwd(),
     fetch = globalThis.fetch;
   const dir = row.id + "-" + round;
   try {
     process.chdir(temp);
-    for (const [path, data] of Object.entries(c.files)) writeFileSync(path, data, { flag: "wx" });
-    process.env.TASK_ID = [c.tier, c.name, c.variant].join("-");
+    for (const [path, data] of Object.entries(c.files)) {
+      mkdirSync(resolve(path, ".."), { recursive: true });
+      writeFileSync(path, data, { flag: "wx" });
+    }
+    const codingOptions = args.coding ? setup(c) : {};
+    const trialFlags =
+      args.coding && c.tier === "E1" ? { ...flags, [c.name.replaceAll("-", "_")]: true } : flags;
+    process.env.TASK_ID = (args.coding ? "coding-" : "") + [c.tier, c.name, c.variant].join("-");
     process.env.TRACE_DIR = join(out, dir);
-    if (!live) globalThis.fetch = scripted(c);
+    if (!live) globalThis.fetch = args.coding ? codingScript(c) : scripted(c);
     const adapter = nativeAdapter(model),
       parse = adapter.fromWire;
     const reads: string[] = [],
       ranges: { offset?: unknown; limit?: unknown }[] = [];
-    adapter.fromWire = (wire) => {
-      const m = parse(wire),
-        calls = toolCallsOf(m.parts);
-      guard(c, calls);
-      for (const t of calls)
-        if (t.name === "read") {
-          const { path, offset, limit } = t.args as { path: string; offset?: unknown; limit?: unknown };
-          reads.push(path);
-          ranges.push({ offset, limit });
-        }
-      return m;
-    };
-    const result = await execute(adapter, c.task, c.steps, flags, {
+    const codingGrade = args.coding ? probe(c, adapter) : undefined;
+    if (!args.coding)
+      adapter.fromWire = (wire) => {
+        const m = parse(wire),
+          calls = toolCallsOf(m.parts);
+        guard(c, calls);
+        for (const t of calls)
+          if (t.name === "read") {
+            const { path, offset, limit } = t.args as { path: string; offset?: unknown; limit?: unknown };
+            reads.push(path);
+            ranges.push({ offset, limit });
+          }
+        return m;
+      };
+    const result = await execute(adapter, c.task, c.steps, trialFlags, {
       ...options,
+      ...codingOptions,
       ...controls,
       tools: { exposure: c.exposure },
       limits: c.limits,
@@ -196,7 +230,7 @@ async function trial(c: Case, round: number): Promise<Row> {
     if (traces.length !== 1) throw Error("Expected one trace");
     const trace = traces[0];
     const events = trace.events;
-    const failed = grade(c, {
+    const failed = (codingGrade ?? grade.bind(null, c))({
       complete: trace.complete,
       termination: result.termination,
       output: result.output,
@@ -227,6 +261,7 @@ async function trial(c: Case, round: number): Promise<Row> {
     console.error(row.id, error);
     return { ...row, failed: ["runner error"] };
   } finally {
+    process.env = savedEnv;
     globalThis.fetch = fetch;
     process.chdir(cwd);
     rmSync(temp, { recursive: true, force: true });

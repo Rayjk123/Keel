@@ -36,8 +36,10 @@ type Fixture = {
   model: string;
   window?: number;
   features?: Features;
-  controls?: Pick<Options, "context" | "resourceFeedback" | "tools">;
+  controls?: Pick<Options, "context" | "resourceFeedback" | "tools" | "coding">;
   windows?: number[];
+  project?: string[];
+  scopes?: Record<number, string[]>;
   entries: Entry[];
 };
 export function readFixture(path: string): Fixture {
@@ -67,7 +69,12 @@ export class Tape {
           task,
           model,
           features,
-          controls: { context: opts.context, tools: opts.tools, resourceFeedback: opts.resourceFeedback },
+          controls: {
+            coding: opts.coding,
+            context: opts.context,
+            tools: opts.tools,
+            resourceFeedback: opts.resourceFeedback,
+          },
           windows: [],
           entries: [],
         };

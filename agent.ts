@@ -26,6 +26,7 @@ export async function execute(
   try {
     if (run.restored && maxSteps < run.restored.step)
       throw new Halt("checkpoint_error", "maxSteps below saved step");
+    if (run.coding.enabled) await run.coding.start();
     output = await withFileState(() => adapter.loop(adapter, task, maxSteps, usage, features));
     run.tape?.check();
     run.check();

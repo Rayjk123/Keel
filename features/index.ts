@@ -1,3 +1,4 @@
+import { CODING, codingNames, type CodingName } from "./policies.ts";
 // Harness features that switch on and off one at a time, so each one can be benchmarked on its own.
 export const FEATURES = {
   native_tools: "call bash, read, write, edit and patch as native tools, instead of one fenced bash block per reply",
@@ -15,7 +16,7 @@ export const FEATURES = {
 } as const;
 
 export type Feature = keyof typeof FEATURES;
-export type Features = Record<Feature, boolean>;
+export type Features = Record<Feature, boolean> & Partial<Record<CodingName, boolean>>;
 
 const NAMES = Object.keys(FEATURES) as Feature[];
 const every = (on: boolean) => Object.fromEntries(NAMES.map((n) => [n, on])) as Features;
@@ -26,12 +27,17 @@ export function parseFeatures(spec = ""): Features {
   const features = every(true);
   for (const token of spec.split(/[\s,]+/).filter(Boolean)) {
     if (token === "all" || token === "none") {
+      for (const k of codingNames) delete features[k];
       Object.assign(features, every(token === "all"));
       continue;
     }
     const name = token.replace(/^[+-]/, "");
+    if (Object.hasOwn(CODING, name)) {
+      features[name as CodingName] = !token.startsWith("-");
+      continue;
+    }
     if (!NAMES.includes(name as Feature)) {
-      throw new Error(`FEATURES: unknown feature "${name}". Use all, none, or +name / -name with: ${NAMES.join(", ")}`);
+      throw new Error(`FEATURES: unknown feature "${name}". Use all, none, or +name / -name with: ${[...NAMES, ...codingNames].join(", ")}`);
     }
     features[name as Feature] = !token.startsWith("-");
   }
@@ -40,5 +46,7 @@ export function parseFeatures(spec = ""): Features {
 
 export function describeFeatures(features: Features): string {
   const off = NAMES.filter((n) => !features[n]);
+  const coding = codingNames.filter((k) => features[k]);
+  if (coding.length) return "features: " + [...NAMES.filter((k) => features[k]), ...coding].join(", ");
   return off.length ? `features: all on except ${off.join(", ")}` : "features: all on";
 }

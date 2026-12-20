@@ -62,6 +62,10 @@ Keel works in the folder you run it from, so try it in a scratch directory first
 | `CONTEXT_WINDOW` | automatic | Override the context window in tokens. On port 11434 Keel looks up the loaded model in Ollama's `/api/ps`, falls back to 4,096 and checks again after the first reply. Other endpoints default to 128,000. |
 | `USAGE_FILE` | unset | Save request counts, token totals and context events as JSON. |
 
+### Coding features
+
+[Configure and evaluate eight opt-in features](CODING.md) for scoped instructions, planning, repository mapping, search, working memory, Git, test feedback and self-review.
+
 ### Model profiles
 
 Use a starter profile for local Ollama or try the offline fixture without a model.

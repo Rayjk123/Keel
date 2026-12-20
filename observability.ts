@@ -1,3 +1,4 @@
+import { codingNames } from "./features/policies.ts";
 import { session, failureClass } from "./reliability.ts";
 // The harness knows about spans and events, never the transport. A future OTLP
 // sink can translate the hex IDs, timestamps, durations and attributes here.
@@ -142,7 +143,9 @@ export class Recorder {
     execute: () => Promise<Part>,
     isSubmission: (error: unknown) => boolean = () => false,
   ) {
-    const tool = ["bash", "read", "edit", "write", "patch", "keel"].includes(call.name) ? call.name : "unknown";
+    const tool = ["bash", "read", "edit", "write", "patch", "keel", ...codingNames].includes(call.name)
+      ? call.name
+      : "unknown";
     const args = JSON.stringify(call.args) ?? "";
     const key = createHash("sha256")
       .update(tool + args)
@@ -254,7 +257,8 @@ export async function begin(usage: Usage, task: string, model: string, features:
       task_id: process.env.TASK_ID ?? createHash("sha256").update(task).digest("hex").slice(0, 16),
       model,
       features: { ...features },
-      controls:session(usage)?.control.settings,
+      controls: session(usage)?.control.settings,
+      coding: session(usage)?.coding.policies,
       max_steps: maxSteps,
       limits: session(usage)?.options.limits,
       replay: !!session(usage)?.tape?.replay,
