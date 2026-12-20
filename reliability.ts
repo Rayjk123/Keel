@@ -1,3 +1,4 @@
+import { Control, type ControlState } from "./features/control.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync, renameSync } from "node:fs";
 import { trace } from "./observability.ts";
@@ -6,7 +7,7 @@ import { Halt, Submitted, Tape } from "./trajectory.ts";
 import type { Features } from "./features/index.ts";
 import type { Usage } from "./model.ts";
 import type { Message, Part, ToolCallPart } from "./messages.ts";
-import type { Options } from "./config.ts";
+import { profile, type Options } from "./config.ts";
 
 const sessions = new WeakMap<Usage, Session>();
 export const session = (u: Usage) => sessions.get(u);
@@ -25,6 +26,7 @@ export function failureClass(reason: string) {
 
 type State = { step: number; messages: Message[]; pending?: string; streak?: number };
 type Snapshot = State & {
+  control?: ControlState;
   version: 1;
   identity: string;
   usage: Usage;
@@ -36,6 +38,12 @@ type Snapshot = State & {
   stale: number;
 };
 export class Session {
+  control: Control;
+  remainingMs() {
+    return Number.isFinite(this.deadline)
+      ? Math.max(0, Math.floor(this.deadline - performance.now()))
+      : undefined;
+  }
   options: Options;
   features: Features;
   usage: Usage;
@@ -57,14 +65,40 @@ export class Session {
 
   constructor(u: Usage, f: Features, o: Options, task: string, model: string) {
     this.usage = u;
-    this.options = o;
-    this.features = f;
-    this.identity = createHash("sha256")
-      .update(JSON.stringify([task, model, f, process.cwd()]))
-      .digest("hex");
     if ([o.record, o.replay, o.checkpoint, o.resume].filter(Boolean).length > 1)
       throw Error("conflicting state files");
-    if (o.record || o.replay) this.tape = new Tape(o, task, model, f);
+    if (o.replay) {
+      this.tape = new Tape(o, task, model, f);
+      const { context, tools, resourceFeedback } = this.tape.data.controls ?? {};
+      if (context !== undefined && (!context || typeof context !== "object"))
+        throw Error("invalid recorded context");
+      profile({
+        features: context === undefined ? {} : { context_management: context },
+        ...(tools !== undefined ? { tools } : {}),
+        ...(resourceFeedback !== undefined ? { resourceFeedback } : {}),
+      });
+      o = {
+        ...o,
+        context: o.context ?? context,
+        tools: o.tools ?? tools,
+        resourceFeedback: o.resourceFeedback ?? resourceFeedback,
+      };
+    }
+    this.options = o;
+    this.features = f;
+    this.control = new Control(this);
+    this.identity = createHash("sha256")
+      .update(
+        JSON.stringify([
+          task,
+          model,
+          f,
+          process.cwd(),
+          ...(this.control.enabled ? [this.control.settings] : []),
+        ]),
+      )
+      .digest("hex");
+    if (o.record) this.tape = new Tape(o, task, model, f);
     if (o.checkpoint || o.resume) {
       if (!f.checkpoints || this.tape)
         throw new Halt("checkpoint_error", "checkpoints require their switch and a live run");
@@ -90,6 +124,16 @@ export class Session {
           !Array.isArray(saved.observed)
         )
           throw new Halt("checkpoint_error", "unsafe or mismatched checkpoint");
+        if (this.control.enabled) {
+          if (
+            !saved.control ||
+            !Number.isSafeInteger(saved.control.next) ||
+            saved.control.next < 1 ||
+            !Array.isArray(saved.control.loaded)
+          )
+            throw new Halt("checkpoint_error", "invalid control snapshot");
+          this.control.state = saved.control;
+        }
         this.restored = saved;
         Object.assign(u, saved.usage);
         this.requests = saved.requests;
@@ -150,6 +194,7 @@ export class Session {
       ...state,
       version: 1,
       identity: this.identity,
+      control: this.control.enabled ? this.control.state : undefined,
       busy,
       history: this.history,
       observed: [...this.observed],
@@ -167,14 +212,27 @@ export class Session {
     renameSync(tmp, this.path);
     trace(this.usage)?.event("checkpoint.saved", { step: state.step, busy });
   }
-  async batch(calls: ToolCallPart[], execute: (c: ToolCallPart) => Promise<Part>) {
+  async batch(calls: ToolCallPart[], messages: Message[], execute: (c: ToolCallPart) => Promise<Part>) {
     const cap = this.features.execution_budgets ? this.options.limits?.tools : undefined;
     if (cap && this.tools + calls.length > cap) throw new Halt("tool_limit");
     if (this.checkpoint) this.save(this.checkpoint, true);
     const results: Part[] = [];
+    const available = this.control.progressive ? this.control.schemas().map((t) => t.name) : undefined;
     for (const call of calls) {
       this.before("tool");
-      const run = () => (this.tape ? this.tape.tool(call, () => execute(call)) : execute(call));
+      const dispatch = async () => this.control.invoke(call, messages, available) ?? execute(call);
+      const run = async () => {
+        const part = this.tape ? await this.tape.tool(call, dispatch) : await dispatch();
+        if (this.tape?.replay) {
+          // Replay only applies in-memory operations. A newly blocked call must
+          // never look successful just because the recorded observation did.
+          const applied = this.control.invoke(call, messages, available);
+          if (applied && part.type === "tool_result" && !!applied.isError !== !!part.isError)
+            throw new Halt("replay_mismatch", "runtime action outcome differs");
+        }
+        this.control.tag(call, part);
+        return part;
+      };
       const rec = trace(this.usage);
       try {
         results.push(await (rec ? rec.tool(call, run, (e) => e instanceof Submitted) : run()));

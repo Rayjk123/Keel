@@ -11,26 +11,33 @@ export type Limits = {
   inputUsdPerMillion?: number;
   outputUsdPerMillion?: number;
 };
-export type Profile = {
+export type ContextPolicy = { control: "off" | "harness" | "model" | "hybrid"; fallbackThreshold?: number };
+export type Controls = {
+  context?: ContextPolicy;
+  tools?: { exposure: "all" | "progressive" };
+  resourceFeedback?: boolean;
+};
+export type Profile = Pick<Controls, "tools" | "resourceFeedback"> & {
   model?: string;
   baseUrl?: string;
   maxSteps?: number;
   contextWindow?: number;
   trace?: "off" | "metrics" | "full";
   effort?: string;
-  features?: Partial<Features>;
+  features?: Partial<Omit<Features, "context_management">> & { context_management?: boolean | ContextPolicy };
   limits?: Limits;
   verify?: string[];
   loopRepeats?: number;
   staleSteps?: number;
 };
-export type Options = Pick<Profile, "limits" | "verify" | "loopRepeats" | "staleSteps"> & {
-  record?: string;
-  replay?: string;
-  checkpoint?: string;
-  resume?: string;
-  signal?: AbortSignal;
-};
+export type Options = Controls &
+  Pick<Profile, "limits" | "verify" | "loopRepeats" | "staleSteps"> & {
+    record?: string;
+    replay?: string;
+    checkpoint?: string;
+    resume?: string;
+    signal?: AbortSignal;
+  };
 
 function keys(value: unknown, allowed: string[], label: string) {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw Error(label + " must be an object");
@@ -48,6 +55,8 @@ export function profile(value: unknown): Profile {
       "trace",
       "effort",
       "features",
+      "tools",
+      "resourceFeedback",
       "limits",
       "verify",
       "loopRepeats",
@@ -66,8 +75,26 @@ export function profile(value: unknown): Profile {
   if ("trace" in p && !["off", "full", "metrics"].includes(p.trace!)) throw Error("invalid trace");
   if ("features" in p) {
     keys(p.features, Object.keys(FEATURES), "features");
-    if (Object.values(p.features!).some((v) => typeof v !== "boolean"))
-      throw Error("features require booleans");
+    for (const [k, v] of Object.entries(p.features!)) {
+      if (typeof v === "boolean") continue;
+      if (k !== "context_management") throw Error("features require booleans");
+      keys(v, ["control", "fallbackThreshold"], "context_management");
+      const c = v as ContextPolicy;
+      if (!["off", "harness", "model", "hybrid"].includes(c.control)) throw Error("invalid context control");
+      if (
+        "fallbackThreshold" in c &&
+        (c.control !== "hybrid" ||
+          typeof c.fallbackThreshold !== "number" ||
+          !(c.fallbackThreshold > 0 && c.fallbackThreshold <= 1))
+      )
+        throw Error("invalid fallbackThreshold");
+    }
+  }
+  if ("resourceFeedback" in p && typeof p.resourceFeedback !== "boolean")
+    throw Error("invalid resourceFeedback");
+  if ("tools" in p) {
+    keys(p.tools, ["exposure"], "tools");
+    if (!["all", "progressive"].includes(p.tools!.exposure)) throw Error("invalid exposure");
   }
   if (
     "verify" in p &&
@@ -101,7 +128,10 @@ export function profile(value: unknown): Profile {
   return p;
 }
 
-export function configure(argv: string[], env: NodeJS.ProcessEnv = process.env) {
+export function configure(
+  argv: string[],
+  env: NodeJS.ProcessEnv = process.env,
+): { rest: string[]; features: string; steps: number; options: Options } {
   const opts: Options = {};
   let file: string | undefined;
   const rest: string[] = [];
@@ -126,7 +156,10 @@ export function configure(argv: string[], env: NodeJS.ProcessEnv = process.env) 
   if ([opts.record, opts.replay, opts.checkpoint, opts.resume].filter(Boolean).length > 1)
     throw Error("use one of --record, --replay, --checkpoint, --resume");
   const p = file ? profile(JSON.parse(readFileSync(file, "utf8"))) : {};
-  const switches = Object.entries(p.features ?? {}).map(([k, on]) => (on ? "+" : "-") + k);
+  const context = p.features?.context_management;
+  const switches = Object.entries(p.features ?? {}).map(
+    ([k, on]) => ((typeof on === "object" ? on.control !== "off" : on) ? "+" : "-") + k,
+  );
   const features = [...switches, env.FEATURES ?? ""].join(",");
   parseFeatures(features);
   if (p.model) env.MODEL ??= p.model;
@@ -142,6 +175,14 @@ export function configure(argv: string[], env: NodeJS.ProcessEnv = process.env) 
     steps,
     options: {
       ...opts,
+      context:
+        typeof context === "object"
+          ? context
+          : typeof context === "boolean"
+            ? { control: context ? "harness" : "off" }
+            : undefined,
+      tools: p.tools,
+      resourceFeedback: p.resourceFeedback,
       limits: p.limits,
       verify: p.verify,
       loopRepeats: p.loopRepeats,

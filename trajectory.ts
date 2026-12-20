@@ -36,6 +36,7 @@ type Fixture = {
   model: string;
   window?: number;
   features?: Features;
+  controls?: Pick<Options, "context" | "resourceFeedback" | "tools">;
   windows?: number[];
   entries: Entry[];
 };
@@ -61,7 +62,15 @@ export class Tape {
 
     this.data = opts.replay
       ? readFixture(opts.replay)
-      : { version: 1, task, model, features, windows: [], entries: [] };
+      : {
+          version: 1,
+          task,
+          model,
+          features,
+          controls: { context: opts.context, tools: opts.tools, resourceFeedback: opts.resourceFeedback },
+          windows: [],
+          entries: [],
+        };
     if (this.data.task !== task) throw new Halt("replay_mismatch", "task does not match fixture");
     if (opts.record) this.fd = openSync(opts.record, "wx", 0o600);
   }

@@ -142,7 +142,7 @@ export class Recorder {
     execute: () => Promise<Part>,
     isSubmission: (error: unknown) => boolean = () => false,
   ) {
-    const tool = ["bash", "read", "edit", "write", "patch"].includes(call.name) ? call.name : "unknown";
+    const tool = ["bash", "read", "edit", "write", "patch", "keel"].includes(call.name) ? call.name : "unknown";
     const args = JSON.stringify(call.args) ?? "";
     const key = createHash("sha256")
       .update(tool + args)
@@ -254,6 +254,7 @@ export async function begin(usage: Usage, task: string, model: string, features:
       task_id: process.env.TASK_ID ?? createHash("sha256").update(task).digest("hex").slice(0, 16),
       model,
       features: { ...features },
+      controls:session(usage)?.control.settings,
       max_steps: maxSteps,
       limits: session(usage)?.options.limits,
       replay: !!session(usage)?.tape?.replay,

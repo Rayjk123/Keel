@@ -128,7 +128,7 @@ export async function textLoop(
       if (calls.length) {
         noCommandStreak = 0;
         messages.push(msg);
-        const parts = await run.batch(calls, (c) => runTextTool(c, run.signal));
+        const parts = await run.batch(calls, messages, (c) => runTextTool(c, run.signal));
         messages.push({ role: "tool", parts });
         try {
           run.observe(calls, parts);

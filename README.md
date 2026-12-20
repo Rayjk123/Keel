@@ -74,6 +74,8 @@ node agent.ts --replay fixtures/retry.json
 
 See [profiles and reliability](RELIABILITY.md) for GPT-OSS, switch precedence, verification, limits and recovery. Only load trusted profiles. They can select a destination for requests and execute a verifier.
 
+[Model control experiments](MODEL-CONTROL.md) cover opt-in observation editing, resource feedback and paired tool discovery trials. Try the offline example with `node agent.ts --replay fixtures/control.json`.
+
 ### Explore an agent run
 
 With a model configured, record a task and open the resulting `traces/index.html` in a browser.

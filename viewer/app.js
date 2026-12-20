@@ -54,7 +54,7 @@ function operations(r) {
       const kind =
         name === "model"
           ? "Model"
-          : name === "tool"
+          : name === "tool" || name.startsWith("capability.")
             ? "Tool"
             : name === "retry" || name.includes("cutoff")
               ? "Retry"
@@ -214,7 +214,13 @@ function render() {
     const summaries = count("context.compact.ended");
     const stats = {
       native_tools:
-        tools.length + " tool calls · " + tools.filter((e) => e.error).length + " with errors or nonzero exit",
+        (m.controls?.tools?.exposure
+          ? m.controls.tools.exposure + " · " + count("capability.blocked").length + " blocked · "
+          : "") +
+        tools.length +
+        " tool calls · " +
+        tools.filter((e) => e.error).length +
+        " with errors or nonzero exit",
       streaming:
         count("model.ended").filter((e) => e.data.first_chunk_ms != null).length +
         " responses with stream data",
@@ -238,6 +244,14 @@ function render() {
       cancellation: r.termination === "cancelled" ? "Interrupted" : "No cancellation",
       adaptive_retry: count("retry.started").filter((e) => e.data.adaptive).length + " adaptive waits",
       context_management:
+        (m.controls?.context?.control
+          ? m.controls.context.control +
+            " · " +
+            count("capability.invoked").filter(
+              (e) => !e.data.error && ["restore", "drop", "replace"].includes(e.data.action),
+            ).length +
+            " model edits · "
+          : "") +
         (u.trims ?? 0) +
         " trims · " +
         summaries.filter((e) => e.data.changed).length +

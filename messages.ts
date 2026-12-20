@@ -6,7 +6,13 @@ import type { ToolDef } from "./tools.ts";
 export type Part =
   | { type: "text"; text: string }
   | { type: "tool_call"; id: string; name: string; args: unknown }
-  | { type: "tool_result"; callId: string; output: string; isError?: boolean }
+  | {
+      type: "tool_result";
+      callId: string;
+      output: string;
+      isError?: boolean;
+      observation?: { id: number; tool: string; original?: string };
+    }
   | { type: "reasoning"; text?: string; opaque?: unknown };
 
 export type Message = {
@@ -17,7 +23,13 @@ export type Message = {
   finish?: string;
 };
 
-export type Loop = (adapter: Adapter, task: string, maxSteps: number, usage: Usage, features: Features) => Promise<string>;
+export type Loop = (
+  adapter: Adapter,
+  task: string,
+  maxSteps: number,
+  usage: Usage,
+  features: Features,
+) => Promise<string>;
 
 export interface Adapter {
   model?: string;
@@ -37,4 +49,7 @@ export const textOf = (parts: Part[]) =>
 
 export const toolCallsOf = (parts: Part[]) => parts.filter((p): p is ToolCallPart => p.type === "tool_call");
 
-export const say = (role: "system" | "user", text: string): Message => ({ role, parts: [{ type: "text", text }] });
+export const say = (role: "system" | "user", text: string): Message => ({
+  role,
+  parts: [{ type: "text", text }],
+});

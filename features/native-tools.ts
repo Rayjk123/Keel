@@ -168,7 +168,7 @@ export async function nativeLoop(
     const calls = toolCallsOf(msg.parts);
     if (calls.length) {
       pending = undefined;
-      const parts = await run.batch(calls, async (c) => {
+      const parts = await run.batch(calls, messages, async (c) => {
         if (c.name !== "bash" || c.args instanceof BadArguments) return runNativeTool(c);
         console.error(describeCall(c));
         return { type: "tool_result", callId: c.id, ...(await asyncShell(c.args, run.signal)) };

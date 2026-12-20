@@ -47,8 +47,18 @@ export const newUsage = (): Usage => ({
 // so changes in history size should not multiply that overhead.
 type Purpose = "agent" | "summary";
 
-export function payload(adapter: Adapter, messages: Message[], features: Features, purpose: Purpose = "agent") {
-  const wire = adapter.toWire(forReplay(messages, features), TOOLS) as {
+export function payload(
+  adapter: Adapter,
+  messages: Message[],
+  features: Features,
+  purpose: Purpose = "agent",
+  usage?: Usage,
+) {
+  const control = purpose === "agent" && usage ? session(usage)?.control : undefined;
+  const wire = adapter.toWire(
+    forReplay(control?.decorate(messages) ?? messages, features),
+    control?.schemas() ?? TOOLS,
+  ) as {
     model: string;
     messages: unknown[];
     tools?: unknown[];
@@ -64,7 +74,7 @@ export function estimate(
   features: Features,
   purpose: Purpose = "agent",
 ) {
-  const wire = payload(adapter, messages, features, purpose);
+  const wire = payload(adapter, messages, features, purpose, usage);
   const chars = JSON.stringify(wire.messages).length;
   const fixed = wire.tools ? JSON.stringify(wire.tools).length : 0;
   const last = purpose === "agent" ? usage.calibration : undefined;
@@ -115,7 +125,7 @@ export async function chat(
   const retryDelayMs = Number(process.env.RETRY_DELAY_MS ?? 2000);
   const idleTimeoutMs = Number(process.env.IDLE_TIMEOUT_MS ?? 300_000);
   const stalled = `no data from the model server for ${idleTimeoutMs / 1000} seconds`;
-  const wire = payload(adapter, messages, features, purpose);
+  const wire = payload(adapter, messages, features, purpose, usage);
   const rec = trace(usage);
   if (rec) {
     const reasoning = messages.flatMap((m) => m.parts).filter((p) => p.type === "reasoning");
@@ -127,6 +137,11 @@ export async function chat(
     });
   }
   const run = session(usage);
+  if (purpose === "agent" && run?.control.enabled)
+    rec?.event("capability.advertised", {
+      tools: run.control.schemas().map((t) => t.name),
+      actions: run.control.actions,
+    });
   let retryAfter: string | null = null;
   let last = "";
   for (let attempt = 0; attempt <= RETRIES; attempt++) {

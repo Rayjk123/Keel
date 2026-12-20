@@ -1,3 +1,4 @@
+import { session } from "../reliability.ts";
 import { trace } from "../observability.ts";
 // Two progressive trims, then model summarization. A separate hard budget
 // protects both requests if one result jumps past all the thresholds.
@@ -137,6 +138,16 @@ export function contextManager(features: Features) {
     const size = (history: Message[]) => estimate(adapter, history, usage, features);
     const pct = (tokens: number) => Math.round(100 * tokens / window) + "%";
     trace(usage)?.event("context.measured", { tokens_estimated: size(messages), window, limit, source: usage.window_source });
+    const policy = session(usage)?.control.policy;
+    if (policy?.control === "model") {
+      if (size(messages) > limit) throw new ModelError("cannot fit model-managed context with reply space reserved");
+      return;
+    }
+    if (policy?.control === "hybrid") {
+      const threshold = Math.min(limit, window * (policy.fallbackThreshold ?? 0.85));
+      if (size(messages) < threshold) return;
+      trace(usage)?.event("context.fallback", { threshold, used: size(messages) });
+    }
     remember(notes, messages);
     let fellShort = false;
     while (stage < TRIMS.length && size(messages) > window * TRIMS[stage].at) {
@@ -183,7 +194,7 @@ export function managedChat(features: Features) {
     try {
       return await chat(adapter, messages, usage, features);
     } catch (error) {
-      if (!features.context_management || !(error instanceof ContextOverflow)) throw error;
+      if (!features.context_management || session(usage)?.control.policy.control === "model" || !(error instanceof ContextOverflow)) throw error;
       const size = (history: Message[]) => estimate(adapter, history, usage, features);
       const before = size(messages);
       makeRoom(messages, Math.floor(before * 0.75), size, usage);
