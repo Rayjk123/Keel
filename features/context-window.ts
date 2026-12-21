@@ -29,12 +29,20 @@ async function discover(model: string, usage: Usage) {
         redirect: "error",
       });
       if (res.ok) {
-        const { models } = (await res.json()) as { models: Loaded[] };
-        const names = [model, model + ":latest"];
-        const size = models.find(
-          (m) => names.includes(m.name ?? "") || names.includes(m.model ?? ""),
-        )?.context_length;
-        if (size && Number.isSafeInteger(size) && size > 0) {
+        const { models } = (await res.json()) as { models: (Loaded | null)[] };
+        const findSize = (name: string) =>
+          models.find((loaded) => {
+            const size = loaded?.context_length;
+            return (
+              (loaded?.name === name || loaded?.model === name) &&
+              typeof size === "number" &&
+              Number.isSafeInteger(size) &&
+              size > 0
+            );
+          })?.context_length;
+        const hasTag = model.slice(model.lastIndexOf("/") + 1).includes(":");
+        const size = findSize(model) ?? (hasTag ? undefined : findSize(model + ":latest"));
+        if (size !== undefined) {
           usage.window_source = "ollama";
           return (usage.context_window = size);
         }

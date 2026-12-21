@@ -129,6 +129,14 @@ export class Control {
       tokens: usage.input_tokens + usage.output_tokens,
       limits,
       remainingMs: this.run.remainingMs(),
+      ...(options.activation
+        ? {
+            activation: {
+              active: options.activation.filter((name) => this.active(name)),
+              inactive: options.activation.filter((name) => !this.active(name)),
+            },
+          }
+        : {}),
     };
   }
   decorate(messages: Message[], charge?: (feature: string, bytes: number) => void) {

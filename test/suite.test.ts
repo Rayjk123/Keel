@@ -60,8 +60,9 @@ test("grading requires actual ordered observations, original collateral files an
     events.slice().reverse(),
   ])
     assert.ok(check(t, bad, actual).length);
-  for (const files of [t.files, { ...actual, "other.txt": "clobber" }, { ...actual, extra: "" }])
-    assert.deepEqual(check(t, events, files), ["workspace"]);
+  assert.deepEqual(check(t, events, t.files), ["workspace", "changed: range.js"]);
+  assert.deepEqual(check(t, events, { ...actual, "other.txt": "clobber" }), ["workspace", "changed: other.txt"]);
+  assert.deepEqual(check(t, events, { ...actual, extra: "" }), ["workspace", "unexpected: extra"]);
 });
 test("paired comparisons distinguish regressions from infrastructure loss and reject duplicates", () => {
   const plan = design({

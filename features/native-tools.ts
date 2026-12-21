@@ -15,6 +15,7 @@ import type { Usage } from "../model.ts";
 import { NATIVE_SYSTEM } from "../prompts.ts";
 import { textAdapter } from "../text-mode.ts";
 import { asyncShell, runTool } from "../tools.ts";
+import { Halt } from "../trajectory.ts";
 import { cutOffNote } from "./cut-off-retry.ts";
 import type { Features } from "./index.ts";
 import { reasoningOf, reasoningParts, type Reasoning } from "./reasoning-replay.ts";
@@ -101,10 +102,14 @@ export function nativeAdapter(model: string): Adapter {
       const parts = reasoningParts(msg);
       const text = (msg.content ?? "").trim();
       if (text) parts.push({ type: "text", text });
+      const callIds = new Set<string>();
       for (const call of msg.tool_calls ?? []) {
+        const id = call.id || `call_${nextCallId++}`;
+        if (callIds.has(id)) throw new Halt("invalid_reply", "Duplicate tool call id");
+        callIds.add(id);
         parts.push({
           type: "tool_call",
-          id: call.id || `call_${nextCallId++}`,
+          id,
           name: (call.function?.name ?? "").split(/[<"'\s]/)[0],
           args: parseArguments(call.function?.arguments),
         });

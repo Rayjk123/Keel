@@ -17,18 +17,25 @@ export function validate(rows: Result[], plan: Plan) {
   for (const r of rows) {
     if (
       typeof r.run !== "string" ||
-      !r.run ||
+      !r.run.trim() ||
       runs.has(r.run) ||
       !Array.isArray(r.failed) ||
-      r.failed.some((x) => typeof x !== "string") ||
-      !r.termination ||
-      !r.classification ||
+      r.failed.some((x) => typeof x !== "string" || !x.trim()) ||
+      typeof r.termination !== "string" ||
+      !r.termination.trim() ||
+      typeof r.classification !== "string" ||
+      !r.classification.trim() ||
       r.passed !== (r.failed.length === 0) ||
       r.passed !== (r.classification === "none") ||
       (r.passed && r.termination !== "model_finished") ||
-      ![r.ms, r.input, r.output, r.requests, r.tools, r.missing].every(
-        (n) => typeof n === "number" && Number.isFinite(n) && n >= 0,
-      )
+      typeof r.ms !== "number" ||
+      !Number.isFinite(r.ms) ||
+      r.ms < 0 ||
+      typeof r.missing !== "number" ||
+      ![r.input, r.output, r.requests, r.tools, r.missing].every(
+        (n) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0,
+      ) ||
+      r.missing > r.requests
     )
       throw Error("Invalid trial evidence");
     runs.add(r.run);

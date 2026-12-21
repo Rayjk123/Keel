@@ -295,9 +295,16 @@ test("text recordings replay the submission without invoking the shell", async (
   assert.equal(cli.stdout.trim(), "text-result");
 });
 
+test("duplicate tool IDs stop the whole batch before any side effects", async () => {
+  const marker = join(tmp, "duplicate-marker");
+  serve(reply("", [call("touch " + marker), call("true")]));
+  assert.equal((await run({ limits: { tools: 2 } })).termination, "invalid_reply");
+  assert.equal(existsSync(marker), false);
+});
+
 test("a tool batch over budget cannot partially write files", async () => {
   const marker = join(tmp, "batch-marker");
-  serve(reply("", [call("touch " + marker), call("true")]));
+  serve(reply("", [call("touch " + marker), { ...call("true"), id: "two" }]));
   assert.equal((await run({ limits: { tools: 1 } })).termination, "tool_limit");
   assert.equal(existsSync(marker), false);
 });

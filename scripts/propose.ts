@@ -28,6 +28,12 @@ Object.assign(process.env, {
 });
 const adapter = nativeAdapter(model),
   parse = adapter.fromWire;
+const toWire = adapter.toWire.bind(adapter);
+adapter.toWire = (messages, tools) =>
+  toWire(
+    messages,
+    tools.filter((tool) => ["read", "write", "edit"].includes(tool.name)),
+  );
 adapter.fromWire = (r) => {
   const m = parse(r);
   for (const c of toolCallsOf(m.parts)) {

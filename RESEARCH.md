@@ -68,3 +68,19 @@ Run npm run typecheck and npm test, then follow [the lab guide](eval/LAB.md) for
 - The adapter recheck repeated the three previous Qwen read prompts twice each. Without correction 2/6 passed in 8 requests. With function-tags 6/6 passed in 16 requests. These are regression probes on one model. Local evidence lives in traces/protocol-live. Typecheck, 392 Node tests, 44 Python tests and 195 offline trials passed.
 - P1 next. Measure first-attempt and repaired success on fresh single-file issues with held-out acceptance tests, including code containing protocol syntax. Track empty submissions and transport errors separately.
 - P2. Add isolated multi-file proposals with an explicit path allowlist, diff review and independent checks. Keep grading, permission changes and merging outside the proposing agent.
+
+## Self-development round 1
+
+Run from main 5d9c9a80. See [ten work orders](eval/results/self01/tasks.tsv). Use proxied Sol through Keel for implementation until directed otherwise. Keep model selection outside core. Codex owns the experiment runner, held-out tests, review, rejection feedback, formatting and integration. A first attempt means one Keel invocation including its own internal feedback turns. A new invocation with feedback counts as an intervention even when the defect was in the experiment setup.
+
+1. P0. Record each attempt, including failures before an edit, blocked requests and repairs. Isolate one real module per task. No model access to grading or integration.
+2. P0. Require a manually reviewed diff, independent negative and positive tests, typecheck and the full regression suite. Compare the ten new tests to the unchanged baseline.
+3. P1. Separate experiment setup friction from model errors. Use repeated failure patterns to prioritize the next changes. Do not extrapolate single-file results to general issue completion.
+
+Round 1 completed locally. [Results and interventions](eval/results/self01/README.md) cover the interrupted local pilot and ten Sol patches. Seven Sol first attempts survived review. Three needed feedback. All ten passed integration.
+
+Next priorities
+
+1. P0. Supply relevant TypeScript signatures automatically, then evaluate isolated compiler feedback against the same tasks. Two Sol retries involved types outside the visible source file.
+2. P0. Preserve separate CLI and Keel usage accounting for proxy runs. Keep guard stops distinct from patch quality.
+3. P1. Test a seeded proposal workspace with one visible path and a no-change check. Hold the transport and file access constant before comparing models.

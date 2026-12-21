@@ -88,7 +88,9 @@ export function design(input: unknown, cases?: ReadonlyMap<string, unknown>) {
   )
     throw Error("Invalid repetitions or seed");
   if (
-    !d.base ||
+    d.base === null ||
+    typeof d.base !== "object" ||
+    Array.isArray(d.base) ||
     Object.keys(d.base).some(
       (k) =>
         ![
@@ -119,6 +121,9 @@ export function design(input: unknown, cases?: ReadonlyMap<string, unknown>) {
       !unique(values)
     )
       throw Error("Invalid axis " + key);
+    for (let i = 0; i < values.length; i++) {
+      if (!Object.hasOwn(values, i) || values[i] === undefined) throw Error("Invalid axis " + key);
+    }
     size *= values.length;
   }
   if (size > 4096) throw Error("Sweep exceeds 4096 trials");

@@ -131,7 +131,16 @@ export function check(t: Task, events: Observation[], actual: Record<string, str
     )
       failures.push("call " + (i + 1) + " " + c.tool);
   });
-  if (!isDeepStrictEqual(actual, { ...t.files, ...t.expect.files })) failures.push("workspace");
+  const expected = { ...t.files, ...t.expect.files };
+  if (!isDeepStrictEqual(actual, expected)) {
+    failures.push("workspace");
+    const paths = [...new Set([...Object.keys(expected), ...Object.keys(actual)])].sort();
+    for (const path of paths) {
+      if (!Object.hasOwn(actual, path)) failures.push(`missing: ${path}`);
+      else if (!Object.hasOwn(expected, path)) failures.push(`unexpected: ${path}`);
+      else if (actual[path] !== expected[path]) failures.push(`changed: ${path}`);
+    }
+  }
   return failures;
 }
 export function workspace() {
