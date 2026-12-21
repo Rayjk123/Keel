@@ -35,7 +35,7 @@ class KeelAgent(BaseInstalledAgent):
 
     @override
     async def configure(self, environment: BaseEnvironment) -> None:
-        await self.exec_as_root(environment, command="mkdir -p /tmp/keel/features && chmod -R 777 /tmp/keel")
+        await self.exec_as_root(environment, command="mkdir -p /tmp/keel/features /tmp/keel/protocols && chmod -R 777 /tmp/keel")
         for path in SOURCES:
             await environment.upload_file(path, f"{REMOTE_DIR}/{path.relative_to(ROOT)}")
 

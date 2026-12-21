@@ -1,4 +1,5 @@
 // Explicit JSON profiles. No implicit workspace config or secret interpolation.
+import { protocols } from "./protocols/index.ts";
 import {
   activatable,
   completions,
@@ -108,8 +109,12 @@ export function profile(value: unknown): Profile {
   )
     throw Error("invalid activation allowlist");
   if ("recovery" in p) {
-    keys(p.recovery, ["strategy", "attempts", "trigger"], "recovery");
+    keys(p.recovery, ["strategy", "attempts", "trigger", "protocol"], "recovery");
     const r = p.recovery!;
+    if (r.trigger === "invalid_tool_call") {
+      if (!r.protocol || !protocols.includes(r.protocol))
+        throw Error("invalid_tool_call requires an explicit protocol: " + protocols.join(", "));
+    } else if ("protocol" in r) throw Error("protocol requires invalid_tool_call");
     if (
       !recoveryModes.includes(r.strategy) ||
       !Number.isSafeInteger(r.attempts) ||

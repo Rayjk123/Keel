@@ -211,7 +211,7 @@ export function stop(usage: Usage, reason: string, message: string) {
 let fingerprint: Promise<string | undefined> | undefined;
 async function sourceHash() {
   const hash = createHash("sha256");
-  for (const dir of ["./", "./features/"]) {
+  for (const dir of ["./", "./features/", "./protocols/"]) {
     const base = new URL(dir, import.meta.url);
     for (const file of (await readdir(base)).filter((name) => name.endsWith(".ts")).sort()) {
       hash

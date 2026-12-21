@@ -41,7 +41,7 @@ function allowed(path: string) {
     registry.some((r) => r.path === path) ||
     /^features\.context_management\.(control|strategy|threshold|fallbackThreshold)$/.test(path) ||
     /^features\.working_memory\.(control|capacity|architecture)$/.test(path) ||
-    /^recovery\.(strategy|attempts|trigger)$/.test(path)
+    /^recovery\.(strategy|attempts|trigger|protocol)$/.test(path)
   );
 }
 function set(target: Record<string, unknown>, path: string, value: unknown) {

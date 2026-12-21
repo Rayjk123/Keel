@@ -638,7 +638,7 @@ test("native textual calls can request a bounded correction but never execute as
   const text = "<function=write>\n<parameter=path>unexpected</parameter>\n</function>\n</tool_call>";
   const opts: Options = {
     completionPolicy: "none",
-    recovery: { strategy: "retry", trigger: "invalid_tool_call", attempts: 1 },
+    recovery: { strategy: "retry", trigger: "invalid_tool_call", protocol: "function-tags", attempts: 1 },
   };
   serve(text);
   assert.equal((await run("", { completionPolicy: "none" })).output, text);
@@ -661,5 +661,8 @@ test("native textual calls can request a bounded correction but never execute as
   assert.equal((await run("", opts)).termination, "model_finished");
   assert.equal(requests.length, 1);
   assert.throws(() => profile({ recovery: { ...opts.recovery, strategy: "rollback" } }));
-  await assert.rejects(execute(textAdapter("fake"), "task", 3, parseFeatures("-native_tools"), opts), /native_tools/);
+  await assert.rejects(
+    execute(textAdapter("fake"), "task", 3, parseFeatures("-native_tools"), opts),
+    /native_tools/,
+  );
 });

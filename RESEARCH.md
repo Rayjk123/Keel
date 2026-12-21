@@ -60,3 +60,11 @@ Run npm run typecheck and npm test, then follow [the lab guide](eval/LAB.md) for
 - P1 complete. Matched conditions, cross-run checks, failure breakdowns and advisory human or local model review are available. Keep the deterministic grade independent. Fixed a flaky proxy test by checking flush order directly.
 - Verification on Node 22.18. Typecheck, 390 Node tests, 43 Python tests, 123 baseline trials with zero regressions, 64 factorial trials and 8 new scripted cases passed. Local viewer at traces/suite-verified/index.html.
 - P1 next. Investigate batched actions when separate turns are requested and confirmation drift after correct edits. Evaluate negative examples where XML is wanted. Replicate across models and fresh tasks before changing defaults. Free disk remains a constraint for the paused external trials.
+
+## Protocol separation and self-development
+
+- Model names never select a correction. The [protocol registry](protocols/README.md) owns recognition and fixed hints. Keel controls budgets, native execution and replay. An invalid_tool_call policy now needs an explicit protocol. Existing model defaults are unchanged.
+- Keel was used to develop the detector. Qwen3-Coder failed to stream a full adapter containing literal markers. Devstral submitted text without a file and failed the public gate. Qwen then produced the narrower detector using escaped delimiters in two steps. The request specified the matching conditions. Independent tests and manual review controlled integration. The result demonstrates bounded implementation with supervision.
+- The adapter recheck repeated the three previous Qwen read prompts twice each. Without correction 2/6 passed in 8 requests. With function-tags 6/6 passed in 16 requests. These are regression probes on one model. Local evidence lives in traces/protocol-live. Typecheck, 392 Node tests, 44 Python tests and 195 offline trials passed.
+- P1 next. Measure first-attempt and repaired success on fresh single-file issues with held-out acceptance tests, including code containing protocol syntax. Track empty submissions and transport errors separately.
+- P2. Add isolated multi-file proposals with an explicit path allowlist, diff review and independent checks. Keep grading, permission changes and merging outside the proposing agent.

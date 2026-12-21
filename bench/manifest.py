@@ -10,7 +10,7 @@ from pathlib import Path
 import features
 
 ROOT = Path(__file__).resolve().parent.parent
-SOURCES = sorted([*ROOT.glob("*.ts"), *ROOT.glob("features/*.ts")])
+SOURCES = sorted([*ROOT.glob("*.ts"), *ROOT.glob("features/*.ts"), *ROOT.glob("protocols/*.ts")])
 CONTEXT_FIELDS = (
     "context_window", "window_source", "trims", "emergency_trims", "compactions",
     "failed_compactions", "overflow_retries", "summary_requests", "summary_input_tokens", "summary_output_tokens",

@@ -1,3 +1,4 @@
+import { protocols, type Protocol } from "../protocols/index.ts";
 import { FEATURES } from "./index.ts";
 import { memories, CODING, codingNames, type CodingName } from "./policies.ts";
 
@@ -18,6 +19,7 @@ export const recoveryTriggers = ["stall", "tool_error", "test_failure", "invalid
 export type Recovery = {
   strategy: (typeof recoveryModes)[number];
   attempts: number;
+  protocol?: Protocol;
   trigger: (typeof recoveryTriggers)[number];
 };
 export const registry = [
@@ -49,6 +51,7 @@ export const registry = [
     default: null,
     choices: recoveryModes,
     triggers: recoveryTriggers,
+    protocols,
   },
   { name: "activation", path: "activation", default: [], choices: activatable },
   { name: "tool_discovery", path: "tools.exposure", default: "all", choices: ["all", "progressive"] },

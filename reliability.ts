@@ -1,3 +1,4 @@
+import { correctionFor } from "./protocols/index.ts";
 import { Lifecycle } from "./features/lifecycle.ts";
 import { say } from "./messages.ts";
 import { codingNames, policy } from "./features/policies.ts";
@@ -357,7 +358,7 @@ export class Session {
       );
     }
   }
-  private intervene(trigger: string, messages: Message[]) {
+  private intervene(trigger: string, messages: Message[], correction?: string) {
     const policy = this.options.recovery;
     if (!policy || policy.trigger !== trigger) return false;
     if (this.recoveries >= policy.attempts) {
@@ -372,27 +373,22 @@ export class Session {
     messages.push(
       say(
         "user",
-        trigger === "invalid_tool_call"
-          ? "No tool ran. The previous function request was missing its opening tool_call wrapper. Start the native call with <tool_call> before the function tag, close it with </tool_call>, then wait for the result. No prose."
-          : policy.strategy === "replan"
+        correction ??
+          (policy.strategy === "replan"
             ? "Reassess the evidence and choose a different approach. State a revised plan before continuing."
             : policy.strategy === "retry"
               ? "Inspect the failure and retry with corrected arguments. Do not repeat successful side effects."
-              : "Check the rollback result and repair the cause before resubmitting.",
+              : "Check the rollback result and repair the cause before resubmitting."),
       ),
     );
     return true;
   }
   recoverInvalidCall(text: string, messages: Message[]) {
-    // Treat leaked provider syntax only as a retry signal. Never parse or run it.
-    if (
-      this.options.recovery?.trigger !== "invalid_tool_call" ||
-      text.includes("<tool_call>") ||
-      !/<function=[a-zA-Z0-9_-]+>/.test(text) ||
-      !/<\/function>\s*<\/tool_call>\s*$/.test(text)
-    )
-      return false;
-    if (!this.intervene("invalid_tool_call", messages))
+    const policy = this.options.recovery;
+    if (policy?.trigger !== "invalid_tool_call" || !policy.protocol) return false;
+    const hint = correctionFor(policy.protocol, text);
+    if (!hint) return false;
+    if (!this.intervene(policy.trigger, messages, hint))
       throw new Halt("invalid_reply", "Repeated textual tool request");
     return true;
   }

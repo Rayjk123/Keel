@@ -70,6 +70,8 @@ Compare [four completion policies](CODING.md#completion-policy) and inspect [rec
 
 ### Model profiles
 
+[Protocol adapters](protocols/README.md) provide optional format corrections. Select one explicitly in the recovery settings.
+
 Use a starter profile for local Ollama or try the offline fixture without a model.
 
 ```sh
