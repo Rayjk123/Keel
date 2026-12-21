@@ -175,7 +175,7 @@ export async function nativeLoop(
       });
       messages.push({ role: "tool", parts });
       try {
-        run.observe(calls, parts);
+        run.observe(calls, parts, messages);
       } finally {
         run.save({ messages, step: step + 1 });
       }

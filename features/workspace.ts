@@ -252,6 +252,10 @@ export class GitTools {
       if (after !== undefined && before !== after) this.last = { file: local, before, after };
     };
   }
+  async rollback() {
+    if (!this.last) throw Error("No retained snapshot");
+    return this.run({ action: "undo", path: this.last.file }, true);
+  }
   invalidate() {
     this.last = undefined;
   }

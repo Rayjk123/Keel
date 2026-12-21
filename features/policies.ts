@@ -1,4 +1,5 @@
 // Sparse additions keep old experiments and the original switch matrix intact.
+export const memories = ["pinned", "recent", "recall"] as const;
 export const CODING = {
   instructions: ["harness", "model"],
   planning: ["model", "harness"],
@@ -14,6 +15,8 @@ export type Policy = {
   control: "model" | "harness" | "hybrid" | "off";
   maxRetries?: number;
   allowUndo?: boolean;
+  architecture?: (typeof memories)[number];
+  capacity?: number;
 };
 export type Policies = Partial<Record<CodingName, Policy>>;
 export const codingNames = Object.keys(CODING) as CodingName[];
@@ -25,6 +28,10 @@ export function policy(name: CodingName, value: unknown): Policy {
     throw Error("Invalid " + name + " control");
   for (const k of Object.keys(p)) {
     if (k === "control") continue;
+    if (name === "working_memory" && (p.control === "model" || p.control === "hybrid")) {
+      if (k === "architecture" && memories.some((x) => x === p.architecture)) continue;
+      if (k === "capacity" && Number.isInteger(p.capacity) && p.capacity! >= 1 && p.capacity! <= 12) continue;
+    }
     if (
       k === "maxRetries" &&
       name === "test_feedback" &&

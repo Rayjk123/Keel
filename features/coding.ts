@@ -60,6 +60,7 @@ export class Coding {
     };
   }
   event(feature: CodingName, action: string, details: Record<string, unknown> = {}) {
+    this.run.lifecycle.emit("decision", feature, action);
     trace(this.run.usage)?.event("coding.action", { feature, action, ...details });
   }
   async start() {
@@ -192,22 +193,57 @@ export class Coding {
       list.push(schema("test_feedback", "Run the configured public test command and inspect bounded output."));
     return list;
   }
-  decorate(messages: Message[]) {
+  decorate(messages: Message[], charge?: (feature: string, bytes: number) => void) {
     if (!this.enabled || messages[1]?.role !== "user") return messages;
     const notes = [...this.initial, ...this.state.scopes];
     if (this.policies.planning?.control === "harness")
       notes.push("Before work set a plan using planning. Complete all steps before submitting.");
-    if (this.state.steps.length) notes.push("Plan (IDs start at 1) " + JSON.stringify(this.state.steps));
-    if (this.state.memory.length || this.state.changes.length)
-      notes.push(
-        "Working memory " + JSON.stringify({ facts: this.state.memory, activity: this.state.changes }),
-      );
+    if (this.run.control.active("planning") && this.state.steps.length)
+      notes.push("Plan (IDs start at 1) " + JSON.stringify(this.state.steps));
+    if (this.run.control.active("working_memory") && (this.state.memory.length || this.state.changes.length)) {
+      const memory = this.policies.working_memory;
+      const facts = this.state.memory.slice();
+      if (memory?.architecture === "recall") {
+        const words = new Set(
+          (textOf(messages[1].parts) + " " + textOf(messages.at(-1)!.parts))
+            .toLowerCase()
+            .match(/[a-z0-9_]+/g) ?? [],
+        );
+        const score = (v: string[]) =>
+          new Set(
+            (
+              v
+                .join(" ")
+                .toLowerCase()
+                .match(/[a-z0-9_]+/g) ?? []
+            ).filter((w) => words.has(w)),
+          ).size;
+        facts
+          .reverse()
+          .sort((a, b) => score(b) - score(a))
+          .splice(3);
+      }
+      notes.push("Working memory " + JSON.stringify({ facts, activity: this.state.changes }));
+    }
     if (!this.run.features.native_tools && this.definitions.length)
       notes.push(
         'For built-ins use one fenced bash line: keel NAME {"action":"list"}. Available schemas ' +
           JSON.stringify(this.definitions),
       );
     if (!notes.length) return messages;
+    if (charge)
+      for (const note of notes) {
+        const feature = note.startsWith("Working memory ")
+          ? "working_memory"
+          : note.startsWith("Plan (") || note.startsWith("Before work")
+            ? "planning"
+            : note.startsWith("repository_map\n")
+              ? "repository_map"
+              : note.startsWith("For built-ins")
+                ? "tool_discovery"
+                : "instructions";
+        charge(feature, Buffer.byteLength(note));
+      }
     const decorated = [...messages];
     decorated[1] = say(
       "user",
@@ -252,11 +288,23 @@ export class Coding {
     if (a.action === "delete") {
       if (!facts.delete(key)) throw Error("Unknown key");
     } else if (a.action === "set") {
-      if (!facts.has(key) && facts.size >= 12) throw Error("Memory full");
+      const config = this.policies.working_memory;
+      if (!facts.has(key) && facts.size >= (config?.capacity ?? 12)) {
+        if (config?.architecture !== "recent") throw Error("Memory full");
+        facts.delete(facts.keys().next().value!);
+      }
+      if (config?.architecture === "recent") facts.delete(key);
       facts.set(key, string(a.value, 400));
     } else throw Error("Invalid memory action");
     this.state.memory = [...facts];
     return "Memory " + a.action + " " + key;
+  }
+  async rollback() {
+    try {
+      return await this.git.rollback();
+    } catch {
+      return "Rollback unavailable. Inspect current files before another edit.";
+    }
   }
   async tests() {
     this.run.check();
@@ -318,6 +366,12 @@ export class Coding {
     )
       return result("Set a plan first.", true);
     if (!codingNames.includes(name)) {
+      // A later mutation attempt makes the older automatic rollback target ambiguous.
+      if (
+        this.run.options.recovery?.strategy === "rollback" &&
+        ["bash", "edit", "write", "patch"].includes(name)
+      )
+        this.git.invalidate();
       const capture =
         this.policies.git?.allowUndo && ["edit", "write"].includes(name)
           ? this.git.capture(a?.path)
@@ -393,6 +447,8 @@ export class Coding {
   get confirmation() {
     const mode = this.run.completion;
     if (mode === "none") return;
+    this.run.nextRequestOwner = mode === "self_review" ? "self_review" : "completion";
+    this.run.lifecycle.emit("decision", this.run.nextRequestOwner, mode);
     trace(this.run.usage)?.event("completion.request", { policy: mode });
     if (mode === "summary")
       return this.run.features.native_tools ? CONFIRM_DONE : "Summarize the completed work briefly.";
@@ -409,6 +465,8 @@ export class Coding {
       p.planning?.control === "harness" &&
       (!this.state.steps.length || this.state.steps.some((s) => !s.done))
     ) {
+      this.run.nextRequestOwner = "planning";
+      this.run.lifecycle.emit("decision", "planning", "incomplete");
       messages.push(say("user", "Finish the plan and mark completed steps before submitting."));
       return false;
     }
@@ -419,6 +477,8 @@ export class Coding {
       if (part.isError) {
         if (++this.state.failures > (p.test_feedback.maxRetries ?? 2))
           throw new Halt("tests_failed", "public tests failed after the repair budget");
+        this.run.nextRequestOwner = "test_feedback";
+        await this.run.recoverTest(messages);
         messages.push(
           say(
             "user",

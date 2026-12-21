@@ -6,7 +6,7 @@ import { trace } from "../observability.ts";
 import { TOOLS, type ToolDef } from "../tools.ts";
 
 type Result = Extract<Part, { type: "tool_result" }>;
-export type ControlState = { next: number; loaded: string[] };
+export type ControlState = { next: number; loaded: string[]; active?: string[] };
 
 // Only observation bodies can change. Call IDs, tool envelopes, task and
 // instructions are immutable through this interface.
@@ -39,15 +39,26 @@ export class Control {
     return this.run.options.tools?.exposure === "progressive";
   }
   get enabled() {
-    return this.editable || !!this.run.options.tools || !!this.run.options.resourceFeedback;
+    return (
+      !!this.run.options.activation ||
+      this.editable ||
+      !!this.run.options.tools ||
+      !!this.run.options.resourceFeedback
+    );
+  }
+  active(name: string) {
+    return !this.run.options.activation?.some((n) => n === name) || !!this.state.active?.includes(name);
   }
   get catalog(): ToolDef[] {
-    return this.run.coding.enabled ? [...TOOLS, ...this.run.coding.definitions] : TOOLS;
+    return this.run.coding.enabled
+      ? [...TOOLS, ...this.run.coding.definitions.filter((t) => this.active(t.name))]
+      : TOOLS;
   }
   get actions() {
     return [
       "help",
       "status",
+      ...(this.run.options.activation ? ["activate", "deactivate"] : []),
       ...(this.editable ? ["list", "drop", "replace", "restore"] : []),
       ...(this.run.options.tools ? ["load"] : []),
     ];
@@ -55,6 +66,14 @@ export class Control {
   get help() {
     return [
       "help shows this catalog. status shows resources.",
+      ...(this.run.options.activation
+        ? [
+            "Use activate or deactivate with feature. Effective next turn. Allowed: " +
+              this.run.options.activation.join(", ") +
+              ". Active: " +
+              (this.state.active ?? []).join(", "),
+          ]
+        : []),
       ...(this.editable
         ? [
             "list shows past tool output IDs. drop archives one output by id. replace archives it and substitutes a shorter summary. restore restores an archived id.",
@@ -85,6 +104,9 @@ export class Control {
           required: ["action"],
           properties: {
             action: { type: "string", enum: this.actions },
+            ...(this.run.options.activation
+              ? { feature: { type: "string", enum: this.run.options.activation } }
+              : {}),
             ...(this.editable
               ? { id: { type: "integer", minimum: 1 }, summary: { type: "string", maxLength: 2000 } }
               : {}),
@@ -109,8 +131,8 @@ export class Control {
       remainingMs: this.run.remainingMs(),
     };
   }
-  decorate(messages: Message[]) {
-    messages = this.run.coding.decorate(messages);
+  decorate(messages: Message[], charge?: (feature: string, bytes: number) => void) {
+    messages = this.run.coding.decorate(messages, charge);
     if (!this.enabled || messages[0]?.role !== "system") return messages;
     const notes: string[] = [];
     if (!this.run.features.native_tools)
@@ -123,6 +145,12 @@ export class Control {
       notes.push("Call keel with action load and tool name before using a missing tool. Wait for its schema.");
     if (this.run.options.resourceFeedback) notes.push("Keel status " + JSON.stringify(this.status()));
     if (!notes.length) return messages;
+    if (charge)
+      for (const note of notes)
+        charge(
+          note.startsWith("Keel status") ? "resource_feedback" : "tool_discovery",
+          Buffer.byteLength(note),
+        );
     return [say("system", [textOf(messages[0].parts), ...notes].join("\n")), ...messages.slice(1)];
   }
   private args(call: ToolCallPart): unknown {
@@ -160,17 +188,20 @@ export class Control {
       return result(typeof value === "string" ? value : JSON.stringify(value), error);
     };
     const fields =
-      action === "load"
-        ? ["tool"]
-        : action === "replace"
-          ? ["id", "summary"]
-          : ["drop", "restore"].includes(action)
-            ? ["id"]
-            : [];
+      action === "activate" || action === "deactivate"
+        ? ["feature"]
+        : action === "load"
+          ? ["tool"]
+          : action === "replace"
+            ? ["id", "summary"]
+            : ["drop", "restore"].includes(action)
+              ? ["id"]
+              : [];
     // Some providers populate optional schema fields on every call. Only
     // consume the arguments owned by this action, never infer a different one.
     const declared = [
       "action",
+      ...(this.run.options.activation ? ["feature"] : []),
       ...(this.editable ? ["id", "summary"] : []),
       ...(this.run.options.tools ? ["tool"] : []),
     ];
@@ -178,6 +209,22 @@ export class Control {
     if (action === "invalid" || extra.some((k) => !declared.includes(k)))
       return done("Invalid action or arguments. Use help.", true);
     if (extra.length) rec?.event("capability.unused_fields", { action, fields: extra });
+    if (action === "activate" || action === "deactivate") {
+      const feature = this.run.options.activation?.find((n) => n === a.feature);
+      if (!feature) return done("Feature is not delegated", true);
+      const active = new Set(this.state.active);
+      if (action === "activate") {
+        active.add(feature);
+        if (this.progressive && !this.state.loaded.includes(feature)) this.state.loaded.push(feature);
+      } else {
+        active.delete(feature);
+        this.state.loaded = this.state.loaded.filter((n) => n !== feature);
+      }
+      this.state.active = [...active];
+      this.run.usage.calibration = undefined;
+      this.run.lifecycle.emit("decision", feature, action);
+      return done(feature + " " + action + "d for next turn");
+    }
     if (action === "help") return done(this.help);
     if (action === "status") return done(this.status());
     if (action === "load") {

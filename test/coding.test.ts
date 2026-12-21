@@ -460,3 +460,176 @@ test("text mode remains single-submit by default and can request confirmation", 
     if (requests.length === 2) assert.match(last(1), /Submit again/);
   }
 });
+
+test("model activation is allowlisted, delayed until the next turn and replayable", async () => {
+  const opts: Options = { activation: ["working_memory"], tools: { exposure: "progressive" } };
+  const activate = call("keel", { action: "activate", feature: "working_memory" });
+  const list = call("working_memory", { action: "list" });
+  serve(
+    call("keel", { action: "activate", feature: "git" }),
+    call("keel", { action: "load", tool: "working_memory" }),
+    [activate, list],
+    list,
+    call("keel", { action: "deactivate", feature: "working_memory" }),
+    list,
+  );
+  const r = await run("working_memory", { ...opts, record: "tape" });
+  assert.equal(r.termination, "model_finished");
+  assert.match(last(1), /not delegated/);
+  assert.match(last(2), /Unknown tool/);
+  assert.match(last(3), /Unavailable/);
+  assert.equal(last(4), "[]");
+  assert.match(last(6), /Unavailable/);
+  assert.deepEqual(
+    [0, 3, 5].map((n) => tools(n).includes("working_memory")),
+    [false, true, false],
+  );
+  assert.equal((await run("working_memory", { replay: "tape" })).termination, "model_finished");
+  await assert.rejects(run("working_memory", { activation: ["code_search"], replay: "tape" }), /changed/);
+  await assert.rejects(run("", opts), /activation/);
+  await assert.rejects(
+    run("working_memory", { ...opts, coding: { working_memory: { control: "hybrid" } } }),
+    /activation/,
+  );
+});
+test("activation and model memory survive safe checkpoints", async () => {
+  serve(
+    call("keel", { action: "activate", feature: "working_memory" }),
+    call("working_memory", { action: "set", key: "x", value: "ticket" }),
+  );
+  const activation: Options["activation"] = ["working_memory"];
+  await run("working_memory", { activation, checkpoint: "cp" }, 2);
+  serve(call("working_memory", { action: "get", key: "x" }));
+  const saved = JSON.parse(readFileSync("cp", "utf8"));
+  saved.resources.working_memory.tools = -1;
+  writeFileSync("invalid", JSON.stringify(saved));
+  await assert.rejects(run("working_memory", { activation, resume: "invalid" }), /checkpoint|resource/);
+  const resumed = await run("working_memory", { activation, resume: "cp" });
+  assert.equal(resumed.resources.working_memory.tools, 2);
+  assert.equal(
+    Object.values(resumed.resources).reduce((sum, c) => sum + c.input, 0),
+    resumed.usage.input_tokens,
+  );
+  assert.ok(tools(0).includes("working_memory"));
+  assert.equal(last(1), "ticket");
+});
+test("recent memory evicts by last write, pinned rejects overflow and recall ranks relevant facts", async () => {
+  const set = (key: string) => call("working_memory", { action: "set", key, value: "value-" + key });
+  for (const architecture of ["recent", "pinned", "recall"] as const) {
+    serve(set("task"), set("b"), set("c"), set("d"), set("e"), call("working_memory", { action: "list" }));
+    await run("working_memory", {
+      coding: { working_memory: { control: "model", architecture, capacity: 4 } },
+    });
+    const facts = JSON.parse(last(6));
+    assert.equal(facts.length, 4);
+    assert.equal(facts[0][0], architecture === "recent" ? "b" : "task");
+    if (architecture === "recall") {
+      assert.match(requests[5].messages[1].content, /value-task/);
+      assert.doesNotMatch(requests[5].messages[1].content, /value-b/);
+      assert.match(last(6), /value-b/);
+    }
+  }
+});
+test("bounded recovery prompts once and cannot evade budgets or re-execute tools", async () => {
+  const events: string[] = [];
+  const missing = call("read", { path: "absent" });
+  serve(missing, missing, missing);
+  const r = await run("", {
+    staleSteps: 1,
+    recovery: { trigger: "stall", strategy: "replan", attempts: 1 },
+    hooks: [
+      (e) => {
+        if (e.feature === "recovery") events.push(e.reason);
+      },
+    ],
+  });
+  assert.equal(r.termination, "no_progress");
+  assert.match(last(2), /revised plan/);
+  assert.ok(events.includes("exhausted"));
+  serve(missing, missing);
+  const retry: Options = {
+    recovery: { trigger: "tool_error", strategy: "retry", attempts: 1 },
+    limits: { tools: 1 },
+  };
+  assert.equal((await run("", retry)).termination, "tool_limit");
+  assert.match(last(1), /corrected arguments/);
+});
+test("rollback restores dirty text after a failing test, preserves outside changes and never runs on replay", async () => {
+  const name = "git,test_feedback";
+  const opts: Options = {
+    completionPolicy: "none",
+    coding: { git: { control: "model", allowUndo: true } },
+    recovery: { trigger: "test_failure", strategy: "rollback", attempts: 1 },
+    testCommand: argv("process.exit(require('fs').readFileSync('x','utf8')==='original'?0:1)"),
+  };
+  const edit = [call("read", { path: "x" }), call("write", { path: "x", content: "changed" })];
+  writeFileSync("x", "original");
+  serve(...edit, "try", "repaired");
+  const r = await run(name, { ...opts, record: "tape" });
+  assert.equal(r.termination, "model_finished");
+  assert.equal(readFileSync("x", "utf8"), "original");
+  assert.equal(r.resources.recovery.tools, 1);
+  writeFileSync("x", "outside");
+  assert.equal((await run(name, { replay: "tape" })).termination, "model_finished");
+  assert.equal(readFileSync("x", "utf8"), "outside");
+  serve(...edit, "try");
+  await run(
+    name,
+    { ...opts, testCommand: argv("require('fs').writeFileSync('x','concurrent');process.exit(1)") },
+    3,
+  );
+  assert.equal(readFileSync("x", "utf8"), "concurrent");
+  writeFileSync("x", "original");
+  serve(...edit, call("bash", { command: "echo y > other" }), "try");
+  await run(name, opts, 4);
+  assert.equal(readFileSync("x", "utf8"), "changed");
+  await assert.rejects(run(name, { ...opts, coding: {} }), /allowUndo/);
+});
+test("observer failure is isolated, charges reconcile and multiple calls are separate", async () => {
+  const phase: string[] = [];
+  serve(call("working_memory", { action: "set", key: "foo", value: "SECRET" }), "draft", "final");
+  const r = await run("working_memory", {
+    hooks: [
+      () => {
+        throw Error("observer failed");
+      },
+      (e) => {
+        phase.push(e.phase);
+        assert.ok(Object.isFrozen(e));
+      },
+    ],
+  });
+  assert.equal(r.output, "final");
+  assert.deepEqual([phase[0], phase.at(-1)], ["start", "finish"]);
+  assert.equal(phase.filter((p) => p === "after_model").length, 3);
+  assert.equal(r.resources.working_memory.tools, 1);
+  assert.equal(r.resources.completion.requests, 1);
+  assert.equal(
+    Object.values(r.resources).reduce((s, t) => s + t.input, 0),
+    r.usage.input_tokens,
+  );
+  assert.equal(
+    Object.values(r.resources).reduce((s, t) => s + t.output, 0),
+    r.usage.output_tokens,
+  );
+  assert.doesNotMatch(JSON.stringify(r.resources), /SECRET/);
+});
+test("public syntax gate catches a plan without a file and malformed source without executing it", async () => {
+  const opts: Options = {
+    completionPolicy: "none",
+    testCommand: [process.execPath, "--check", "candidate.ts"],
+  };
+  serve(
+    "Here is the plan",
+    call("write", { path: "candidate.ts", content: "const x=1;\\n" }),
+    "done",
+    call("read", { path: "candidate.ts" }),
+    call("write", { path: "candidate.ts", content: "throw Error('must not execute')" }),
+    "fixed",
+  );
+  const r = await run("test_feedback", opts);
+  assert.equal(r.termination, "model_finished");
+  assert.match(last(1), /Public tests failed/);
+  assert.match(last(3), /Public tests failed/);
+  assert.equal(r.resources.test_feedback.tools, 3);
+});

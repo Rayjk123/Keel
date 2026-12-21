@@ -269,7 +269,33 @@ function render() {
         activity.filter((e) => e.data.error).length +
         " errors";
     }
+    const charges = r.events.find((e) => e.name === "run.ended")?.data.resources ?? {};
+    const resourceRows = Object.entries(charges)
+      .map(
+        ([k, v]) =>
+          '<div class="feature"><b>' +
+          esc(words(k)) +
+          "</b><span>" +
+          fmt(v.requests) +
+          " requests</span><span>" +
+          fmt(v.tools) +
+          " tools · " +
+          fmt(v.input + v.output) +
+          " reported tokens" +
+          (v.missing ? " (partial)" : "") +
+          " · " +
+          fmt(v.schemaBytes) +
+          " schema B · " +
+          fmt(v.promptBytes) +
+          " prompt B · " +
+          fmt(v.bytes) +
+          " output B · " +
+          duration(v.ms) +
+          "</span></div>",
+      )
+      .join("");
     $("body").innerHTML =
+      (resourceRows?'<div class="panel"><h2>Direct resource use</h2>'+resourceRows+'</div>':'')+
       '<div class="panel"><h2>Feature activity</h2>' +
       (m.completionPolicy ? '<div class="feature"><b>Completion policy</b><span>' + esc(m.completionPolicy) + '</span></div>' : "") +
       Object.entries(m.features ?? {})
@@ -592,6 +618,10 @@ function config(pair) {
     ["Capture", (r) => r.meta.mode],
     ["Source", (r) => r.meta.source_sha256],
     ["Completion policy", (r) => r.meta.completionPolicy],
+    ["Recovery", (r)=> JSON.stringify(r.meta.recovery)],
+    ["Activation", (r)=> JSON.stringify(r.meta.activation)],
+    ["Context policy", (r)=>JSON.stringify(r.meta.controls?.context)],
+    ["Coding policies", (r)=>JSON.stringify(r.meta.coding)],
     ...Array.from(keys, (key) => [words(key), (r) => r.meta.features?.[key]]),
   ];
   const value = (v) => (v === true ? "On" : v === false ? "Off" : (v ?? "Unknown"));

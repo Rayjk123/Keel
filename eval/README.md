@@ -4,6 +4,8 @@ Use `eval/` to investigate one behavior at a time. The existing `bench/` adapter
 
 ## Run and review
 
+Use the [experiment guide](LAB.md) to compare policies on the same task and model. See the [research queue](../RESEARCH.md) for priorities, findings and open questions.
+
 From the Keel root with Node 22.18 or later, choose a fresh output directory.
 
 ```sh

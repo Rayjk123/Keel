@@ -28,6 +28,7 @@ export async function execute(
   const close = await begin(usage, task, model, features, maxSteps);
   let output = "";
   try {
+    run.lifecycle.emit("start", "agent", "session");
     if (run.restored && maxSteps < run.restored.step)
       throw new Halt("checkpoint_error", "maxSteps below saved step");
     if (run.coding.enabled) await run.coding.start();
@@ -56,6 +57,7 @@ export async function execute(
       throw e;
     }
   } finally {
+    run.lifecycle.emit("finish", "agent", run.reason);
     clearTimeout(run.timer);
     try {
       if (run.reason !== "model_finished") run.persistCounters();
@@ -67,6 +69,7 @@ export async function execute(
   return {
     output,
     termination: run.reason,
+    resources: run.lifecycle.totals,
     classification: failureClass(run.reason),
     verification: run.verification,
     usage,
