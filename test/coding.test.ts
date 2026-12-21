@@ -391,3 +391,72 @@ test("the coding grader rejects a correct answer after a different memory lookup
     ["wrong memory round trip"],
   );
 });
+
+test("completionPolicy is validated and the native default is summary", async () => {
+  assert.throws(() => profile({ completionPolicy: "auto" }), /completionPolicy/);
+  await assert.rejects(run("self_review", { completionPolicy: "none" }), /conflicts/);
+  for (const [completionPolicy, pattern] of [
+    [undefined, /short summary/],
+    ["summary", /short summary/],
+    ["preserve_format", /Preserve the exact answer format/],
+    ["self_review", /Review the proposed/],
+    ["none", null],
+  ] as const) {
+    writeFileSync("cfg", JSON.stringify({ completionPolicy }));
+    const { options } = configure(["--config", "cfg"], {});
+    serve("draft", "final");
+    const result = await run("", options);
+    assert.equal(result.output, pattern ? "final" : "draft");
+    assert.equal(requests.length, pattern ? 2 : 1);
+    if (pattern) assert.match(last(1), pattern);
+  }
+});
+test("none leaves the plan, public tests and verifier in force", async () => {
+  const completionPolicy = "none";
+  serve("early", "early");
+  assert.equal(
+    (await run("planning", { completionPolicy, coding: { planning: { control: "harness" } } }, 2)).termination,
+    "step_limit",
+  );
+  assert.match(last(1), /Finish the plan/);
+  serve("draft");
+  assert.equal(
+    (
+      await run("test_feedback", {
+        completionPolicy,
+        testCommand: ["false"],
+        coding: { test_feedback: { control: "harness", maxRetries: 0 } },
+      })
+    ).termination,
+    "tests_failed",
+  );
+  serve("draft");
+  assert.equal((await run("", { completionPolicy, verify: ["false"] })).verification, "failed");
+});
+test("replay restores completion policy and rejects changed semantics", async () => {
+  serve("first", "last");
+  await run("", { completionPolicy: "preserve_format", record: "tape" });
+  assert.equal((await run("", { replay: "tape" })).output, "last");
+  await assert.rejects(run("", { completionPolicy: "summary", replay: "tape" }), /completion policy changed/);
+});
+test("pending confirmation survives resume with the same policy only", async () => {
+  serve("draft");
+  const completionPolicy = "preserve_format";
+  await run("", { completionPolicy, checkpoint: "cp" }, 1);
+  await assert.rejects(run("", { resume: "cp", completionPolicy: "none" }), /checkpoint|match/);
+  serve("confirmed");
+  assert.equal((await run("", { resume: "cp", completionPolicy })).output, "confirmed");
+  assert.match(last(0), /Preserve the exact/);
+});
+test("text mode remains single-submit by default and can request confirmation", async () => {
+  const submit = "```bash\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT\n```";
+  for (const completionPolicy of [undefined, "none", "summary", "preserve_format", "self_review"] as const) {
+    serve(submit, submit);
+    const r = await execute(textAdapter("fake"), "task", 4, parseFeatures("-native_tools"), {
+      completionPolicy,
+    });
+    assert.equal(r.termination, "model_finished");
+    assert.equal(requests.length, !completionPolicy || completionPolicy === "none" ? 1 : 2);
+    if (requests.length === 2) assert.match(last(1), /Submit again/);
+  }
+});

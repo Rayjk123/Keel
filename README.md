@@ -66,6 +66,8 @@ Keel works in the folder you run it from, so try it in a scratch directory first
 
 [Configure and evaluate eight opt-in features](CODING.md) for scoped instructions, planning, repository mapping, search, working memory, Git, test feedback and self-review.
 
+Compare [four completion policies](CODING.md#completion-policy) and inspect [recorded completion results](eval/results/completion-v1/README.md). The external benchmark archives include [Trial 1](trial1/README.md), [Trial 2](trial2/README.md) and [partial Trial 3 results](trial3/README.md#recovered-partial-results).
+
 ### Model profiles
 
 Use a starter profile for local Ollama or try the offline fixture without a model.

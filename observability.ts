@@ -258,6 +258,7 @@ export async function begin(usage: Usage, task: string, model: string, features:
       model,
       features: { ...features },
       controls: session(usage)?.control.settings,
+      completionPolicy: session(usage)?.completion,
       coding: session(usage)?.coding.policies,
       max_steps: maxSteps,
       limits: session(usage)?.options.limits,

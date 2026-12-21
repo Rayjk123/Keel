@@ -271,6 +271,7 @@ function render() {
     }
     $("body").innerHTML =
       '<div class="panel"><h2>Feature activity</h2>' +
+      (m.completionPolicy ? '<div class="feature"><b>Completion policy</b><span>' + esc(m.completionPolicy) + '</span></div>' : "") +
       Object.entries(m.features ?? {})
         .map(
           ([k, v]) =>
@@ -590,6 +591,7 @@ function config(pair) {
     ["Step limit", (r) => r.meta.max_steps],
     ["Capture", (r) => r.meta.mode],
     ["Source", (r) => r.meta.source_sha256],
+    ["Completion policy", (r) => r.meta.completionPolicy],
     ...Array.from(keys, (key) => [words(key), (r) => r.meta.features?.[key]]),
   ];
   const value = (v) => (v === true ? "On" : v === false ? "Off" : (v ?? "Unknown"));

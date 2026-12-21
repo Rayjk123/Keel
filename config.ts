@@ -13,14 +13,17 @@ export type Limits = {
   outputUsdPerMillion?: number;
 };
 export type ContextPolicy = { control: "off" | "harness" | "model" | "hybrid"; fallbackThreshold?: number };
+export const completionPolicies = ["none", "summary", "preserve_format", "self_review"] as const;
+export type CompletionPolicy = (typeof completionPolicies)[number];
 export type Controls = {
+  completionPolicy?: CompletionPolicy;
   coding?: Policies;
   testCommand?: string[];
   context?: ContextPolicy;
   tools?: { exposure: "all" | "progressive" };
   resourceFeedback?: boolean;
 };
-export type Profile = Pick<Controls, "tools" | "resourceFeedback" | "testCommand"> & {
+export type Profile = Pick<Controls, "completionPolicy" | "tools" | "resourceFeedback" | "testCommand"> & {
   model?: string;
   baseUrl?: string;
   maxSteps?: number;
@@ -58,6 +61,7 @@ export function profile(value: unknown): Profile {
       "baseUrl",
       "maxSteps",
       "contextWindow",
+      "completionPolicy",
       "trace",
       "effort",
       "features",
@@ -72,6 +76,8 @@ export function profile(value: unknown): Profile {
     "profile",
   );
   const p = value as Profile;
+  if ("completionPolicy" in p && !completionPolicies.includes(p.completionPolicy!))
+    throw Error("invalid completionPolicy");
   for (const key of ["model", "effort", "baseUrl"] as const)
     if (key in p && (typeof p[key] !== "string" || !p[key]?.trim())) throw Error("invalid " + key);
   if (p.baseUrl) {
@@ -193,6 +199,7 @@ export function configure(
     steps,
     options: {
       ...opts,
+      completionPolicy: p.completionPolicy,
       testCommand: p.testCommand,
       coding: Object.fromEntries(
         codingNames.filter((k) => p.features?.[k] !== undefined).map((k) => [k, policy(k, p.features![k])]),

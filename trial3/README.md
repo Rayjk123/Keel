@@ -4,6 +4,18 @@ Trial 3 is the baseline for measuring harness capabilities. It reruns the three 
 
 Its runs are in `runs/trial-3-text-and-bash/` (text harness) and `runs/trial-3-native-tools/` (native tools). Each run is one model and one harness, scored on the same 10 tasks from each of Terminal-Bench 4.0, Terminal-Bench 4.1, Terminal-Bench 2.0, Aider Polyglot and SWE-bench Lite, out of 50.
 
+## Recovered partial results
+
+The [task records](partial-results.json) come from running the repository summarizer over the local text run artifacts. The original aggregate scoreboard was incomplete. These counts cover 104 finished tasks out of 300 planned across both harnesses. Unfinished tasks remain null. No native run artifacts were found in this checkout.
+
+| Text model | Passed | Finished | Planned |
+| --- | ---: | ---: | ---: |
+| Qwen3 Coder 30B | 4 | 50 | 50 |
+| GPT-OSS 20B | 0 | 50 | 50 |
+| Devstral 24B | 0 | 4 | 50 |
+
+Qwen3 passed two Terminal-Bench 2.0 and two Aider tasks. The summarizer classified 34 GPT-OSS outcomes as unusable replies. These scores include protocol and harness failures. The run manifests identify commit `441531bf`, which differs from the source snapshot reference below.
+
 ## Harness
 
 The harness is commit `4057bfa`, with every feature in `features.ts` on. The text-harness runs set `KEEL_FEATURES=-native_tools`; the native runs leave it unset. Each manifest records the commit it ran from and every feature switch. `source/` is a snapshot of that commit's harness, benchmark scripts and tests, and each run's `agent_ts_sha256`, `tools_ts_sha256` and `features_ts_sha256` match the files in `source/`.

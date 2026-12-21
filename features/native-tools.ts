@@ -12,7 +12,7 @@ import {
   type ToolCallPart,
 } from "../messages.ts";
 import type { Usage } from "../model.ts";
-import { CONFIRM_DONE, NATIVE_SYSTEM } from "../prompts.ts";
+import { NATIVE_SYSTEM } from "../prompts.ts";
 import { textAdapter } from "../text-mode.ts";
 import { asyncShell, runTool } from "../tools.ts";
 import { cutOffNote } from "./cut-off-retry.ts";
@@ -181,14 +181,14 @@ export async function nativeLoop(
       }
       continue;
     }
-    if (pending !== undefined) {
+    if (pending !== undefined || run.completion === "none") {
       if (await run.coding.finish(messages))
         return textOf(msg.parts) || pending || "finished without a summary";
       pending = undefined;
       continue;
     }
     pending = textOf(msg.parts);
-    messages.push(say("user", run.coding.confirmation ?? CONFIRM_DONE));
+    messages.push(say("user", run.coding.confirmation!));
   }
   run.save({ messages, step: maxSteps, pending });
   return stop(usage, "step_limit", "stopped: step limit reached");

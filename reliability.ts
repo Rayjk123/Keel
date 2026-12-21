@@ -9,7 +9,7 @@ import { Halt, Submitted, Tape } from "./trajectory.ts";
 import type { Features } from "./features/index.ts";
 import type { Usage } from "./model.ts";
 import type { Message, Part, ToolCallPart } from "./messages.ts";
-import { profile, type Options } from "./config.ts";
+import { completionPolicies, profile, type CompletionPolicy, type Options } from "./config.ts";
 
 const sessions = new WeakMap<Usage, Session>();
 export const session = (u: Usage) => sessions.get(u);
@@ -44,6 +44,7 @@ type Snapshot = State & {
 export class Session {
   control: Control;
   coding: Coding;
+  completion: CompletionPolicy;
   remainingMs() {
     return Number.isFinite(this.deadline)
       ? Math.max(0, Math.floor(this.deadline - performance.now()))
@@ -74,27 +75,41 @@ export class Session {
       throw Error("conflicting state files");
     if (o.replay) {
       this.tape = new Tape(o, task, model, f);
-      const { coding, context, tools, resourceFeedback } = this.tape.data.controls ?? {};
+      const { coding, context, tools, resourceFeedback, completionPolicy } = this.tape.data.controls ?? {};
       if (context !== undefined && (!context || typeof context !== "object"))
         throw Error("invalid recorded context");
       profile({
+        ...(completionPolicy !== undefined ? { completionPolicy } : {}),
         features: context === undefined ? {} : { context_management: context },
         ...(tools !== undefined ? { tools } : {}),
         ...(resourceFeedback !== undefined ? { resourceFeedback } : {}),
       });
       o = {
         ...o,
+        completionPolicy: o.completionPolicy ?? completionPolicy,
         coding: { ...coding, ...o.coding },
         context: o.context ?? context,
         tools: o.tools ?? tools,
         resourceFeedback: o.resourceFeedback ?? resourceFeedback,
       };
     }
+    const defaultPolicy = f.self_review ? "self_review" : f.native_tools ? "summary" : "none";
+    this.completion = o.completionPolicy ?? defaultPolicy;
+    if (!completionPolicies.includes(this.completion)) throw Error("invalid completionPolicy");
+    if (f.self_review !== undefined && f.self_review !== (this.completion === "self_review"))
+      throw Error("completionPolicy conflicts with self_review");
     this.options = o;
     this.features = f;
     this.coding = new Coding(this);
     if (this.tape?.replay) {
       const recorded = this.tape.data;
+      const fallback = (recorded.features ?? f).self_review
+        ? "self_review"
+        : (recorded.features ?? f).native_tools
+          ? "summary"
+          : "none";
+      if (this.completion !== (recorded.controls?.completionPolicy ?? fallback))
+        throw new Halt("replay_mismatch", "completion policy changed");
       for (const name of codingNames) {
         const on = recorded.features?.[name];
         const expected = on ? policy(name, recorded.controls?.coding?.[name] ?? true) : undefined;
@@ -110,6 +125,7 @@ export class Session {
           model,
           f,
           process.cwd(),
+          ...(this.completion === defaultPolicy ? [] : [this.completion]),
           ...(this.coding.enabled ? [this.coding.identity] : []),
           ...(this.control.enabled ? [this.control.settings] : []),
         ]),

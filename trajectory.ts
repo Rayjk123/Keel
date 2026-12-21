@@ -36,7 +36,7 @@ type Fixture = {
   model: string;
   window?: number;
   features?: Features;
-  controls?: Pick<Options, "context" | "resourceFeedback" | "tools" | "coding">;
+  controls?: Pick<Options, "completionPolicy" | "context" | "resourceFeedback" | "tools" | "coding">;
   windows?: number[];
   project?: string[];
   scopes?: Record<number, string[]>;
@@ -70,6 +70,7 @@ export class Tape {
           model,
           features,
           controls: {
+            completionPolicy: opts.completionPolicy,
             coding: opts.coding,
             context: opts.context,
             tools: opts.tools,

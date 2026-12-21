@@ -12,7 +12,8 @@ export function suggest(a, runs) {
     candidates.find(
       (r) =>
         r.complete &&
-        (r.usage.context_window !== a.usage.context_window ||
+        (r.meta.completionPolicy !== a.meta.completionPolicy ||
+          r.usage.context_window !== a.usage.context_window ||
           Object.keys(a.meta.features ?? {}).some((key) => a.meta.features[key] !== r.meta.features?.[key])),
     ) ??
     candidates.find((r) => r.complete) ??

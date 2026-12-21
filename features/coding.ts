@@ -1,3 +1,4 @@
+import { CONFIRM_DONE } from "../prompts.ts";
 import { createHash } from "node:crypto";
 import type { Session } from "../reliability.ts";
 import { parsePatch, type ToolDef } from "../tools.ts";
@@ -15,7 +16,7 @@ export type CodingState = {
   memory: [string, string][];
   changes: string[];
   failures: number;
-  reviewed: boolean;
+  reviewed?: boolean; // Legacy text checkpoints stored this before pending was shared.
 };
 const str = { type: "string" },
   num = { type: "integer", minimum: 1 };
@@ -32,7 +33,7 @@ const review =
 export class Coding {
   run: Session;
   policies: Policies = {};
-  state: CodingState = { scopes: [], steps: [], memory: [], changes: [], failures: 0, reviewed: false };
+  state: CodingState = { scopes: [], steps: [], memory: [], changes: [], failures: 0 };
   private git = new GitTools();
   private initial: string[] = [];
   constructor(run: Session) {
@@ -390,7 +391,15 @@ export class Coding {
     }
   }
   get confirmation() {
-    if (!this.policies.self_review) return;
+    const mode = this.run.completion;
+    if (mode === "none") return;
+    trace(this.run.usage)?.event("completion.request", { policy: mode });
+    if (mode === "summary")
+      return this.run.features.native_tools ? CONFIRM_DONE : "Summarize the completed work briefly.";
+    if (mode === "preserve_format")
+      return this.run.features.native_tools
+        ? "If the task is finished, reply once more without calling a tool. Preserve the exact answer format required by the original task. If there is more to do, continue by calling a tool."
+        : "Preserve the exact answer format required by the original task.";
     this.event("self_review", "request");
     return review;
   }

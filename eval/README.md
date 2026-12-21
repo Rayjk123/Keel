@@ -99,3 +99,15 @@ npm run eval:baseline -- traces/check-e1 traces/proposed-e1.json
 ```
 
 This exports a new snapshot without trace paths or task transcripts and refuses to overwrite an existing file. Review changes before replacing a checked-in snapshot. A change to task definitions, scripted behavior or the grader requires a fresh reference run under the revised protocol. Keep the reference harness revision and the reason for the change in the commit history.
+
+## Completion experiments
+
+Run the four policies on four fixed tasks in a counterbalanced order with an installed local Ollama model. The optional third argument is the loopback port. Use fresh output directories for each pass.
+
+```sh
+npm run eval:completion -- qwen4:35b-a3b traces/format/forward 11434 forward
+npm run eval:completion -- qwen4:35b-a3b traces/format/reverse 11434 reverse
+npm run traces -- traces/format
+```
+
+The runner saves the protocol, ordered JSONL results and per-run traces. It blocks model tool calls before execution. It records incorrect answers and blocked calls as outcomes. This is a live experiment outside CI. See the [archived results](results/completion-v1/README.md).
