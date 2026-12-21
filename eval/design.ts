@@ -54,7 +54,7 @@ function set(target: Record<string, unknown>, path: string, value: unknown) {
   if (value === null) delete target[parts.at(-1)!];
   else target[parts.at(-1)!] = structuredClone(value);
 }
-export function design(input: unknown) {
+export function design(input: unknown, cases?: ReadonlyMap<string, unknown>) {
   const d = input as Definition;
   if (
     !d ||
@@ -75,7 +75,7 @@ export function design(input: unknown) {
     !Array.isArray(d.tasks) ||
     !d.tasks.length ||
     !unique(d.tasks) ||
-    d.tasks.some((t) => !scenarios.some((s) => s === t))
+    d.tasks.some((t) => (cases ? !cases.has(t) : !scenarios.some((s) => s === t)))
   )
     throw Error("Invalid tasks");
   if (
@@ -108,7 +108,7 @@ export function design(input: unknown) {
   if (!d.sweep || Array.isArray(d.sweep) || typeof d.sweep !== "object") throw Error("Invalid sweep");
   const axes = Object.keys(d.sweep).sort();
   let size = d.tasks.length * d.repetitions * d.models.length;
-  if (axes.length > 10 || !axes.length) throw Error("Use 1–10 axes");
+  if (axes.length > 10 || (!axes.length && !cases)) throw Error("Use 1–10 axes");
   for (const key of axes) {
     const values = d.sweep[key];
     if (

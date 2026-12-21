@@ -293,7 +293,9 @@ export class Coding {
         if (config?.architecture !== "recent") throw Error("Memory full");
         facts.delete(facts.keys().next().value!);
       }
-      if (config?.architecture === "recent") facts.delete(key);
+      // Map.set preserves insertion order on overwrite. Recall uses reverse
+      // write order to break equal relevance scores, just like recent eviction.
+      if (config?.architecture === "recent" || config?.architecture === "recall") facts.delete(key);
       facts.set(key, string(a.value, 400));
     } else throw Error("Invalid memory action");
     this.state.memory = [...facts];

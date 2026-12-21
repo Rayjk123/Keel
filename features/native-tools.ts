@@ -164,8 +164,13 @@ export async function nativeLoop(
       messages.push(cutOff);
       continue;
     }
-    messages.push(msg);
     const calls = toolCallsOf(msg.parts);
+    // Keep malformed text on the tape, but do not prime the retry with it.
+    if (!calls.length && run.recoverInvalidCall(textOf(msg.parts), messages)) {
+      pending = undefined;
+      continue;
+    }
+    messages.push(msg);
     if (calls.length) {
       pending = undefined;
       const parts = await run.batch(calls, messages, async (c) => {

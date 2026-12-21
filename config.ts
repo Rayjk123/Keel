@@ -3,6 +3,7 @@ import {
   activatable,
   completions,
   recoveryModes,
+  recoveryTriggers,
   strategies,
   type Activation,
   type Recovery,
@@ -114,7 +115,8 @@ export function profile(value: unknown): Profile {
       !Number.isSafeInteger(r.attempts) ||
       r.attempts < 1 ||
       r.attempts > 5 ||
-      !["stall", "tool_error", "test_failure"].includes(r.trigger) ||
+      !recoveryTriggers.includes(r.trigger) ||
+      (r.trigger === "invalid_tool_call" && r.strategy !== "retry") ||
       (r.strategy === "rollback" && r.trigger !== "test_failure")
     )
       throw Error("invalid recovery policy");

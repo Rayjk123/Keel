@@ -158,6 +158,8 @@ export class Session {
       (!this.coding.policies.test_feedback || this.coding.policies.test_feedback.control === "model")
     )
       throw Error("test_failure requires automatic test feedback");
+    if (o.recovery?.trigger === "invalid_tool_call" && !f.native_tools)
+      throw Error("invalid_tool_call requires native_tools");
     if (o.recovery?.strategy === "rollback" && (!f.native_tools || !this.coding.policies.git?.allowUndo))
       throw Error("rollback requires native git allowUndo");
     this.control = new Control(this);
@@ -370,13 +372,28 @@ export class Session {
     messages.push(
       say(
         "user",
-        policy.strategy === "replan"
-          ? "Reassess the evidence and choose a different approach. State a revised plan before continuing."
-          : policy.strategy === "retry"
-            ? "Inspect the failure and retry with corrected arguments. Do not repeat successful side effects."
-            : "Check the rollback result and repair the cause before resubmitting.",
+        trigger === "invalid_tool_call"
+          ? "No tool ran. The previous function request was missing its opening tool_call wrapper. Start the native call with <tool_call> before the function tag, close it with </tool_call>, then wait for the result. No prose."
+          : policy.strategy === "replan"
+            ? "Reassess the evidence and choose a different approach. State a revised plan before continuing."
+            : policy.strategy === "retry"
+              ? "Inspect the failure and retry with corrected arguments. Do not repeat successful side effects."
+              : "Check the rollback result and repair the cause before resubmitting.",
       ),
     );
+    return true;
+  }
+  recoverInvalidCall(text: string, messages: Message[]) {
+    // Treat leaked provider syntax only as a retry signal. Never parse or run it.
+    if (
+      this.options.recovery?.trigger !== "invalid_tool_call" ||
+      text.includes("<tool_call>") ||
+      !/<function=[a-zA-Z0-9_-]+>/.test(text) ||
+      !/<\/function>\s*<\/tool_call>\s*$/.test(text)
+    )
+      return false;
+    if (!this.intervene("invalid_tool_call", messages))
+      throw new Halt("invalid_reply", "Repeated textual tool request");
     return true;
   }
   async recoverTest(messages: Message[]) {

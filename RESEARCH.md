@@ -45,3 +45,18 @@ Keel ran on local Devstral 24B in an isolated scratch folder with only read/writ
 Node 22.18 typecheck and all 383 tests passed, including separate CI layers (146 unit, 222 integration, 6 replay, 9 faults). All 43 Python benchmark tests passed. E0 10/10, E1 65/65 and coding 48/48 matched the baselines with zero regressions. The 64-case scripted sweep passed. Chromium opened the Features table and comparison panel of the 187-run local report at traces/lab-release/index.html without page errors.
 
 Run npm run typecheck and npm test, then follow [the lab guide](eval/LAB.md) for fresh outputs. CI includes the scripted sweep. Live model calls remain manual. The next useful handoff is a bounded Keel-written module with external tests, followed by a review of the diff. Expand to multi-file tasks after observing repeated independent passes. Keep the existing benchmark checkouts pinned.
+
+## Eval framework work queue
+
+- P0. Extend the lab runner so one versioned JSON file defines fixtures, prompts, resource limits and independent graders. Include both E2 capability probes and E3 edits. Keep E0 and E1 intact.
+- P0. Reproduce a failure before changing the harness. Compare the same conditions after the fix and keep the case in CI. Validate on a local model separately.
+- P1. Preserve trial-level evidence, detect incompatible comparisons, report regressions and support independent review. Keep scripted and model evidence separate.
+- P2. Add more held-out tasks, calibrate subjective graders and connect external suites. Keep the paused Trial 3 and 4 worktrees pinned.
+
+### Eval framework checkpoint
+
+- P0 complete. [One-file suites](eval/SUITES.md) use the existing runner for scripted CI and live Ollama. E2 probes and E3 exact edits have bounded workspaces, resource limits, trace-linked evidence and independent graders. The scripted path joins CI.
+- P0 complete. [Recorded experiments](eval/results/suites-v1/README.md) include failures and successful interventions. Recall now breaks ties by latest write. The opt-in invalid_tool_call retry requests a fresh native call for a missing opening wrapper. Printed calls are never executed. Generic retries failed replication. No defaults changed.
+- P1 complete. Matched conditions, cross-run checks, failure breakdowns and advisory human or local model review are available. Keep the deterministic grade independent. Fixed a flaky proxy test by checking flush order directly.
+- Verification on Node 22.18. Typecheck, 390 Node tests, 43 Python tests, 123 baseline trials with zero regressions, 64 factorial trials and 8 new scripted cases passed. Local viewer at traces/suite-verified/index.html.
+- P1 next. Investigate batched actions when separate turns are requested and confirmation drift after correct edits. Evaluate negative examples where XML is wanted. Replicate across models and fresh tasks before changing defaults. Free disk remains a constraint for the paused external trials.

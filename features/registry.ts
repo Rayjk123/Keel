@@ -14,10 +14,11 @@ export const activatable = [
   "working_memory",
 ] as const satisfies readonly CodingName[];
 export type Activation = (typeof activatable)[number];
+export const recoveryTriggers = ["stall", "tool_error", "test_failure", "invalid_tool_call"] as const;
 export type Recovery = {
   strategy: (typeof recoveryModes)[number];
   attempts: number;
-  trigger: "stall" | "tool_error" | "test_failure";
+  trigger: (typeof recoveryTriggers)[number];
 };
 export const registry = [
   ...Object.entries(FEATURES).map(([name, description]) => ({
@@ -47,7 +48,7 @@ export const registry = [
     path: "recovery",
     default: null,
     choices: recoveryModes,
-    triggers: ["stall", "tool_error", "test_failure"],
+    triggers: recoveryTriggers,
   },
   { name: "activation", path: "activation", default: [], choices: activatable },
   { name: "tool_discovery", path: "tools.exposure", default: "all", choices: ["all", "progressive"] },

@@ -633,3 +633,33 @@ test("public syntax gate catches a plan without a file and malformed source with
   assert.match(last(3), /Public tests failed/);
   assert.equal(r.resources.test_feedback.tools, 3);
 });
+
+test("native textual calls can request a bounded correction but never execute as tools", async () => {
+  const text = "<function=write>\n<parameter=path>unexpected</parameter>\n</function>\n</tool_call>";
+  const opts: Options = {
+    completionPolicy: "none",
+    recovery: { strategy: "retry", trigger: "invalid_tool_call", attempts: 1 },
+  };
+  serve(text);
+  assert.equal((await run("", { completionPolicy: "none" })).output, text);
+  serve(text, "corrected");
+  const corrected = await run("", { ...opts, record: "calls" });
+  assert.equal(corrected.output, "corrected");
+  assert.equal(corrected.resources.recovery.requests, 1);
+  assert.match(last(1), /No tool ran/);
+  assert.doesNotMatch(JSON.stringify(requests[1].messages), /unexpected/);
+  assert.equal(existsSync("unexpected"), false);
+  assert.equal((await run("", { replay: "calls" })).output, "corrected");
+  serve(text, text);
+  assert.equal((await run("", opts)).termination, "invalid_reply");
+  assert.equal(requests.length, 2);
+  serve(text);
+  assert.equal((await run("", { ...opts, limits: { requests: 1 } })).termination, "request_limit");
+  serve("<tool_call>" + text);
+  assert.equal((await run("", opts)).output, "<tool_call>" + text);
+  serve("Example: " + text + "\nEnd example.");
+  assert.equal((await run("", opts)).termination, "model_finished");
+  assert.equal(requests.length, 1);
+  assert.throws(() => profile({ recovery: { ...opts.recovery, strategy: "rollback" } }));
+  await assert.rejects(execute(textAdapter("fake"), "task", 3, parseFeatures("-native_tools"), opts), /native_tools/);
+});

@@ -147,6 +147,8 @@ The docs site has the full write-up of this destination:
 
 ## Evaluate Keel
 
+[Add a one-file eval suite](eval/SUITES.md) for scripted CI, matched local model runs and independent review.
+
 Use the [experiment guide](eval/LAB.md) to compare policies on the same task and model. See the [research queue](RESEARCH.md) for priorities, findings and open questions.
 
 Run `npm run eval` for 10 E0 mechanics checks and 65 scripted E1 trials. The [evaluation guide](eval/README.md) covers the 12 behavioral tasks, opt-in local Ollama trials, saved grades and trace comparisons. CI [compares both tiers against saved baselines](eval/README.md#compare-against-a-baseline) and reports per-task changes in pass counts and resource use. External benchmark scores remain under `bench/` and `runs/`.

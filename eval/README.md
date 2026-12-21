@@ -2,6 +2,10 @@
 
 Use `eval/` to investigate one behavior at a time. The existing `bench/` adapters run external coding benchmarks and their official graders. This suite uses tiny synthetic workspaces, Keel's native loop, its own evidence checks and the existing trace format. Each trial starts in a new directory. A failure is retained and the remaining trials still run.
 
+## Add a case
+
+[Write an E2 or E3 suite](SUITES.md) in one JSON file. Run `npm run eval:suite -- eval/suite.json traces/my-suite` to try the scripted capability and edit cases. See [the first experiments](results/suites-v1/README.md) for the working memory fix and local Qwen recovery results.
+
 ## Run and review
 
 Use the [experiment guide](LAB.md) to compare policies on the same task and model. See the [research queue](../RESEARCH.md) for priorities, findings and open questions.
