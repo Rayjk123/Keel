@@ -148,9 +148,29 @@ export function contextManager(features: Features) {
       if (size(messages) < threshold) return;
       trace(usage)?.event("context.fallback", { threshold, used: size(messages) });
     }
+    const strategy = policy?.strategy ?? "balanced";
+    const trigger = Math.min(policy?.threshold ?? (strategy === "truncate" ? 0.75 : 0.85), limit / window);
+    session(usage)?.lifecycle.emit(
+      "decision",
+      "context_management",
+      size(messages) > window * trigger || (strategy === "balanced" && stage < TRIMS.length && size(messages) > window * TRIMS[stage].at)
+        ? strategy
+        : "below_threshold",
+    );
     remember(notes, messages);
+    if (strategy === "truncate" && size(messages) > window * trigger) {
+      const before = size(messages);
+      trim(messages, window * trigger * 0.8, size);
+      if (size(messages) < before) usage.trims++;
+      trace(usage)?.event("context.trim", {
+        before,
+        after: size(messages),
+        changed: size(messages) < before,
+        strategy,
+      });
+    }
     let fellShort = false;
-    while (stage < TRIMS.length && size(messages) > window * TRIMS[stage].at) {
+    while (strategy === "balanced" && stage < TRIMS.length && size(messages) > window * TRIMS[stage].at) {
       const before = size(messages);
       trim(messages, window * TRIMS[stage].to, size);
       const after = size(messages);
@@ -162,9 +182,9 @@ export function contextManager(features: Features) {
       console.error(`context: trimmed from ${pct(before)} to ${pct(after)} of ${window} tokens`);
     }
     const used = size(messages);
-    const due = used > window * 0.85 || (fellShort && stage === TRIMS.length);
+    const due = strategy !== "truncate" && (used > window * trigger || (fellShort && stage === TRIMS.length));
     if (due && !largeSummary && failed < 2 && messages.length > 3 && messages.length >= compactedAt + 4) {
-      const span = trace(usage)?.start("context.compact", { before: used, window, trigger: used > window * 0.85 ? "threshold" : "partial_trim" });
+      const span = trace(usage)?.start("context.compact", { before: used, window, trigger: used > window * trigger ? "threshold" : "partial_trim" });
       const changed = await compact(adapter, messages, usage, features, size, limit, notes);
       if (span) trace(usage)?.end(span, { before: used, after: size(messages), changed, error: !changed, observations: notes.size });
       if (changed) {

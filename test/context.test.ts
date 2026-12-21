@@ -450,3 +450,31 @@ test("a second overflow stops without a retry loop", async () => {
   await assert.rejects(managedChat(ALL)(nativeAdapter("fake"), history(2), newUsage()), /maximum context/);
   assert.equal(requests.length, 2);
 });
+
+test("a configurable context threshold isolates truncation from model summaries", async () => {
+  const { Session } = await import("../reliability.ts");
+  for (const strategy of ["truncate", "summarize"] as const) {
+    const messages = history(10, 100);
+    const usage = newUsage();
+    const session = new Session(
+      usage,
+      ALL,
+      { context: { control: "harness", strategy, threshold: 0.4 } },
+      "task",
+      "fake",
+    );
+    setWindow(messages, usage, 0.48);
+    replies = [SUMMARY];
+    await contextManager(ALL)(nativeAdapter("fake"), messages, usage);
+    if (strategy === "truncate") {
+      assert.ok(usage.trims > 0);
+      assert.equal(usage.compactions, 0);
+      assert.equal(session.lifecycle.totals.context_management, undefined);
+    } else {
+      assert.equal(usage.trims, 0);
+      assert.equal(usage.compactions, 1);
+      assert.equal(session.lifecycle.totals.context_management.requests, 1);
+      assert.equal(session.lifecycle.totals.context_management.input, 100);
+    }
+  }
+});

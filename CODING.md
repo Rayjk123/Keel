@@ -60,3 +60,18 @@ npm run traces -- traces
 Use fresh output directories. Open traces/index.html and compare runs in Features and the event timeline. Metrics include coding.action events with action, feature and bounded metadata. Inspect each trial's effective policy before comparing results.
 
 The offline suite adds eight disabled probes and five scripted variants per enabled feature. It checks observable actions and results, including a real temporary Git diff and a failing test followed by repair and rerun. The live command runs a single guarded Ollama case. The guard restricts tools to the fixture and checks exact answers. A failure can reflect formatting, a blocked action or missing behavioral evidence. These checks establish mechanics and instruction following. Estimating benefit requires paired on/off runs on the same independent tasks and model with matched budgets.
+
+## Completion policy
+
+Set one top-level JSON field in a model config, for example `"completionPolicy": "preserve_format"`. Leaving it out keeps native mode on `summary` and text mode on `none`. The existing `features.self_review` switch still selects `self_review` when enabled. Omit that switch when comparing policies. Contradictory settings fail at session startup.
+
+| Policy | After a proposed answer |
+| --- | --- |
+| `none` | Accept the first submission that satisfies required gates. |
+| `summary` | Ask for a short completion summary. |
+| `preserve_format` | Ask for confirmation using the task's original answer format. |
+| `self_review` | Ask the same model to review the proposed solution and fix issues. |
+
+Native mode treats a tool-free answer as a submission. Text mode still requires the submission command and asks for a second submission when confirmation is enabled. An intervening tool call restarts confirmation. Required planning, public tests, independent verification and request budgets still apply. Trace manifests and the comparison viewer expose the policy. Replays restore it and reject mismatched overrides. A checkpoint with pending confirmation must resume with the same policy.
+
+See the [completion experiment](eval/results/completion-v1/README.md) for the trial protocol and measured results.

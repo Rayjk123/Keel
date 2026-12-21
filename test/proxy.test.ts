@@ -119,10 +119,8 @@ after(() => server.close());
 async function post(body: object, script: Script = []) {
   scripts = [script];
   inputs = [];
-  const started = performance.now();
   const res = await fetch(`${url}/chat/completions`, { method: "POST", body: JSON.stringify(body) });
-  const headersAfter = performance.now() - started;
-  return { type: res.headers.get("content-type"), status: res.status, headersAfter, text: await res.text() };
+  return { type: res.headers.get("content-type"), status: res.status, text: await res.text() };
 }
 
 const lastEvent = (text: string) => JSON.parse(text.trim().split("\n").at(-1)!.slice(6));
@@ -158,8 +156,17 @@ describe("proxy server", () => {
   });
 
   test("sends the headers at once, then keepalive comments while Bedrock is quiet", async () => {
+    // Check server ordering directly. Client scheduling under CI load is unrelated to flushing.
+    let flushedBeforeProvider = false;
+    server.prependOnceListener("request", (_req, response) => {
+      const flush = response.flushHeaders.bind(response);
+      response.flushHeaders = () => {
+        flushedBeforeProvider = inputs.length === 0;
+        flush();
+      };
+    });
     const res = await post({ ...ask, stream: true }, [250, text("late"), ...stopped("end_turn")]);
-    assert.ok(res.headersAfter < 80, `headers after ${res.headersAfter} ms`);
+    assert.ok(flushedBeforeProvider);
     assert.ok(res.text.startsWith(": keepalive\n\n: keepalive\n\ndata: "));
   });
 

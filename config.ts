@@ -1,4 +1,15 @@
 // Explicit JSON profiles. No implicit workspace config or secret interpolation.
+import { protocols } from "./protocols/index.ts";
+import {
+  activatable,
+  completions,
+  recoveryModes,
+  recoveryTriggers,
+  strategies,
+  type Activation,
+  type Recovery,
+} from "./features/registry.ts";
+import type { Hook } from "./features/lifecycle.ts";
 import { CODING, codingNames, policy, type Policies, type CodingName } from "./features/policies.ts";
 import { readFileSync } from "node:fs";
 import { FEATURES, parseFeatures, type Features } from "./features/index.ts";
@@ -12,15 +23,28 @@ export type Limits = {
   inputUsdPerMillion?: number;
   outputUsdPerMillion?: number;
 };
-export type ContextPolicy = { control: "off" | "harness" | "model" | "hybrid"; fallbackThreshold?: number };
+export type ContextPolicy = {
+  control: "off" | "harness" | "model" | "hybrid";
+  fallbackThreshold?: number;
+  strategy?: (typeof strategies)[number];
+  threshold?: number;
+};
+export const completionPolicies = completions;
+export type CompletionPolicy = (typeof completionPolicies)[number];
 export type Controls = {
+  activation?: Activation[];
+  recovery?: Recovery;
+  completionPolicy?: CompletionPolicy;
   coding?: Policies;
   testCommand?: string[];
   context?: ContextPolicy;
   tools?: { exposure: "all" | "progressive" };
   resourceFeedback?: boolean;
 };
-export type Profile = Pick<Controls, "tools" | "resourceFeedback" | "testCommand"> & {
+export type Profile = Pick<
+  Controls,
+  "activation" | "recovery" | "completionPolicy" | "tools" | "resourceFeedback" | "testCommand"
+> & {
   model?: string;
   baseUrl?: string;
   maxSteps?: number;
@@ -42,6 +66,7 @@ export type Options = Controls &
     replay?: string;
     checkpoint?: string;
     resume?: string;
+    hooks?: Hook[];
     signal?: AbortSignal;
   };
 
@@ -58,6 +83,9 @@ export function profile(value: unknown): Profile {
       "baseUrl",
       "maxSteps",
       "contextWindow",
+      "activation",
+      "recovery",
+      "completionPolicy",
       "trace",
       "effort",
       "features",
@@ -72,6 +100,34 @@ export function profile(value: unknown): Profile {
     "profile",
   );
   const p = value as Profile;
+  if (
+    "activation" in p &&
+    (!Array.isArray(p.activation) ||
+      !p.activation.length ||
+      new Set(p.activation).size !== p.activation.length ||
+      p.activation.some((n) => !activatable.includes(n)))
+  )
+    throw Error("invalid activation allowlist");
+  if ("recovery" in p) {
+    keys(p.recovery, ["strategy", "attempts", "trigger", "protocol"], "recovery");
+    const r = p.recovery!;
+    if (r.trigger === "invalid_tool_call") {
+      if (!r.protocol || !protocols.includes(r.protocol))
+        throw Error("invalid_tool_call requires an explicit protocol: " + protocols.join(", "));
+    } else if ("protocol" in r) throw Error("protocol requires invalid_tool_call");
+    if (
+      !recoveryModes.includes(r.strategy) ||
+      !Number.isSafeInteger(r.attempts) ||
+      r.attempts < 1 ||
+      r.attempts > 5 ||
+      !recoveryTriggers.includes(r.trigger) ||
+      (r.trigger === "invalid_tool_call" && r.strategy !== "retry") ||
+      (r.strategy === "rollback" && r.trigger !== "test_failure")
+    )
+      throw Error("invalid recovery policy");
+  }
+  if ("completionPolicy" in p && !completionPolicies.includes(p.completionPolicy!))
+    throw Error("invalid completionPolicy");
   for (const key of ["model", "effort", "baseUrl"] as const)
     if (key in p && (typeof p[key] !== "string" || !p[key]?.trim())) throw Error("invalid " + key);
   if (p.baseUrl) {
@@ -89,8 +145,13 @@ export function profile(value: unknown): Profile {
         continue;
       }
       if (k !== "context_management") throw Error("features require booleans");
-      keys(v, ["control", "fallbackThreshold"], "context_management");
+      keys(v, ["control", "fallbackThreshold", "strategy", "threshold"], "context_management");
       const c = v as ContextPolicy;
+      if (("strategy" in c || "threshold" in c) && !["harness", "hybrid"].includes(c.control))
+        throw Error("automatic context control required");
+      if ("strategy" in c && !strategies.includes(c.strategy!)) throw Error("invalid context strategy");
+      if ("threshold" in c && (typeof c.threshold !== "number" || !(c.threshold >= 0.2 && c.threshold <= 0.95)))
+        throw Error("invalid context threshold");
       if (!["off", "harness", "model", "hybrid"].includes(c.control)) throw Error("invalid context control");
       if (
         "fallbackThreshold" in c &&
@@ -193,6 +254,9 @@ export function configure(
     steps,
     options: {
       ...opts,
+      activation: p.activation,
+      recovery: p.recovery,
+      completionPolicy: p.completionPolicy,
       testCommand: p.testCommand,
       coding: Object.fromEntries(
         codingNames.filter((k) => p.features?.[k] !== undefined).map((k) => [k, policy(k, p.features![k])]),

@@ -1,3 +1,6 @@
+import { correctionFor } from "./protocols/index.ts";
+import { Lifecycle } from "./features/lifecycle.ts";
+import { say } from "./messages.ts";
 import { codingNames, policy } from "./features/policies.ts";
 import { Coding, type CodingState } from "./features/coding.ts";
 import { Control, type ControlState } from "./features/control.ts";
@@ -9,7 +12,7 @@ import { Halt, Submitted, Tape } from "./trajectory.ts";
 import type { Features } from "./features/index.ts";
 import type { Usage } from "./model.ts";
 import type { Message, Part, ToolCallPart } from "./messages.ts";
-import { profile, type Options } from "./config.ts";
+import { completionPolicies, profile, type CompletionPolicy, type Options } from "./config.ts";
 
 const sessions = new WeakMap<Usage, Session>();
 export const session = (u: Usage) => sessions.get(u);
@@ -36,14 +39,21 @@ type Snapshot = State & {
   usage: Usage;
   requests: number;
   tools: number;
+  resources?: Lifecycle["totals"];
+  recoveries?: number;
+  owner?: string;
   busy: boolean;
   history: string[];
   observed: string[];
   stale: number;
 };
 export class Session {
+  lifecycle: Lifecycle;
+  recoveries = 0;
+  nextRequestOwner?: string;
   control: Control;
   coding: Coding;
+  completion: CompletionPolicy;
   remainingMs() {
     return Number.isFinite(this.deadline)
       ? Math.max(0, Math.floor(this.deadline - performance.now()))
@@ -70,31 +80,51 @@ export class Session {
 
   constructor(u: Usage, f: Features, o: Options, task: string, model: string) {
     this.usage = u;
+    this.lifecycle = new Lifecycle(u, o.hooks, !!o.replay);
     if ([o.record, o.replay, o.checkpoint, o.resume].filter(Boolean).length > 1)
       throw Error("conflicting state files");
     if (o.replay) {
       this.tape = new Tape(o, task, model, f);
-      const { coding, context, tools, resourceFeedback } = this.tape.data.controls ?? {};
+      const { activation, recovery, coding, context, tools, resourceFeedback, completionPolicy } =
+        this.tape.data.controls ?? {};
       if (context !== undefined && (!context || typeof context !== "object"))
         throw Error("invalid recorded context");
       profile({
+        ...(completionPolicy !== undefined ? { completionPolicy } : {}),
         features: context === undefined ? {} : { context_management: context },
         ...(tools !== undefined ? { tools } : {}),
         ...(resourceFeedback !== undefined ? { resourceFeedback } : {}),
       });
       o = {
         ...o,
+        activation: o.activation ?? activation,
+        recovery: o.recovery ?? recovery,
+        completionPolicy: o.completionPolicy ?? completionPolicy,
         coding: { ...coding, ...o.coding },
         context: o.context ?? context,
         tools: o.tools ?? tools,
         resourceFeedback: o.resourceFeedback ?? resourceFeedback,
       };
     }
+    if (o.context) profile({ features: { context_management: o.context } });
+    if (o.coding) profile({ features: o.coding });
+    const defaultPolicy = f.self_review ? "self_review" : f.native_tools ? "summary" : "none";
+    this.completion = o.completionPolicy ?? defaultPolicy;
+    if (!completionPolicies.includes(this.completion)) throw Error("invalid completionPolicy");
+    if (f.self_review !== undefined && f.self_review !== (this.completion === "self_review"))
+      throw Error("completionPolicy conflicts with self_review");
     this.options = o;
     this.features = f;
     this.coding = new Coding(this);
     if (this.tape?.replay) {
       const recorded = this.tape.data;
+      const fallback = (recorded.features ?? f).self_review
+        ? "self_review"
+        : (recorded.features ?? f).native_tools
+          ? "summary"
+          : "none";
+      if (this.completion !== (recorded.controls?.completionPolicy ?? fallback))
+        throw new Halt("replay_mismatch", "completion policy changed");
       for (const name of codingNames) {
         const on = recorded.features?.[name];
         const expected = on ? policy(name, recorded.controls?.coding?.[name] ?? true) : undefined;
@@ -102,6 +132,37 @@ export class Session {
           throw new Halt("replay_mismatch", "coding policy changed: " + name);
       }
     }
+    const extensions = { activation: o.activation, recovery: o.recovery };
+    if (this.tape?.replay) {
+      const c = this.tape.data.controls;
+      if (JSON.stringify(extensions) !== JSON.stringify({ activation: c?.activation, recovery: c?.recovery }))
+        throw new Halt("replay_mismatch", "research controls changed");
+      if (
+        (JSON.stringify(o.context) !== JSON.stringify(c?.context) ||
+          this.tape.data.features?.context_management !== f.context_management) &&
+        (o.context?.strategy || c?.context?.strategy || o.context?.threshold || c?.context?.threshold)
+      )
+        throw new Halt("replay_mismatch", "context strategy changed");
+    }
+    if (o.activation || o.recovery)
+      profile({
+        ...(o.activation ? { activation: o.activation } : {}),
+        ...(o.recovery ? { recovery: o.recovery } : {}),
+      });
+    if (
+      o.activation &&
+      (!f.native_tools || o.activation.some((k) => this.coding.policies[k]?.control !== "model"))
+    )
+      throw Error("activation requires native, enabled model-controlled features");
+    if (
+      o.recovery?.trigger === "test_failure" &&
+      (!this.coding.policies.test_feedback || this.coding.policies.test_feedback.control === "model")
+    )
+      throw Error("test_failure requires automatic test feedback");
+    if (o.recovery?.trigger === "invalid_tool_call" && !f.native_tools)
+      throw Error("invalid_tool_call requires native_tools");
+    if (o.recovery?.strategy === "rollback" && (!f.native_tools || !this.coding.policies.git?.allowUndo))
+      throw Error("rollback requires native git allowUndo");
     this.control = new Control(this);
     this.identity = createHash("sha256")
       .update(
@@ -110,6 +171,11 @@ export class Session {
           model,
           f,
           process.cwd(),
+          ...(o.activation || o.recovery ? [extensions] : []),
+          ...(!this.control.enabled && (o.context?.strategy || o.context?.threshold)
+            ? [this.control.policy]
+            : []),
+          ...(this.completion === defaultPolicy ? [] : [this.completion]),
           ...(this.coding.enabled ? [this.coding.identity] : []),
           ...(this.control.enabled ? [this.control.settings] : []),
         ]),
@@ -162,8 +228,24 @@ export class Session {
             !Array.isArray(saved.control.loaded)
           )
             throw new Halt("checkpoint_error", "invalid control snapshot");
+          if (
+            saved.control.active !== undefined &&
+            (!Array.isArray(saved.control.active) ||
+              saved.control.active.some((k: string) => !o.activation?.some((n) => n === k)))
+          )
+            throw new Halt("checkpoint_error", "invalid activated features");
           this.control.state = saved.control;
         }
+        if (
+          saved.recoveries !== undefined &&
+          (!Number.isInteger(saved.recoveries) ||
+            saved.recoveries < 0 ||
+            saved.recoveries > (o.recovery?.attempts ?? 0))
+        )
+          throw new Halt("checkpoint_error", "invalid recovery count");
+        this.recoveries = saved.recoveries ?? 0;
+        if (saved.resources !== undefined) this.lifecycle.restore(saved.resources);
+        this.nextRequestOwner = saved.owner;
         this.restored = saved;
         Object.assign(u, saved.usage);
         this.requests = saved.requests;
@@ -227,6 +309,9 @@ export class Session {
       coding: this.coding.enabled ? this.coding.state : undefined,
       control: this.control.enabled ? this.control.state : undefined,
       busy,
+      resources: this.lifecycle.totals,
+      recoveries: this.recoveries,
+      owner: this.nextRequestOwner,
       history: this.history,
       observed: [...this.observed],
       stale: this.stale,
@@ -242,6 +327,89 @@ export class Session {
     writeFileSync(tmp, JSON.stringify(snapshot), { flag: "wx", mode: 0o600 });
     renameSync(tmp, this.path);
     trace(this.usage)?.event("checkpoint.saved", { step: state.step, busy });
+  }
+  private async measured(call: ToolCallPart, fn: () => Promise<Part>) {
+    const name = this.coding.decode(call).name;
+    const op = (call.args as { action?: string })?.action;
+    const owner =
+      name === "keel"
+        ? op === "activate" || op === "deactivate"
+          ? "activation"
+          : op === "drop" || op === "restore" || op === "replace" || op === "list"
+            ? "context_management"
+            : "tool_discovery"
+        : codingNames.some((n) => n === name)
+          ? name
+          : name === "rollback"
+            ? "recovery"
+            : "native_tools";
+    const start = performance.now();
+    this.lifecycle.emit("before_tool", owner, "dispatch");
+    let part: Part | undefined;
+    try {
+      return (part = await fn());
+    } finally {
+      const result = part?.type === "tool_result" ? part : undefined;
+      this.lifecycle.emit(
+        "after_tool",
+        owner,
+        result?.isError ? "error" : result ? "returned" : "interrupted",
+        { tools: 1, bytes: Buffer.byteLength(result?.output ?? ""), ms: performance.now() - start },
+      );
+    }
+  }
+  private intervene(trigger: string, messages: Message[], correction?: string) {
+    const policy = this.options.recovery;
+    if (!policy || policy.trigger !== trigger) return false;
+    if (this.recoveries >= policy.attempts) {
+      this.lifecycle.emit("decision", "recovery", "exhausted");
+      return false;
+    }
+    this.recoveries++;
+    this.history = [];
+    this.stale = 0;
+    this.nextRequestOwner = "recovery";
+    this.lifecycle.emit("decision", "recovery", policy.strategy + "_" + trigger);
+    messages.push(
+      say(
+        "user",
+        correction ??
+          (policy.strategy === "replan"
+            ? "Reassess the evidence and choose a different approach. State a revised plan before continuing."
+            : policy.strategy === "retry"
+              ? "Inspect the failure and retry with corrected arguments. Do not repeat successful side effects."
+              : "Check the rollback result and repair the cause before resubmitting."),
+      ),
+    );
+    return true;
+  }
+  recoverInvalidCall(text: string, messages: Message[]) {
+    const policy = this.options.recovery;
+    if (policy?.trigger !== "invalid_tool_call" || !policy.protocol) return false;
+    const hint = correctionFor(policy.protocol, text);
+    if (!hint) return false;
+    if (!this.intervene(policy.trigger, messages, hint))
+      throw new Halt("invalid_reply", "Repeated textual tool request");
+    return true;
+  }
+  async recoverTest(messages: Message[]) {
+    if (!this.intervene("test_failure", messages) || this.options.recovery?.strategy !== "rollback") return;
+    this.before("tool");
+    const call: ToolCallPart = { type: "tool_call", name: "rollback", id: "rollback", args: {} };
+    const execute = async (): Promise<Part> => ({
+      type: "tool_result",
+      callId: call.id,
+      output: await this.coding.rollback(),
+    });
+    const part = await this.measured(call, () => (this.tape ? this.tape.tool(call, execute) : execute()));
+    if (part.type === "tool_result") {
+      this.lifecycle.emit(
+        "decision",
+        "recovery",
+        part.output.startsWith("Restored") ? "restored" : "rollback_unavailable",
+      );
+      messages.push(say("user", part.output));
+    }
   }
   async feedback() {
     this.before("tool");
@@ -259,7 +427,7 @@ export class Session {
     });
     const dispatch = () => (this.tape ? this.tape.tool(call, execute) : execute());
     const rec = trace(this.usage);
-    const result = await (rec ? rec.tool(call, dispatch) : dispatch());
+    const result = await this.measured(call, () => (rec ? rec.tool(call, dispatch) : dispatch()));
     if (result.type !== "tool_result") throw new Halt("invalid_reply");
     return result;
   }
@@ -268,7 +436,10 @@ export class Session {
     if (cap && this.tools + calls.length > cap) throw new Halt("tool_limit");
     if (this.checkpoint) this.save(this.checkpoint, true);
     const results: Part[] = [];
-    const available = this.control.progressive ? this.control.schemas().map((t) => t.name) : undefined;
+    const available =
+      this.control.progressive || this.options.activation
+        ? this.control.schemas().map((t) => t.name)
+        : undefined;
     let defer = false;
     for (const call of calls) {
       this.before("tool");
@@ -295,7 +466,9 @@ export class Session {
       };
       const rec = trace(this.usage);
       try {
-        results.push(await (rec ? rec.tool(call, run, (e) => e instanceof Submitted) : run()));
+        results.push(
+          await this.measured(call, () => (rec ? rec.tool(call, run, (e) => e instanceof Submitted) : run())),
+        );
       } catch (error) {
         this.check();
         throw error;
@@ -303,7 +476,7 @@ export class Session {
     }
     return results;
   }
-  observe(calls: ToolCallPart[], parts: Part[]) {
+  observe(calls: ToolCallPart[], parts: Part[], messages?: Message[]) {
     const hash = (v: unknown) => createHash("sha256").update(JSON.stringify(v)).digest("hex");
     const outputs = parts.map((p) => (p.type === "tool_result" ? [p.isError ?? false, p.output] : null));
     const key = hash([calls.map((c) => [c.name, c.args]), outputs]);
@@ -333,6 +506,15 @@ export class Session {
       stale_steps: this.stale,
       cycle_length: period,
     });
+    if (messages) {
+      if (
+        ((this.features.loop_detection && period) ||
+          (this.features.progress_detection && this.stale >= (this.options.staleSteps ?? 8))) &&
+        this.intervene("stall", messages)
+      )
+        return;
+      if (outputs.some((p) => p?.[0]) && this.intervene("tool_error", messages)) return;
+    }
     if (this.features.loop_detection && period) throw new Halt("loop_detected");
     if (this.features.progress_detection && this.stale >= (this.options.staleSteps ?? 8))
       throw new Halt("no_progress");

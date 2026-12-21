@@ -66,7 +66,11 @@ Keel works in the folder you run it from, so try it in a scratch directory first
 
 [Configure and evaluate eight opt-in features](CODING.md) for scoped instructions, planning, repository mapping, search, working memory, Git, test feedback and self-review.
 
+Compare [four completion policies](CODING.md#completion-policy) and inspect [recorded completion results](eval/results/completion-v1/README.md). The external benchmark archives include [Trial 1](trial1/README.md), [Trial 2](trial2/README.md) and [partial Trial 3 results](trial3/README.md#recovered-partial-results).
+
 ### Model profiles
+
+[Protocol adapters](protocols/README.md) provide optional format corrections. Select one explicitly in the recovery settings.
 
 Use a starter profile for local Ollama or try the offline fixture without a model.
 
@@ -144,6 +148,10 @@ The docs site has the full write-up of this destination:
 - [Running the benchmarks](https://keeljourney.dev/destinations/one-file-agent/benchmarks/running/): Terminal-Bench, Aider Polyglot, SWE-bench Verified and Lite.
 
 ## Evaluate Keel
+
+[Add a one-file eval suite](eval/SUITES.md) for scripted CI, matched local model runs and independent review.
+
+Use the [experiment guide](eval/LAB.md) to compare policies on the same task and model. See the [research queue](RESEARCH.md) for priorities, findings and open questions.
 
 Run `npm run eval` for 10 E0 mechanics checks and 65 scripted E1 trials. The [evaluation guide](eval/README.md) covers the 12 behavioral tasks, opt-in local Ollama trials, saved grades and trace comparisons. CI [compares both tiers against saved baselines](eval/README.md#compare-against-a-baseline) and reports per-task changes in pass counts and resource use. External benchmark scores remain under `bench/` and `runs/`.
 

@@ -2,9 +2,15 @@ import re
 import unittest
 
 import features
+import manifest
 
 
 class Features(unittest.TestCase):
+    def test_tool_protocol_adapters_ship_with_the_agent(self) -> None:
+        paths = {p.relative_to(manifest.ROOT).as_posix() for p in manifest.SOURCES}
+        self.assertIn("protocols/index.ts", paths)
+        self.assertIn("protocols/function-tags.ts", paths)
+
     def test_names_match_features_ts(self) -> None:
         source = (features.ROOT / "features" / "index.ts").read_text()
         self.assertEqual(features.NAMES, ["native_tools", "streaming", "reasoning_replay", "cut_off_retry", "context_management", "loop_detection", "progress_detection", "execution_budgets", "completion_verification", "checkpoints", "cancellation", "adaptive_retry"])

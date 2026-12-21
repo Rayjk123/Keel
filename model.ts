@@ -53,10 +53,11 @@ export function payload(
   features: Features,
   purpose: Purpose = "agent",
   usage?: Usage,
+  charge?: (feature: string, bytes: number) => void,
 ) {
   const control = purpose === "agent" && usage ? session(usage)?.control : undefined;
   const wire = adapter.toWire(
-    forReplay(control?.decorate(messages) ?? messages, features),
+    forReplay(control?.decorate(messages,charge) ?? messages, features),
     control?.schemas() ?? TOOLS,
   ) as {
     model: string;
@@ -125,7 +126,10 @@ export async function chat(
   const retryDelayMs = Number(process.env.RETRY_DELAY_MS ?? 2000);
   const idleTimeoutMs = Number(process.env.IDLE_TIMEOUT_MS ?? 300_000);
   const stalled = `no data from the model server for ${idleTimeoutMs / 1000} seconds`;
-  const wire = payload(adapter, messages, features, purpose, usage);
+  const injected: [string, number][] = [];
+  const wire = payload(adapter, messages, features, purpose, usage, (feature, bytes) =>
+    injected.push([feature, bytes]),
+  );
   const rec = trace(usage);
   if (rec) {
     const reasoning = messages.flatMap((m) => m.parts).filter((p) => p.type === "reasoning");
@@ -163,6 +167,25 @@ export async function chat(
       run?.check();
       retryAfter = null;
     }
+    const owner = purpose === "summary" ? "context_management" : (run?.nextRequestOwner ?? "agent");
+    if (run) {
+      for (const [feature, promptBytes] of injected)
+        run.lifecycle.emit("decision", feature, "injected", { promptBytes });
+      for (const schema of wire.tools ?? []) {
+        const name = (schema as { function?: { name: string } })?.function?.name;
+        const feature =
+          name === "keel"
+            ? "tool_discovery"
+            : TOOLS.some((t) => t.name === name)
+              ? "native_tools"
+              : (name ?? "other_tool");
+        run.lifecycle.emit("schema", feature, "advertised", {
+          schemaBytes: Buffer.byteLength(JSON.stringify(schema)),
+        });
+      }
+    }
+    const began = performance.now();
+    run?.lifecycle.emit("before_model", owner, purpose);
     const span = rec?.start("model", {
       purpose,
       attempt: attempt + 1,
@@ -219,6 +242,13 @@ export async function chat(
       last = `${err.name}: ${err.message}${err.cause instanceof Error ? ` (${err.cause.name}: ${err.cause.message})` : ""}`;
     } finally {
       clearTimeout(timer);
+      run?.lifecycle.emit("after_model", owner, purpose, {
+        ms: performance.now() - began,
+        requests: 1,
+        input: reply?.usage?.prompt_tokens ?? 0,
+        output: reply?.usage?.completion_tokens ?? 0,
+        missing: reply?.usage?.prompt_tokens == null || reply.usage.completion_tokens == null ? 1 : 0,
+      });
     }
     if (status >= 200 && status < 300 && !reply) {
       if (span) rec!.end(span, { purpose, error: true, category: "invalid_reply" });
@@ -271,6 +301,7 @@ export async function chat(
         if (message.finish === "length")
           rec.event("cutoff.detected", { retry: purpose === "agent" && features.cut_off_retry });
       }
+      if(run&&purpose==="agent")run.nextRequestOwner=undefined;
       run?.account(reply.usage?.prompt_tokens, reply.usage?.completion_tokens);
       return message;
     }

@@ -12,7 +12,7 @@ import {
   type ToolCallPart,
 } from "../messages.ts";
 import type { Usage } from "../model.ts";
-import { CONFIRM_DONE, NATIVE_SYSTEM } from "../prompts.ts";
+import { NATIVE_SYSTEM } from "../prompts.ts";
 import { textAdapter } from "../text-mode.ts";
 import { asyncShell, runTool } from "../tools.ts";
 import { cutOffNote } from "./cut-off-retry.ts";
@@ -164,8 +164,13 @@ export async function nativeLoop(
       messages.push(cutOff);
       continue;
     }
-    messages.push(msg);
     const calls = toolCallsOf(msg.parts);
+    // Keep malformed text on the tape, but do not prime the retry with it.
+    if (!calls.length && run.recoverInvalidCall(textOf(msg.parts), messages)) {
+      pending = undefined;
+      continue;
+    }
+    messages.push(msg);
     if (calls.length) {
       pending = undefined;
       const parts = await run.batch(calls, messages, async (c) => {
@@ -175,20 +180,20 @@ export async function nativeLoop(
       });
       messages.push({ role: "tool", parts });
       try {
-        run.observe(calls, parts);
+        run.observe(calls, parts, messages);
       } finally {
         run.save({ messages, step: step + 1 });
       }
       continue;
     }
-    if (pending !== undefined) {
+    if (pending !== undefined || run.completion === "none") {
       if (await run.coding.finish(messages))
         return textOf(msg.parts) || pending || "finished without a summary";
       pending = undefined;
       continue;
     }
     pending = textOf(msg.parts);
-    messages.push(say("user", run.coding.confirmation ?? CONFIRM_DONE));
+    messages.push(say("user", run.coding.confirmation!));
   }
   run.save({ messages, step: maxSteps, pending });
   return stop(usage, "step_limit", "stopped: step limit reached");

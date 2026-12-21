@@ -6,7 +6,8 @@ import { begin, stop } from "./observability.ts";
 // Keel's entry point: read the task and the feature switches, then run the adapter they pick until the model is done.
 import { pathToFileURL } from "node:url";
 import { ALL, describeFeatures, parseFeatures, type Features } from "./features/index.ts";
-import { adapterFor } from "./features/native-tools.ts";
+import { textLoop } from "./text-mode.ts";
+import { adapterFor, nativeLoop } from "./features/native-tools.ts";
 import type { Adapter } from "./messages.ts";
 import { ContextOverflow, ModelError, newUsage } from "./model.ts";
 
@@ -17,6 +18,9 @@ export async function execute(
   features: Features = ALL,
   options: Options = {},
 ) {
+  // Embedders may supply a built-in adapter without setting its matching CLI switch.
+  if (adapter.loop === textLoop || adapter.loop === nativeLoop)
+    features = { ...features, native_tools: adapter.loop === nativeLoop };
   const usage = newUsage();
   const model = adapter.model ?? process.env.MODEL ?? "custom";
   const run = new Session(usage, features, options, task, model);
@@ -24,6 +28,7 @@ export async function execute(
   const close = await begin(usage, task, model, features, maxSteps);
   let output = "";
   try {
+    run.lifecycle.emit("start", "agent", "session");
     if (run.restored && maxSteps < run.restored.step)
       throw new Halt("checkpoint_error", "maxSteps below saved step");
     if (run.coding.enabled) await run.coding.start();
@@ -52,6 +57,7 @@ export async function execute(
       throw e;
     }
   } finally {
+    run.lifecycle.emit("finish", "agent", run.reason);
     clearTimeout(run.timer);
     try {
       if (run.reason !== "model_finished") run.persistCounters();
@@ -63,6 +69,7 @@ export async function execute(
   return {
     output,
     termination: run.reason,
+    resources: run.lifecycle.totals,
     classification: failureClass(run.reason),
     verification: run.verification,
     usage,
