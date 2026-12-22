@@ -163,6 +163,14 @@ test("limited commands work in the project and nowhere else", mac, async () => {
   assert.ok((await sh(guard({ read: [".env"] }), "cat .env")).ok);
 });
 
+test("Apple's Git prints no errors about its cache", mac, async () => {
+  fs.rmSync(path.join(root, ".git"), { recursive: true });
+  execFileSync("git", ["init", "-q", root]);
+  fs.writeFileSync(path.join(root, "a"), "");
+  const g = new Guard(root, {}, { ...process.env, PATH: "/usr/bin:/bin" }, scratch);
+  assert.equal((await sh(g, "git status --short")).out, "?? a\n");
+});
+
 test("an approved command runs without limits, still without secrets, and the hint names the way out", mac, async () => {
   const g = guard({}, { ...process.env, MY_TOKEN: "hidden" });
   answer = { allow: true };

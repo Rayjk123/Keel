@@ -1,4 +1,5 @@
 // Permissions: what the model may do on its own, what you are asked about first, and what its commands can see.
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import type { ToolCallPart } from "../messages.ts";
@@ -46,6 +47,16 @@ for a in "$@"; do
 done
 exec /usr/bin/mktemp $o "$TMPDIR/$p.XXXXXXXXXX"
 `;
+
+// Apple's /usr/bin/git and friends look up the real program each time, and fill the output with errors when they can't save
+// what they found in the shared temporary folder. Limited commands start the real one. Your own versions come first as usual.
+function appleTools(PATH = ""): [string, string][] {
+  const found = (name: string) => PATH.split(":").find((dir) => dir && fs.existsSync(path.join(dir, name)));
+  const names = ["git", "make", "python3"].filter((name) => found(name) === "/usr/bin");
+  if (!names.length) return [];
+  const folder = spawnSync("/usr/bin/xcode-select", ["-p"], { encoding: "utf8" }).stdout?.trim();
+  return names.map((name): [string, string] => [name, path.join(folder || "/", "usr/bin", name)]).filter(([, at]) => folder && fs.existsSync(at));
+}
 
 const show = (c: string) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0");
 // For replies and diffs: Windows line ends and joined letters or emoji are ordinary text there.
@@ -133,6 +144,7 @@ export class Guard {
       const bin = path.join(this.scratch, "bin");
       fs.mkdirSync(bin, { recursive: true });
       fs.writeFileSync(path.join(bin, "mktemp"), MKTEMP, { mode: 0o755 });
+      for (const [name, at] of appleTools(this.env.PATH)) fs.writeFileSync(path.join(bin, name), `#!/bin/sh\nexec '${at.replace(/'/g, "'\\''")}' "$@"\n`, { mode: 0o755 });
     }
   }
   describe(tools: ToolDef[]): ToolDef[] {
