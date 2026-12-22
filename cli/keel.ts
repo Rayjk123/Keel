@@ -125,11 +125,20 @@ async function approve(input: Input, q: Question, signal?: AbortSignal): Promise
   return { allow: false, message: /^(?:no?)?$/i.test(answer) ? undefined : answer };
 }
 
+const messages = (n: number) => `${n} message${n === 1 ? "" : "s"}`;
+
+// YYYY-MM-DD HH:MM in this computer's time zone. Saved files keep UTC.
+function localTime(saved: string) {
+  const at = new Date(saved);
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())}`;
+}
+
 const listing = (sessions: Listed[]) =>
   sessions.length
     ? sessions
         .slice(0, 20)
-        .map((s) => `${s.id}  ${s.updated.slice(0, 16).replace("T", " ")}  ${s.turns} messages  ${s.title}`)
+        .map((s) => `${s.id}  ${localTime(s.updated)}  ${messages(s.turns)}  ${s.title}`)
         .join("\n")
     : "no saved sessions in this project";
 
@@ -236,7 +245,7 @@ async function main() {
 
   note(`Keel in ${path.basename(store.root)} with ${config.model}. /help lists the commands.`);
   const resumed = () => {
-    note(`session ${chat.saved.id}: ${chat.saved.title} (${chat.saved.turns} messages)`);
+    note(`session ${chat.saved.id}: ${chat.saved.title} (${messages(chat.saved.turns)})`);
     const last = chat.saved.messages.filter((m) => m.role === "assistant").map((m) => textOf(m.parts)).filter(Boolean);
     if (last.length) note(last.at(-1)!.slice(0, 600));
   };
@@ -318,7 +327,7 @@ async function main() {
         }
       } else if (name === "status")
         note(
-          `extra tools: ${toolbox.definitions.map((t) => t.name).join(", ") || "none"}\n${config.model} through ${config.options.connection ?? "openai"}\nsession ${chat.saved.id}, ${chat.saved.turns} messages\n` +
+          `extra tools: ${toolbox.definitions.map((t) => t.name).join(", ") || "none"}\n${config.model} through ${config.options.connection ?? "openai"}\nsession ${chat.saved.id}, ${messages(chat.saved.turns)}\n` +
             `this run: ${chat.spent.requests} requests, ${count(chat.spent.input)} tokens in, ${count(chat.spent.output)} out`,
         );
       else note(`unknown command /${name}. /help lists the commands.`);

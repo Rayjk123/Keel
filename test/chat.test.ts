@@ -309,6 +309,38 @@ test("the command runs a piped conversation from start to finish", async () => {
   assert.match(err, /keel --resume/);
 });
 
+test("message counts read well and session times are local", async () => {
+  const profile = path.join(dir, "p.json");
+  fs.writeFileSync(profile, JSON.stringify({ model: "fake", completionPolicy: "none" }));
+  const cli = fileURLToPath(new URL("../cli/keel.ts", import.meta.url));
+  const run = async (args: string[], input: string, TZ = "UTC") => {
+    const child = spawn(process.execPath, [cli, ...args], { env: { ...process.env, TZ } });
+    let text = "";
+    child.stdout.on("data", (b) => (text += b));
+    child.stderr.on("data", (b) => (text += b));
+    child.stdin.end(input);
+    assert.equal(await new Promise((r) => child.on("close", r)), 0, text);
+    return text;
+  };
+  const chat = new Chat(config(), store);
+  script = [{ content: "Hello." }];
+  await chat.send("hi");
+  const updated = "2026-01-01T02:30:00.000Z";
+  store.save({ ...store.load(chat.saved.id), updated });
+
+  assert.match(await run(["sessions"], "", "Asia/Kolkata"), / 2026-01-01 08:00  1 message  hi/);
+  assert.match(await run(["sessions"], "", "America/New_York"), / 2025-12-31 21:30  1 message  hi/);
+  assert.equal(store.load(chat.saved.id).updated, updated);
+
+  const out = await run(["--profile", profile, "--continue"], "/status\n/sessions\n", "Asia/Kolkata");
+  assert.match(out, /: hi \(1 message\)/);
+  assert.match(out, /session [\w-]+, 1 message\n/);
+  assert.match(out, / 2026-01-01 08:00  1 message  hi/);
+
+  store.save({ ...store.load(chat.saved.id), turns: 2 });
+  assert.match(await run(["sessions"], ""), / 2 messages  hi/);
+});
+
 test("a declined call never runs and an approved one does, with and without coding tools", async () => {
   const outside = path.join(dir, "outside");
   const scratch = path.join(dir, "scratch");
