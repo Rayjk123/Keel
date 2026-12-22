@@ -186,47 +186,57 @@ export async function run(o: RunOptions) {
     runner: ["run", "plan", "tasks", "sandbox", "models", "verdict", "../design"].map((f) => readFileSync(join(HERE, f + ".ts"), "utf8")),
   });
   const out = resolve(o.out);
-  const ledger = join(out, "results.jsonl");
-  const lostFile = join(out, "lost.jsonl");
-  const load = (path: string) =>
-    existsSync(path) ? readFileSync(path, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Result) : [];
-  let rows: Result[] = [];
-  if (existsSync(out)) {
-    if (!o.resume) throw Error("The output folder exists. Pass --resume to continue it");
-    if (JSON.parse(readFileSync(join(out, "protocol.json"), "utf8")).contract !== contract)
-      throw Error("The eval, tasks, models, runner or Keel changed since this run started");
-    rows = load(ledger);
-    for (const r of rows) {
-      const s = plan.schedule[r.n];
-      if (!s || s.model !== r.model || s.task !== r.task || s.round !== r.round || s.setup !== r.setup)
-        throw Error("The ledger does not match the schedule");
-    }
-    if (new Set(rows.map((r) => r.n)).size !== rows.length) throw Error("The ledger lists a run twice");
-  } else {
-    mkdirSync(out, { recursive: true, mode: 0o700 });
-    writeFileSync(join(out, "protocol.json"), JSON.stringify({ contract, digests, image, endpoint: paid.length ? endpoint : undefined, input, plan, started: new Date().toISOString() }, null, 2) + "\n");
+  const fresh = !existsSync(out);
+  if (!fresh && !o.resume) throw Error("The output folder exists. Pass --resume to continue it");
+  if (fresh) {
+    mkdirSync(dirname(out), { recursive: true });
+    mkdirSync(out, { mode: 0o700 });
   }
   const release = lock(join(out, "running"));
+  try {
+    const protocol = join(out, "protocol.json");
+    const spend = join(out, "spend.json");
+    if (fresh) {
+      writeFileSync(spend, JSON.stringify({ usd: 0 }) + "\n", { flush: true });
+      const facts = { contract, digests, image, endpoint: paid.length ? endpoint : undefined, input, plan, started: new Date().toISOString() };
+      writeFileSync(protocol, JSON.stringify(facts, null, 2) + "\n", { flush: true });
+    } else if (JSON.parse(readFileSync(protocol, "utf8")).contract !== contract)
+      throw Error("The eval, tasks, models, runner or Keel changed since this run started");
+    return await go(o, plan, tasks, out, endpoint);
+  } finally {
+    release();
+  }
+}
+
+async function go(o: RunOptions, plan: Plan, tasks: Task[], out: string, endpoint?: string) {
+  const ledger = join(out, "results.jsonl");
+  const lostFile = join(out, "lost.jsonl");
+  const load = (path: string) => {
+    const rows = !existsSync(path)
+      ? []
+      : readFileSync(path, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Result);
+    for (const r of rows) {
+      const s = Number.isSafeInteger(r.n) ? plan.schedule[r.n] : undefined;
+      if (!s || s.model !== r.model || s.task !== r.task || s.round !== r.round || s.setup !== r.setup || r.valid !== (path === ledger))
+        throw Error("The saved results do not match the schedule");
+    }
+    return rows;
+  };
+  const rows = load(ledger);
+  const lostRows = load(lostFile);
+  if (new Set(rows.map((r) => r.n)).size !== rows.length) throw Error("The saved results list a run twice");
   const spendFile = join(out, "spend.json");
   const saveSpend = (usd: number) => {
     writeFileSync(spendFile + ".new", JSON.stringify({ usd }) + "\n", { flush: true });
     renameSync(spendFile + ".new", spendFile);
   };
-  const lostRows = load(lostFile);
-  let spending: Spending;
-  let keel: ReturnType<typeof stage>;
-  try {
-    spending = new Spending(plan.maxSpendUsd, existsSync(spendFile) ? JSON.parse(readFileSync(spendFile, "utf8")).usd : 0, saveSpend);
-    keel = stage();
-  } catch (e) {
-    release();
-    throw e;
-  }
+  const spending = new Spending(plan.maxSpendUsd, JSON.parse(readFileSync(spendFile, "utf8")).usd, saveSpend);
+  const keel = stage();
   const byName = new Map(tasks.map((t) => [t.id, t]));
   const setups = new Map(plan.setups.map((s) => [s.name, s]));
   const finished = new Set(rows.map((r) => r.n));
   const todo = plan.schedule.map((trial, n) => ({ ...trial, n })).filter(({ n }) => !finished.has(n));
-  const workers = local.length || paid.length ? 1 : (o.workers ?? 4);
+  const workers = plan.schedule.some((s) => !s.model.startsWith("scripted/")) ? 1 : (o.workers ?? 4);
   let lost = 0;
   let stopped: string | undefined;
   try {
@@ -266,7 +276,12 @@ export async function run(o: RunOptions) {
       const { damaged, extra } = result ? changes(task, result.files) : { damaged: [], extra: [] };
       const graded = result ? await grade(task, result.files) : undefined;
       const seen = result ? events(result.trace) : [];
-      const fault = result?.termination === "model_finished" ? undefined : exchanges.at(-1)?.fault;
+      const outage = exchanges.filter((e) => e.fault === "provider" || e.fault === "cap").at(-1);
+      const starved = ["request_limit", "step_limit", "time_limit"].includes(result?.termination ?? "");
+      const last = exchanges.at(-1);
+      const lostTo =
+        result?.termination === "model_finished" ? undefined : starved ? outage : last === outage ? last : undefined;
+      const fault = lostTo?.fault ?? (last?.fault === "model" ? "model" : undefined);
       const classification =
         !result || graded?.broken
           ? "harness"
@@ -280,7 +295,7 @@ export async function run(o: RunOptions) {
         ...(error ? [error] : []),
         ...(graded?.broken ? ["the grader broke: " + graded.broken] : []),
         ...(graded && !graded.passed && !graded.broken ? ["hidden checks"] : []),
-        ...(fault === "provider" || fault === "cap" ? [exchanges.at(-1)!.error!.slice(0, 300).replaceAll("\n", " ")] : []),
+        ...(lostTo ? [lostTo.fault === "cap" ? "spending cap" : `provider error ${lostTo.status || "with no reply"}`] : []),
         ...damaged.map((p) => "changed " + p),
         ...(result && result.termination !== "model_finished" ? [result.termination] : []),
       ];
@@ -307,8 +322,8 @@ export async function run(o: RunOptions) {
         spent: spending.spent - before,
         ms,
       };
-      const tries = lostRows.filter((r) => r.n === trial.n).length;
-      const dir = join(out, "runs", trial.n + (tries ? "-retry-" + tries : ""));
+      let dir = join(out, "runs", String(trial.n));
+      for (let again = 1; existsSync(dir); again++) dir = join(out, "runs", `${trial.n}-retry-${again}`);
       mkdirSync(dir, { recursive: true, mode: 0o700 });
       writeFileSync(join(dir, "exchanges.jsonl"), exchanges.map((e) => JSON.stringify(e) + "\n").join(""));
       writeFileSync(join(dir, "keel.txt"), log + (result ? result.output + "\n" : ""));
@@ -328,7 +343,6 @@ export async function run(o: RunOptions) {
     });
   } finally {
     keel.remove();
-    release();
   }
   rows.sort((a, b) => a.n - b.n);
   const md = report(plan, rows, { lost: lostRows, spent: spending.spent });

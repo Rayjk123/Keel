@@ -17,6 +17,7 @@ assert near(convert(0, "K", "F"), -459.67)
 assert near(convert(0, "K", "K"), 0)
 assert near(convert(100, "C", "F"), 212)
 assert near(convert(-273.15, "C", "K"), 0)
+assert near(convert(-459.67, "F", "K"), 0)
 for value, unit in [(-1, "K"), (-0.01, "K"), (-274, "C"), (-273.16, "C"), (-460, "F"), (-459.69, "F")]:
     for target in "CFK":
         raises(ValueError, convert, value, unit, target)

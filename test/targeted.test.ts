@@ -53,6 +53,12 @@ test("a plan runs every setup on every task in a repeatable shuffled order", () 
   assert.notDeepEqual(p.schedule, plan({ repetitions: 3, seed: 7, compare: [["one", "two"]] }).schedule);
 });
 
+test("an explicit tool exposure and unset nested values are understood", () => {
+  assert.equal(plan({ setups: { one: {}, two: { "tools.exposure": "all" } } }).setups.length, 2);
+  assert.deepEqual(plan({ setups: { one: { "recovery.protocol": null, "features.context_management.strategy": null } } }).setups[0].profile, {});
+  assert.equal(plan({ setups: undefined, coverage: "pairs", sweep: { "features.loop_detection": [true, false] } }).setups.length, 2);
+});
+
 test("a plan refuses mistakes before anything runs", () => {
   const sweep = { "features.loop_detection": [true, false], "features.adaptive_retry": [true, false] };
   const cases: [object, RegExp][] = [
@@ -61,8 +67,12 @@ test("a plan refuses mistakes before anything runs", () => {
     [{ setups: { one: {}, two: { "tools.native": "all" } } }, /same setup/],
     [{ setups: { one: {}, two: { systemPrompt: "shared" } } }, /same setup/],
     [{ base: { completionPolicy: "none" }, setups: { one: { completionPolicy: null }, two: { completionPolicy: "summary" } } }, /same setup/],
+    [{ setups: { one: {}, two: { "features.context_management": true } } }, /same setup/],
+    [{ setups: { one: {}, two: { "features.planning": false } } }, /same setup/],
+    [{ base: { features: { self_review: true } }, setups: { one: {}, two: { completionPolicy: "self_review" } } }, /same setup/],
+    [{ base: { features: 17 } }, /./],
     [{ setups: { one: {}, two: { "features.streaming": false } } }, /cannot be compared/],
-    [{ setups: { one: {}, two: { "features.execution_budgets": false } } }, /cannot be compared/],
+    [{ base: { features: { execution_budgets: false } } }, /execution_budgets on/],
     [{ setups: undefined, sweep: { ...sweep, systemPrompt: ["shared", "typo"] }, coverage: "pairs" }, /No working setup has systemPrompt/],
     [{ setups: { one: { "features.nope": true } } }, /not a registered setting/],
     [{ compare: [["one", "three"]] }, /compare must list/],
@@ -121,6 +131,12 @@ test("pairs that only work after two other changes are still covered", () => {
     'features.native_tools=false with tools.exposure="progressive"',
     'features.native_tools=false with tools.native="bash"',
   ]);
+  for (const activation of [["planning", "code_search"], ["planning", "code_search", "repository_map"]]) {
+    const q = makePlan({ ...rest, sweep: { ...rest.sweep, activation: [null, activation] } }, ["a"]);
+    const made = q.setups.filter((s) => s.profile.activation).map((s) => s.profile.completionPolicy);
+    for (const policy of made)
+      assert.ok(!q.impossible.some((x) => x.startsWith("activation") && x.includes(`completionPolicy="${policy}"`)));
+  }
   const linked = plan({
     setups: undefined,
     coverage: "pairs",
@@ -218,11 +234,19 @@ test("the spending cap stops a request before it is sent", async (t) => {
 
 test("odd usage numbers keep the full reservation", () => {
   for (const bad of [null, "x", NaN, -5, 1.5, undefined]) {
-    const spending = new Spending(10);
+    const spending = new Spending(10, 0);
     const settle = spending.reserve({ input: 1, output: 1 }, 1e6, 1e6);
     settle({ prompt_tokens: bad, completion_tokens: 1 });
     assert.ok(spending.spent > 2, String(bad));
   }
+  let full = true;
+  const broken = new Spending(1, 0, () => {
+    if (full) throw Error("disk full");
+  });
+  assert.throws(() => broken.reserve({ input: 1, output: 1 }, 10, 10), /disk full/);
+  assert.equal(broken.spent, 0);
+  full = false;
+  assert.throws(() => new Spending(1, undefined as never), /valid amount/);
   assert.throws(() => new Spending(1, NaN), /valid amount/);
   assert.throws(() => new Spending(1, null as never), /valid amount/);
 });
@@ -230,6 +254,8 @@ test("odd usage numbers keep the full reservation", () => {
 test("model faults count, and provider faults do not", () => {
   assert.equal(faultOf(400, "This model's maximum context length is 8192 tokens"), "model");
   assert.equal(faultOf(500, "error parsing tool call: raw='{'"), "model");
+  assert.equal(faultOf(400, "input is too long"), "model");
+  assert.equal(faultOf(500, "context window service unavailable"), "provider");
   assert.equal(faultOf(503, "overloaded"), "provider");
   assert.equal(faultOf(429, "rate limit"), "provider");
   assert.equal(faultOf(200, "not json"), "provider");
@@ -250,7 +276,7 @@ test("a request that fails after it was sent keeps its full reserved cost", asyn
   const original = globalThis.fetch;
   globalThis.fetch = async () => Promise.reject(Error("lost"));
   t.after(() => (globalThis.fetch = original));
-  const spending = new Spending(1);
+  const spending = new Spending(1, 0);
   const ask = live("http://x.test/v1", undefined, { maxReplyTokens: 1000 }, { price: { input: 1, output: 10 }, spending });
   await assert.rejects(ask("/v1/chat/completions", "{}", new AbortController().signal), /lost/);
   assert.ok(spending.spent >= 0.01);

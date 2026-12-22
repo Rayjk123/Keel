@@ -77,34 +77,45 @@ export function shuffle<T>(items: T[], next: () => number): T[] {
   return out;
 }
 
-export function resolveProfile(p: Profile): { features: Features; options: Options } {
+export function resolveProfile(p: Profile): { features: Features; options: Options; session: Session } {
   const env: NodeJS.ProcessEnv = {};
   const c = configure([], env, p);
   const features = parseFeatures(c.features);
   if (features.test_feedback) throw Error("test_feedback needs a test command per task, which is not supported yet");
-  new Session(newUsage(), features, c.options, "preflight", "scripted");
-  return { features, options: c.options };
+  const session = new Session(newUsage(), features, c.options, "preflight", "scripted");
+  return { features, options: c.options, session };
 }
 function effective(p: Profile) {
-  const { features, options } = resolveProfile(p);
-  const native = features.native_tools;
+  const { features, options, session } = resolveProfile(p);
   const prompt = options.systemPrompt ?? "default";
+  const { context, ...others } = options;
   return [
-    features,
+    Object.fromEntries(Object.entries(features).filter(([, on]) => on)),
     {
-      ...options,
-      completionPolicy: options.completionPolicy ?? (native ? "summary" : "none"),
+      ...others,
+      context: session.control.policy,
+      coding: session.coding.policies,
+      completionPolicy: session.completion,
       resourceFeedback: options.resourceFeedback ?? false,
-      systemPrompt: native && prompt === "shared" ? "default" : prompt,
+      systemPrompt: features.native_tools && prompt === "shared" ? "default" : prompt,
       textReplies: options.textReplies ?? "strict",
-      tools: { native: options.tools?.native ?? "all", exposure: options.tools?.exposure ?? "all" },
+      tools: { native: options.tools?.native ?? "all", exposure: options.tools?.exposure },
     },
   ];
 }
+function unset(target: Record<string, unknown>, [key, ...rest]: string[]) {
+  const inner = target[key];
+  if (!rest.length) delete target[key];
+  else if (object(inner)) {
+    unset(inner, rest);
+    if (!Object.keys(inner).length) delete target[key];
+  }
+}
 function build(base: Profile, changes: [string, unknown][]): Profile {
   const raw = structuredClone(base) as Record<string, unknown>;
-  for (const [path, value] of changes) set(raw, path, value);
-  for (const key of ["features", "tools"]) if (raw[key] && !Object.keys(raw[key]).length) delete raw[key];
+  for (const [path, value] of changes)
+    if (value === null) unset(raw, path.split("."));
+    else set(raw, path, value);
   const p = profile(raw);
   resolveProfile(p);
   return p;
@@ -126,6 +137,8 @@ export function coverPairs(sizes: number[], valid: (row: number[]) => boolean, s
     rows.push(row);
     pairsOf(row).forEach((k) => missing.delete(k));
   };
+  if (sizes.length === 1)
+    return { rows: Array.from({ length: sizes[0] }, (_, level) => [level]).filter(valid), impossible };
   const start = sizes.map(() => 0);
   if (valid(start)) add(start);
   while (missing.size) {
@@ -174,7 +187,8 @@ export function coverPairs(sizes: number[], valid: (row: number[]) => boolean, s
       }
     add(row);
   }
-  return { rows, impossible };
+  const made = new Set(rows.flatMap(pairsOf));
+  return { rows, impossible: impossible.filter((pair) => !made.has(key(...pair))) };
 }
 
 const positive = (x: unknown, max: number): x is number => Number.isSafeInteger(x) && Number(x) > 0 && Number(x) <= max;
@@ -264,10 +278,12 @@ export function makePlan(input: unknown, tasks: string[], models?: string[]): Pl
     seen.set(key, s.name);
   }
 
-  const fixed = ["streaming", "execution_budgets"] as const;
-  for (const name of fixed)
-    if (coverage === "full" && new Set(setups.map((s) => resolveProfile(s.profile).features[name])).size > 1)
-      throw Error(`Setups that differ in ${name} cannot be compared here: replies are never streamed and limits must be the same`);
+  if (coverage === "full") {
+    const chosen = setups.map((s) => resolveProfile(s.profile).features);
+    if (new Set(chosen.map((f) => f.streaming)).size > 1)
+      throw Error("Setups that differ in streaming cannot be compared here, because replies are never streamed");
+    if (chosen.some((f) => !f.execution_budgets)) throw Error("Keep execution_budgets on, so every setup has the same limits");
+  }
 
   const names = setups.map((s) => s.name);
   const compare = (input.compare ?? []) as [string, string][];

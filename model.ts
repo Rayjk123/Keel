@@ -111,7 +111,7 @@ function count(usage: Usage, u: WireReply["usage"], sentChars: number) {
   saveUsage(usage);
 }
 
-const OVERFLOW =
+export const OVERFLOW =
   /context[_ ](?:length|window)[_ ]exceeded|maximum context length|exceeds?.{0,30}context (?:size|length|window)|(?:input|prompt) (?:is )?too long/i;
 
 export async function chat(

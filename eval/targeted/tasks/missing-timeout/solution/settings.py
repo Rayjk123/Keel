@@ -3,7 +3,7 @@ import copy
 
 DEFAULTS = {
     "name": "worker",
-    "network": {"host": "localhost", "timeout": 30},
+    "network": {"host": "localhost", "timeout": 30, "retry": {"count": 3, "wait": 1}},
     "limits": {"jobs": 4},
 }
 

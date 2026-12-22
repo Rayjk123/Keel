@@ -1,4 +1,5 @@
 // Answers model requests from outside the container: scripted replies, local Ollama or a hosted endpoint under a spending cap.
+import { OVERFLOW } from "../../model.ts";
 import type { Price } from "./plan.ts";
 import type { Ask, Reply } from "./sandbox.ts";
 import type { Files, Task } from "./tasks.ts";
@@ -54,7 +55,7 @@ export class Spending {
   spent = 0;
   cap: number;
   save: (spent: number) => void;
-  constructor(cap: number, spent = 0, save: (spent: number) => void = () => {}) {
+  constructor(cap: number, spent: number, save: (spent: number) => void = () => {}) {
     if (![cap, spent].every((n) => Number.isFinite(n) && n >= 0)) throw Error("The saved spending is not a valid amount");
     this.cap = cap;
     this.spent = spent;
@@ -64,14 +65,14 @@ export class Spending {
     const most = ((bytes + 2000) * price.input + output * price.output) / 1e6;
     if (this.spent + most > this.cap)
       throw new CapReached(`Spending cap: $${this.spent.toFixed(4)} used, and the next request could cost $${most.toFixed(4)} of the $${this.cap} cap`);
+    this.save(this.spent + most);
     this.spent += most;
-    this.save(this.spent);
     return (usage?: { prompt_tokens?: unknown; completion_tokens?: unknown }) => {
       const count = (x: unknown): x is number => Number.isSafeInteger(x) && Number(x) >= 0;
       if (!count(usage?.prompt_tokens) || !count(usage.completion_tokens)) return;
       const real = (usage.prompt_tokens * price.input + usage.completion_tokens * price.output) / 1e6;
+      this.save(this.spent + real - most);
       this.spent += real - most;
-      this.save(this.spent);
     };
   }
 }
@@ -109,8 +110,7 @@ export function live(endpoint: string, key: string | undefined, settings: Settin
 }
 
 export function faultOf(status: number, body: string): Exchange["fault"] {
-  const limit = /context.{0,20}(length|window|size)|maximum context|too many tokens|prompt is too long|pars\w* tool call/i;
-  return limit.test(body) && (status === 400 || status === 413 || status === 500) ? "model" : "provider";
+  return status >= 400 && (OVERFLOW.test(body) || /pars\w* tool call/i.test(body)) ? "model" : "provider";
 }
 
 export function recording(ask: Ask, exchanges: Exchange[]): Ask {

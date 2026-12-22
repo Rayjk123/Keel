@@ -1,6 +1,6 @@
 // Runs inside the container: one Keel run on one task, with every model request passed out over stdout.
 import { createInterface } from "node:readline";
-import { lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { execute } from "../../agent.ts";
 import { configure } from "../../config.ts";
@@ -47,14 +47,13 @@ function collect(root: string, limit: number, first: string[] = []) {
   const skipped: string[] = [];
   let bytes = 0;
   const keep = (path: string, name: string, needed = false) => {
-    let body;
     try {
-      body = readFileSync(path);
+      chmodSync(path, 0o600);
+      if (!needed && (bytes += statSync(path).size) > limit) skipped.push(name);
+      else files[name] = readFileSync(path).toString("base64");
     } catch {
-      return skipped.push(name);
+      skipped.push(name);
     }
-    if (!needed && (bytes += body.length) > limit) skipped.push(name);
-    else files[name] = body.toString("base64");
   };
   for (const name of first) {
     const found = lstatSync(join(root, name), { throwIfNoEntry: false });
@@ -63,6 +62,7 @@ function collect(root: string, limit: number, first: string[] = []) {
   const walk = (dir: string) => {
     let entries;
     try {
+      chmodSync(dir, 0o700);
       entries = readdirSync(dir, { withFileTypes: true });
     } catch {
       return skipped.push(dir.slice(root.length + 1));
