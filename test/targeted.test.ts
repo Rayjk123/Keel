@@ -8,6 +8,10 @@ import { registry } from "../features/registry.ts";
 import { rejectedReply, rejection } from "../text-mode.ts";
 import { inBatches, lock, wellFormed } from "../eval/targeted/run.ts";
 import { faultOf, live, recording, scripted, Spending, type Exchange } from "../eval/targeted/models.ts";
+import { checkModes, withChecks, withoutChecks } from "../eval/targeted/checks.ts";
+import { profile } from "../config.ts";
+import type { Graph } from "../features/verification-graph.ts";
+import { command } from "../subprocess.ts";
 import { coverPairs, makePlan } from "../eval/targeted/plan.ts";
 import { changes, loadTask, selectTasks, taskNames } from "../eval/targeted/tasks.ts";
 import { holm, interval, signFlip, verdicts, type Row } from "../eval/targeted/verdict.ts";
@@ -118,7 +122,9 @@ test("a plan refuses mistakes before anything runs", () => {
     [{ repetitions: 3, temperature: 0 }, /temperature 0/],
     [{ setups: undefined, sweep, coverage: "pairs", compare: [["s0-0", "s1-1"]] }, /cannot compare/],
     [{ setups: { one: { "features.test_feedback": true } } }, /test command/],
-    [{ setups: { one: { "features.verification_graph": true } } }, /graph per task/],
+    [{ setups: { one: { "features.verification_graph": true } } }, /Use checks/],
+    [{ setups: { one: { checks: "always" } } }, /checks must be/],
+    [{ setups: { one: { checks: "stop" }, two: { checks: "stop" } } }, /same setup/],
     [{ models: ["hosted/x"] }, /needs prices/],
     [{ models: ["ollama/x:cloud"] }, /models must list/],
     [{ limits: { requests: 1 } }, /limits needs/],
@@ -339,6 +345,39 @@ test("tasks are well formed and held-back tasks need a switch", () => {
   assert.throws(() => selectTasks([held.id], false), /--held/);
   assert.equal(selectTasks([held.id], true).length, 1);
   assert.ok(selectTasks("compare", false).every((t) => t.split === "compare"));
+});
+
+test("every task has visible checks that differ from its hidden ones", () => {
+  const all = taskNames().map((id) => loadTask(id));
+  assert.deepEqual(withoutChecks(all), []);
+  for (const t of all) assert.notDeepEqual(t.checks, t.hidden);
+});
+
+test("each check mode makes a valid graph, and only one of them repairs", () => {
+  const { checks } = loadTask("page-edges");
+  for (const mode of checkModes) {
+    const p = withChecks({}, checks, mode);
+    profile(p);
+    const graph = p.verificationGraph as { limits: { repairs: number }; nodes: object };
+    assert.equal(graph.limits.repairs, mode === "repair" ? 3 : 0);
+    assert.equal("repair" in graph.nodes, mode === "repair");
+    assert.equal((p.features!.verification_graph as { control: string }).control, mode === "observe" ? "observe" : "harness");
+  }
+});
+
+test("the visible checks run without leaving a file the model could read", async () => {
+  const work = mkdtempSync(join(tmpdir(), "keel-checks-"));
+  const file = 'import sys\nprint(open("answer").read(), __file__, file=sys.stderr)\nsys.exit(open("answer").read() != "good")';
+  const node = (withChecks({}, { "check.py": Buffer.from(file).toString("base64") }, "stop").verificationGraph as Graph).nodes.tests;
+  assert.ok(node.type === "command");
+  for (const [answer, status] of [["good", 0], ["bad", 1]] as const) {
+    writeFileSync(join(work, "answer"), answer);
+    const r = await command(node.argv, 30_000, undefined, "", { env: process.env, cwd: work });
+    assert.equal(r.status, status, r.stderr);
+    assert.match(r.stderr, /checks\/check\.py/);
+    assert.doesNotMatch(r.stderr, /tmp\/keel/);
+  }
+  rmSync(work, { recursive: true });
 });
 
 test("editing or deleting a protected file fails a run, and a new file is only noted", () => {

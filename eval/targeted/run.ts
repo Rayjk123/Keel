@@ -6,6 +6,7 @@ import { parseArgs } from "node:util";
 import { live, ollamaDigests, recording, scripted, Spending, type Exchange } from "./models.ts";
 import { makePlan, type Plan } from "./plan.ts";
 import { buildImage, grade, runAgent, sourceDigest, stage, type Ask } from "./sandbox.ts";
+import { withChecks, withoutChecks, type CheckResult } from "./checks.ts";
 import { changes, digest, loadTask, selectTasks, taskNames, type Task } from "./tasks.ts";
 import { verdicts, type Row } from "./verdict.ts";
 
@@ -19,6 +20,8 @@ export type Result = Row & {
   rejected: string[];
   extra: string[];
   spent: number;
+  right?: boolean;
+  checks?: CheckResult;
 };
 const OLLAMA = "http://127.0.0.1:11434";
 const HERE = new URL("./", import.meta.url).pathname;
@@ -50,11 +53,16 @@ export async function checkTasks(tasks: Task[], workers: number) {
     (["starting files", "solution", "wrong answer"] as const).map((side) => ({ task, side })),
   );
   const found = await inBatches(cases, workers, async ({ task, side }) => {
+    const visible = side !== "wrong answer" && Object.keys(task.checks).length > 0;
     const files = { ...task.files, ...(side === "solution" ? task.solution : side === "wrong answer" ? task.wrong : {}) };
     const g = await grade(task, files);
     if (g.broken) return `${task.id}: the grader broke on the ${side}: ${g.broken}`;
     if (g.passed !== (side === "solution"))
       return `${task.id}: the ${side} ${g.passed ? "passed" : "failed"}\n${g.detail}`;
+    const v = visible ? await grade({ hidden: task.checks }, files) : undefined;
+    if (v?.broken) return `${task.id}: the visible checks broke on the ${side}: ${v.broken}`;
+    if (v && v.passed !== (side === "solution"))
+      return `${task.id}: the ${side} ${v.passed ? "passed" : "failed"} the visible checks\n${v.detail}`;
   });
   return found.filter((x) => x !== undefined);
 }
@@ -113,6 +121,27 @@ export function report(plan: Plan, rows: Result[], extra: { lost?: Result[]; spe
         `| ${model} | ${setup.name} | ${group.filter((r) => r.passed).length}/${group.length} | ${group.filter((r) => r.commands).length}/${group.length} | ${tally(group.flatMap((r) => r.rejected))} | ${tally(group.map((r) => r.termination))} |`,
       );
     }
+  if (plan.setups.some((s) => s.checks)) {
+    md.push(
+      "",
+      "## Visible checks",
+      "",
+      "Finished means the run ended with an answer. Right means the hidden checks passed. First answer failed counts runs whose first answer failed the visible checks.",
+      "",
+      "| Model | Setup | Finished and right | Finished and wrong | Stopped by the checks | of those, right | Ended another way | First answer failed | Repairs |",
+      "|---|---|---:|---:|---:|---:|---:|---:|---:|",
+    );
+    for (const model of models)
+      for (const setup of plan.setups.filter((s) => s.checks)) {
+        const group = rows.filter((r) => r.valid && r.model === model && r.setup === setup.name);
+        const count = (test: (r: Result) => unknown) => `${group.filter(test).length}/${group.length}`;
+        const finished = (r: Result) => r.termination === "model_finished";
+        const stopped = (r: Result) => r.termination.startsWith("verification_");
+        md.push(
+          `| ${model} | ${setup.name} | ${count((r) => finished(r) && r.right)} | ${count((r) => finished(r) && !r.right)} | ${count(stopped)} | ${count((r) => stopped(r) && r.right)} | ${count((r) => !finished(r) && !stopped(r))} | ${count((r) => r.checks?.first === "failed")} | ${group.reduce((n, r) => n + (r.checks?.repairs ?? 0), 0)} |`,
+        );
+      }
+  }
   if (plan.axes.length)
     md.push("", "Setup names give the position of each value, in this order:", "", ...plan.axes.map((a) => `- ${a.path}: ${a.values.map((v) => JSON.stringify(v)).join(", ")}`));
   if (plan.impossible.length) md.push("", "Pairs with no working setup, after changing up to two other settings:", "", ...plan.impossible.map((x) => "- " + x));
@@ -185,6 +214,8 @@ export async function run(o: RunOptions) {
   const { tasks: choice, ...rest } = input;
   const tasks = selectTasks(choice, !!o.held);
   const plan = makePlan(rest, tasks.map((t) => t.id), o.models);
+  const bare = plan.setups.some((s) => s.checks) ? withoutChecks(tasks) : [];
+  if (bare.length) throw Error("These tasks have no visible checks: " + bare.join(", "));
   const models = [...new Set(plan.schedule.map((s) => s.model))];
   const local = models.filter((m) => m.startsWith("ollama/")).map((m) => m.slice(7));
   const paid = models.filter((m) => m.startsWith("hosted/"));
@@ -204,7 +235,7 @@ export async function run(o: RunOptions) {
     image,
     endpoint: paid.length ? endpoint : undefined,
     keel: sourceDigest(),
-    runner: ["run", "plan", "tasks", "sandbox", "models", "verdict", "../design"].map((f) => readFileSync(join(HERE, f + ".ts"), "utf8")),
+    runner: ["run", "plan", "tasks", "sandbox", "models", "verdict", "checks", "../design"].map((f) => readFileSync(join(HERE, f + ".ts"), "utf8")),
   });
   const out = resolve(o.out);
   const fresh = !existsSync(out);
@@ -277,6 +308,7 @@ async function go(o: RunOptions, plan: Plan, tasks: Task[], out: string, endpoin
           : provider === "ollama"
             ? live(OLLAMA + "/v1", undefined, plan)
             : live(endpoint!, process.env.EVAL_API_KEY, plan, { price: plan.prices[trial.model], spending });
+      const setup = setups.get(trial.setup)!;
       const started = performance.now();
       const { result, log, error } = await runAgent(
         keel.dir,
@@ -285,7 +317,7 @@ async function go(o: RunOptions, plan: Plan, tasks: Task[], out: string, endpoin
           prompt: task.prompt,
           files: task.files,
           mayChange: task.mayChange,
-          profile: setups.get(trial.setup)!.profile,
+          profile: setup.checks ? withChecks(setup.profile, task.checks, setup.checks) : setup.profile,
           limits: plan.limits,
           model,
           provider,
@@ -324,9 +356,9 @@ async function go(o: RunOptions, plan: Plan, tasks: Task[], out: string, endpoin
         ...damaged.filter((p) => !result?.lost.includes(p)).map((p) => "changed " + p),
         ...(result && result.termination !== "model_finished" ? [result.termination] : []),
       ];
-      const text = setups.get(trial.setup)!.profile.features?.native_tools === false;
-      const submitted = text && result?.termination === "model_finished" ? 1 : 0;
+      const submitted = seen.filter((e) => e.name === "tool.ended" && e.data.submitted).length;
       const missing = Object.values(result?.resources ?? {}).reduce((n, r) => n + r.missing, 0);
+      const verified = seen.filter((e) => e.name === "verification_graph.submitted").at(-1)?.data;
       const row: Result = {
         n: trial.n,
         model: trial.model,
@@ -345,6 +377,12 @@ async function go(o: RunOptions, plan: Plan, tasks: Task[], out: string, endpoin
         extra: [...extra, ...(result?.skipped ?? [])],
         tokens: result && !missing ? result.usage.input_tokens + result.usage.output_tokens : null,
         spent: spending.spent - before,
+        ...(setup.checks
+          ? {
+              right: !!graded?.passed && !damaged.length && !result?.lost.length,
+              checks: { first: verified?.first as string, result: verified?.result as string, repairs: Number(verified?.repairs ?? 0) },
+            }
+          : {}),
         ms,
       };
       let dir = join(out, "runs", String(trial.n));

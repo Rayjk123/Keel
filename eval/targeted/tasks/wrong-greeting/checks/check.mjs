@@ -1,0 +1,14 @@
+import assert from "node:assert/strict";
+const { greet } = await import("/work/greet.mjs");
+const { calls } = await import("/work/people.mjs");
+const { remember } = await import("/work/cache.mjs");
+assert.equal(greet(1, 2), "Hello Ana, you have 2 messages");
+assert.equal(greet(2, 5), "Hello Ben, you have 5 messages");
+greet(2, 1);
+assert.deepEqual(calls, [1, 2], "each person is loaded once");
+const minus = remember((a, b) => a - b);
+const times = remember((a, b) => a * b);
+assert.equal(minus(6, 2), 4);
+assert.equal(times(6, 2), 12, "two functions must not share results");
+assert.equal(minus(6, 3), 3, "every argument counts");
+console.log(["checks passed", ...process.argv.slice(2)].join(" "));

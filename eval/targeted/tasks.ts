@@ -13,6 +13,7 @@ export type Task = {
   mayChange: string[];
   files: Files;
   hidden: Files;
+  checks: Files;
   solution: Files;
   wrong: Files;
 };
@@ -42,6 +43,7 @@ export function loadTask(id: string, root = ROOT): Task {
     ...meta,
     files: readTree(join(dir, "files")),
     hidden: readTree(join(dir, "hidden")),
+    checks: readTree(join(dir, "checks")),
     solution: readTree(join(dir, "solution")),
     wrong: readTree(join(dir, "wrong")),
   };
@@ -51,6 +53,8 @@ export function loadTask(id: string, root = ROOT): Task {
   if (typeof task.prompt !== "string" || !task.prompt.trim()) throw Error(id + ": missing prompt");
   if (!Array.isArray(task.mayChange) || !task.mayChange.length) throw Error(id + ": missing mayChange");
   if (!Object.keys(task.files).length) throw Error(id + ": no files");
+  if (Object.keys(task.checks).length && !checkCommand({ hidden: task.checks }))
+    throw Error(id + ": checks/ needs check.mjs or check.py");
   if (!checkCommand(task)) throw Error(id + ": needs hidden/check.mjs or hidden/check.py");
   for (const side of [task.solution, task.wrong]) {
     if (!Object.keys(side).length) throw Error(id + ": needs a solution and a wrong answer");

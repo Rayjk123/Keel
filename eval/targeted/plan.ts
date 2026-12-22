@@ -4,8 +4,9 @@ import { parseFeatures, type Features } from "../../features/index.ts";
 import { newUsage } from "../../model.ts";
 import { Session } from "../../reliability.ts";
 import { allowed, canonical, set } from "../design.ts";
+import { checkModes, type CheckMode } from "./checks.ts";
 
-export type Setup = { name: string; levels?: number[]; profile: Profile };
+export type Setup = { name: string; levels?: number[]; profile: Profile; checks?: CheckMode };
 export type Limits = { requests: number; tools: number; milliseconds: number };
 export type Price = { input: number; output: number };
 export type Trial = { model: string; task: string; round: number; setup: string };
@@ -82,7 +83,7 @@ export function resolveProfile(p: Profile): { features: Features; options: Optio
   const c = configure([], env, p);
   const features = parseFeatures(c.features);
   if (features.test_feedback) throw Error("test_feedback needs a test command per task, which is not supported yet");
-  if (features.verification_graph) throw Error("verification_graph needs a graph per task, which is not supported yet");
+  if (features.verification_graph) throw Error("Use checks to give each task its own verification graph");
   const session = new Session(newUsage(), features, c.options, "preflight", "scripted");
   return { features, options: c.options, session };
 }
@@ -240,9 +241,11 @@ export function makePlan(input: unknown, tasks: string[], models?: string[]): Pl
     if (!object(input.setups) || coverage === "pairs") throw Error("setups is an object, and pairs needs a sweep");
     setups = Object.entries(input.setups).map(([name, change]) => {
       if (!/^[a-z][a-z0-9-]{0,39}$/.test(name) || !object(change)) throw Error("Invalid setup " + name);
-      const bad = Object.keys(change).find((path) => !allowed(path));
+      const { checks, ...settings } = change;
+      if (checks !== undefined && !checkModes.includes(checks as CheckMode)) throw Error(`${name}: checks must be ${checkModes.join(", ")}`);
+      const bad = Object.keys(settings).find((path) => !allowed(path));
       if (bad) throw Error(`${name}: ${bad} is not a registered setting`);
-      return { name, profile: build(base, Object.entries(change)) };
+      return { name, profile: build(base, Object.entries(settings)), ...(checks ? { checks: checks as CheckMode } : {}) };
     });
   } else {
     if (!object(input.sweep)) throw Error("Invalid sweep");
@@ -289,7 +292,7 @@ export function makePlan(input: unknown, tasks: string[], models?: string[]): Pl
   if (!setups.length) throw Error("No setups");
   const seen = new Map<string, string>();
   for (const s of setups) {
-    const key = canonical(effective(s.profile));
+    const key = canonical([effective(s.profile), s.checks ?? null]);
     if (coverage === "full" && seen.has(key)) throw Error(`${s.name} and ${seen.get(key)} are the same setup`);
     seen.set(key, s.name);
   }
