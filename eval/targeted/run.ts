@@ -27,14 +27,21 @@ const text = (b64: string) => Buffer.from(b64, "base64").toString("utf8");
 export async function inBatches<T, R>(items: T[], size: number, work: (item: T, i: number) => Promise<R>) {
   const out: R[] = Array(items.length);
   let next = 0;
-  await Promise.all(
+  const lanes = await Promise.allSettled(
     Array.from({ length: Math.min(size, items.length) }, async () => {
       while (next < items.length) {
         const i = next++;
-        out[i] = await work(items[i], i);
+        try {
+          out[i] = await work(items[i], i);
+        } catch (e) {
+          next = items.length;
+          throw e;
+        }
       }
     }),
   );
+  const broken = lanes.find((lane) => lane.status === "rejected");
+  if (broken) throw broken.reason;
   return out;
 }
 
@@ -79,14 +86,14 @@ export function report(plan: Plan, rows: Result[], extra: { lost?: Result[]; spe
       "",
       "Each task counts once. Lift is in percentage points, with a 95% range across tasks. The chance column is adjusted for the number of comparisons.",
       "",
-      "| Model | Comparison | Result | Lift | Range | Tasks up / down | Chance | Requests per run | Tokens per run |",
+      "| Model | Comparison | Result | Lift | Range | Tasks up / down | Chance | Change in requests | Change in tokens |",
       "|---|---|---|---:|---:|---:|---:|---:|---:|",
     );
     for (const v of all)
       md.push(
         v.result === "incomplete"
           ? `| ${v.model} | ${v.label} | incomplete | | | | | | |`
-          : `| ${v.model} | ${v.label} | ${v.result} | ${pct(v.lift)} | ${pct(v.low)} to ${pct(v.high)} | ${v.up} / ${v.down} | ${v.adjusted.toFixed(3)} | ${v.requests.toFixed(1)} | ${v.tokens === null ? "unknown" : Math.round(v.tokens)} |`,
+          : `| ${v.model} | ${v.label} | ${v.result} | ${pct(v.lift)} | ${pct(v.low)} to ${pct(v.high)} | ${v.up} / ${v.down} | ${v.adjusted.toFixed(3)} | ${v.requests > 0 ? "+" : ""}${v.requests.toFixed(1)} | ${v.tokens === null ? "unknown" : (v.tokens > 0 ? "+" : "") + Math.round(v.tokens)} |`,
       );
     md.push("");
   }
@@ -134,6 +141,18 @@ export function report(plan: Plan, rows: Result[], extra: { lost?: Result[]; spe
   return md.join("\n") + "\n";
 }
 
+export function wellFormed(r: Result) {
+  const numbers = [r.requests, r.tools, r.commands, r.spent, r.ms, ...(r.tokens === null ? [] : [r.tokens])];
+  return (
+    typeof r.valid === "boolean" &&
+    r.passed === (r.valid && Array.isArray(r.failed) && !r.failed.length) &&
+    [r.failed, r.rejected, r.extra].every((list) => Array.isArray(list) && list.every((x) => typeof x === "string")) &&
+    typeof r.termination === "string" &&
+    typeof r.classification === "string" &&
+    numbers.every((n) => Number.isFinite(n) && n >= 0)
+  );
+}
+
 export function lock(path: string) {
   try {
     writeFileSync(path, String(process.pid), { flag: "wx" });
@@ -173,6 +192,8 @@ export async function run(o: RunOptions) {
   if (paid.length && !o.hosted) throw Error("Pass --hosted to spend money on " + paid.join(", "));
   const endpoint = process.env.EVAL_BASE_URL;
   if (paid.length && !endpoint) throw Error("Set EVAL_BASE_URL to an OpenAI-style endpoint for hosted models");
+  const address = endpoint ? new URL(endpoint) : undefined;
+  if (address && (address.username || address.password || address.search)) throw Error("Put the key in EVAL_API_KEY, not in EVAL_BASE_URL");
   const digests = local.length ? await ollamaDigests(local, OLLAMA) : {};
   const image = await buildImage();
   const contract = digest({
@@ -187,6 +208,7 @@ export async function run(o: RunOptions) {
   });
   const out = resolve(o.out);
   const fresh = !existsSync(out);
+  if (fresh && o.resume) throw Error("There is no run to resume in " + out);
   if (!fresh && !o.resume) throw Error("The output folder exists. Pass --resume to continue it");
   if (fresh) {
     mkdirSync(dirname(out), { recursive: true });
@@ -212,10 +234,12 @@ async function go(o: RunOptions, plan: Plan, tasks: Task[], out: string, endpoin
   const ledger = join(out, "results.jsonl");
   const lostFile = join(out, "lost.jsonl");
   const load = (path: string) => {
-    const rows = !existsSync(path)
-      ? []
-      : readFileSync(path, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Result);
+    const saved = existsSync(path) ? readFileSync(path, "utf8") : "";
+    const whole = saved.slice(0, saved.lastIndexOf("\n") + 1);
+    if (whole.length < saved.length) writeFileSync(path, whole, { flush: true });
+    const rows = whole.split("\n").filter(Boolean).map((l) => JSON.parse(l) as Result);
     for (const r of rows) {
+      if (!wellFormed(r)) throw Error("The saved results have a damaged row");
       const s = Number.isSafeInteger(r.n) ? plan.schedule[r.n] : undefined;
       if (!s || s.model !== r.model || s.task !== r.task || s.round !== r.round || s.setup !== r.setup || r.valid !== (path === ledger))
         throw Error("The saved results do not match the schedule");
@@ -296,7 +320,8 @@ async function go(o: RunOptions, plan: Plan, tasks: Task[], out: string, endpoin
         ...(graded?.broken ? ["the grader broke: " + graded.broken] : []),
         ...(graded && !graded.passed && !graded.broken ? ["hidden checks"] : []),
         ...(lostTo ? [lostTo.fault === "cap" ? "spending cap" : `provider error ${lostTo.status || "with no reply"}`] : []),
-        ...damaged.map((p) => "changed " + p),
+        ...(result?.lost ?? []).map((p) => "could not collect " + p),
+        ...damaged.filter((p) => !result?.lost.includes(p)).map((p) => "changed " + p),
         ...(result && result.termination !== "model_finished" ? [result.termination] : []),
       ];
       const text = setups.get(trial.setup)!.profile.features?.native_tools === false;
@@ -315,7 +340,7 @@ async function go(o: RunOptions, plan: Plan, tasks: Task[], out: string, endpoin
         classification,
         requests: exchanges.length,
         tools: Object.values(result?.resources ?? {}).reduce((n, r) => n + r.tools, 0),
-        commands: seen.filter((e) => e.name === "tool.started" && e.data.tool !== "keel").length - submitted,
+        commands: seen.filter((e) => e.name === "tool.started" && e.data.tool === "bash").length - submitted,
         rejected: seen.filter((e) => e.name === "reply.rejected").map((e) => String(e.data.reason)),
         extra: [...extra, ...(result?.skipped ?? [])],
         tokens: result && !missing ? result.usage.input_tokens + result.usage.output_tokens : null,
@@ -336,7 +361,7 @@ async function go(o: RunOptions, plan: Plan, tasks: Task[], out: string, endpoin
           writeFileSync(to, Buffer.from(body, "base64"));
         }
       (valid ? rows : lostRows).push(row);
-      appendFileSync(valid ? ledger : lostFile, JSON.stringify(row) + "\n");
+      appendFileSync(valid ? ledger : lostFile, JSON.stringify(row) + "\n", { flush: true });
       lost = valid ? 0 : lost + 1;
       if (exchanges.some((e) => e.fault === "cap")) stopped = "the next request could pass the spending cap";
       else if (lost >= 3) stopped = "three runs in a row were lost";

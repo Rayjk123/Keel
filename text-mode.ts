@@ -21,7 +21,7 @@ import type { Usage } from "./model.ts";
 import type { TextReplies } from "./features/registry.ts";
 import { DONE, NO_COMMAND, systemPromptFor } from "./prompts.ts";
 
-type ChatMessage = { role: "system" | "user" | "assistant"; content: string | null } & Reasoning;
+type ChatMessage = { role: "system" | "user" | "assistant"; content: string | null; tool_calls?: { function: unknown }[] } & Reasoning;
 
 const COMMAND_BLOCK = /```bash\s*\n([\s\S]*?)\n```/g;
 const MAX_CONSECUTIVE_NO_COMMAND = 3;
@@ -35,18 +35,20 @@ const readers: Record<TextReplies, (content: string) => { commands: string[]; te
 };
 
 export type Rejection = {
-  reason: "empty" | "several_blocks" | "unfinished_block" | "other_block" | "tool_markup" | "no_block";
+  reason: "tool_call" | "empty" | "several_blocks" | "unfinished_block" | "other_block" | "tool_markup" | "no_block";
   bash_blocks: number;
   other_blocks: number;
 };
 
-export function rejection(content: string, replies: TextReplies = "strict"): Rejection {
+export function rejection(content: string, replies: TextReplies = "strict", calls = 0): Rejection {
   const bash = readers[replies](content).commands.length;
   const fences = [...content.matchAll(/^[ \t]*```[ \t]*([^\s`]*)/gm)].map((m) => m[1]);
   const opened = fences.filter((tag) => tag === "bash").length;
   const other = Math.max(0, Math.ceil((fences.length - opened * 2) / 2));
   const markup = /<\|?(?:tool_call|function|channel|invoke)|to=functions?\.|"(?:cmd|command|tool_name|tool_calls)"\s*:/;
-  const reason = !content.trim()
+  const reason = calls
+    ? "tool_call"
+    : !content.trim()
     ? "empty"
     : bash > 1
       ? "several_blocks"
@@ -63,13 +65,13 @@ export function rejection(content: string, replies: TextReplies = "strict"): Rej
 const MAX_REJECTED_CHARS = 4_000;
 
 export function rejectedReply(content: string, facts: Rejection): string {
-  const safe = redact(content);
-  const shown = safe.length > MAX_REJECTED_CHARS ? safe.slice(0, MAX_REJECTED_CHARS) + "\n[cut]" : safe;
+  const safe = redact(content.slice(0, MAX_REJECTED_CHARS * 2));
+  const shown = safe.length > MAX_REJECTED_CHARS || content.length > MAX_REJECTED_CHARS * 2 ? safe.slice(0, MAX_REJECTED_CHARS) + "\n[cut]" : safe;
   return [
     `${facts.reason} (${facts.bash_blocks} bash, ${facts.other_blocks} other)`,
     ...shown.split(/\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/),
   ]
-    .map((line) => "rejected reply | " + line)
+    .map((line) => "rejected reply | " + line.replace(/[\x00-\x08\x0e-\x1f\x7f-\x9f]/g, "\ufffd"))
     .join("\n");
 }
 
@@ -185,8 +187,11 @@ export async function textLoop(
         }
         continue;
       }
-      const reply = (msg.raw as ChatMessage | undefined)?.content ?? textOf(msg.parts);
-      const facts = rejection(reply, run.options.textReplies);
+      const raw = msg.raw as ChatMessage | undefined;
+      const called = raw?.tool_calls ?? [];
+      const said = raw?.content ?? textOf(msg.parts);
+      const reply = called.length ? [said, JSON.stringify(called.map((c) => c.function))].filter(Boolean).join("\n") : said;
+      const facts = rejection(said, run.options.textReplies, called.length);
       rec?.event("reply.rejected", { ...facts, chars: reply.length, ...(rec.full ? { reply: redact(reply) } : {}) });
       console.error(rejectedReply(reply, facts));
       if (++noCommandStreak >= MAX_CONSECUTIVE_NO_COMMAND)

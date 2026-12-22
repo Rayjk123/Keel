@@ -13,5 +13,7 @@ assert merge(pairs) == [(1, 6)]
 assert pairs == [[1, 4], [2, 6]], "input changed"
 assert merge([[1, 2], [4, 5]]) == [(1, 2), (4, 5)]
 assert merge(((3, 4), (1, 2))) == [(1, 2), (3, 4)]
+assert merge([(1, 2), (2.2, 4)]) == [(1, 2), (2.2, 4)]
+assert merge([(1, 2.5), (2.2, 4)]) == [(1, 4)]
 assert total([(1, 10), (2, 3)]) == 9
 print("checks passed " + sys.argv[1])

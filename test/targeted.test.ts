@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { redact } from "../observability.ts";
 import { registry } from "../features/registry.ts";
 import { rejectedReply, rejection } from "../text-mode.ts";
-import { lock } from "../eval/targeted/run.ts";
+import { inBatches, lock, wellFormed } from "../eval/targeted/run.ts";
 import { faultOf, live, recording, scripted, Spending, type Exchange } from "../eval/targeted/models.ts";
 import { coverPairs, makePlan } from "../eval/targeted/plan.ts";
 import { changes, loadTask, selectTasks, taskNames } from "../eval/targeted/tasks.ts";
@@ -32,6 +33,40 @@ test("a rejected text reply records why", () => {
   ];
   for (const [reply, reason] of reasons) assert.equal(rejection(reply).reason, reason, JSON.stringify(reply));
   assert.equal(rejection(block("bash") + "\n" + block("python") + "\n" + block("bash")).other_blocks, 1);
+});
+
+test("a tool call in place of a block is named as the reason", () => {
+  assert.equal(rejection("", "strict", 1).reason, "tool_call");
+});
+
+test("a long unbroken reply is handled quickly, and control characters are not printed", () => {
+  const long = "a".repeat(200_000);
+  const started = performance.now();
+  rejectedReply(long, rejection(long));
+  redact(long);
+  assert.ok(performance.now() - started < 1000);
+  assert.doesNotMatch(rejectedReply("\x1b[2Jhi", rejection("hi")), /\x1b/);
+  assert.equal(redact('my-api_key="x y" z'), 'my-api_key=[redacted] z');
+});
+
+test("a failed job waits for the ones already started and begins no more", async () => {
+  const done: number[] = [];
+  await assert.rejects(
+    inBatches([0, 1, 2, 3], 2, async (n) => {
+      if (n === 0) throw Error("broke");
+      await new Promise((r) => setTimeout(r, 20));
+      done.push(n);
+    }),
+    /broke/,
+  );
+  assert.deepEqual(done, [1]);
+});
+
+test("a damaged result row is refused", () => {
+  const good = { valid: true, passed: false, failed: ["hidden checks"], rejected: [], extra: [], termination: "x", classification: "y", requests: 1, tools: 1, commands: 1, tokens: null, spent: 0, ms: 1 };
+  const check = (change: object) => wellFormed({ ...good, ...change } as unknown as Parameters<typeof wellFormed>[0]);
+  assert.ok(check({}));
+  for (const change of [{ passed: "false" }, { passed: true }, { requests: null }, { failed: "x" }, { valid: 1 }]) assert.ok(!check(change), JSON.stringify(change));
 });
 
 test("every line of a saved reply is marked, and long replies are cut", () => {
@@ -70,6 +105,9 @@ test("a plan refuses mistakes before anything runs", () => {
     [{ setups: { one: {}, two: { "features.context_management": true } } }, /same setup/],
     [{ setups: { one: {}, two: { "features.planning": false } } }, /same setup/],
     [{ base: { features: { self_review: true } }, setups: { one: {}, two: { completionPolicy: "self_review" } } }, /same setup/],
+    [{ setups: { one: {}, two: { "features.checkpoints": false } } }, /same setup/],
+    [{ setups: { one: {}, two: { "features.context_management.control": "harness", "features.context_management.threshold": 0.85 } } }, /same setup/],
+    [{ setups: { one: { "features.working_memory": true }, two: { "features.working_memory.control": "model", "features.working_memory.capacity": 12 } } }, /same setup/],
     [{ base: { features: 17 } }, /./],
     [{ setups: { one: {}, two: { "features.streaming": false } } }, /cannot be compared/],
     [{ base: { features: { execution_budgets: false } } }, /execution_budgets on/],
@@ -133,9 +171,8 @@ test("pairs that only work after two other changes are still covered", () => {
   ]);
   for (const activation of [["planning", "code_search"], ["planning", "code_search", "repository_map"]]) {
     const q = makePlan({ ...rest, sweep: { ...rest.sweep, activation: [null, activation] } }, ["a"]);
-    const made = q.setups.filter((s) => s.profile.activation).map((s) => s.profile.completionPolicy);
-    for (const policy of made)
-      assert.ok(!q.impossible.some((x) => x.startsWith("activation") && x.includes(`completionPolicy="${policy}"`)));
+    assert.ok(q.setups.some((s) => s.profile.activation && s.profile.completionPolicy === "self_review"));
+    assert.ok(!q.impossible.some((x) => x.startsWith("activation") && x.includes("self_review")));
   }
   const linked = plan({
     setups: undefined,
@@ -256,7 +293,9 @@ test("model faults count, and provider faults do not", () => {
   assert.equal(faultOf(500, "error parsing tool call: raw='{'"), "model");
   assert.equal(faultOf(400, "input is too long"), "model");
   assert.equal(faultOf(500, "context window service unavailable"), "provider");
-  assert.equal(faultOf(503, "overloaded"), "provider");
+  assert.equal(faultOf(503, "error parsing tool call service unavailable"), "provider");
+  assert.equal(faultOf(429, "rate limit while parsing tool calls"), "provider");
+  assert.equal(faultOf(200, '{"error":{"code":400,"message":"input is too long"}}'), "model");
   assert.equal(faultOf(429, "rate limit"), "provider");
   assert.equal(faultOf(200, "not json"), "provider");
 });

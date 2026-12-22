@@ -110,7 +110,9 @@ export function live(endpoint: string, key: string | undefined, settings: Settin
 }
 
 export function faultOf(status: number, body: string): Exchange["fault"] {
-  return status >= 400 && (OVERFLOW.test(body) || /pars\w* tool call/i.test(body)) ? "model" : "provider";
+  if (status === 429 || [502, 503, 504].includes(status)) return "provider";
+  if (OVERFLOW.test(body)) return "model";
+  return status >= 400 && /pars\w* tool call/i.test(body) ? "model" : "provider";
 }
 
 export function recording(ask: Ask, exchanges: Exchange[]): Ask {
@@ -133,7 +135,7 @@ export function recording(ask: Ask, exchanges: Exchange[]): Ask {
       try {
         const parsed = JSON.parse(reply.body);
         const choice = parsed.choices?.[0];
-        if (choice) entry.reply = { message: choice.message, finish: choice.finish_reason, usage: parsed.usage };
+        if (choice?.message) entry.reply = { message: choice.message, finish: choice.finish_reason, usage: parsed.usage };
         else entry.error = reply.body.slice(0, 4000);
       } catch {
         entry.error = reply.body.slice(0, 4000);

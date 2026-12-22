@@ -85,16 +85,29 @@ export function resolveProfile(p: Profile): { features: Features; options: Optio
   const session = new Session(newUsage(), features, c.options, "preflight", "scripted");
   return { features, options: c.options, session };
 }
+const INERT = ["completion_verification", "checkpoints", "cancellation"];
+function contextOf(policy: Session["control"]["policy"]) {
+  if (!policy || policy.control === "off" || policy.control === "model") return policy;
+  const strategy = policy.strategy ?? "balanced";
+  return {
+    ...policy,
+    strategy,
+    threshold: policy.threshold ?? (strategy === "truncate" ? 0.75 : 0.85),
+    ...(policy.control === "hybrid" ? { fallbackThreshold: policy.fallbackThreshold ?? 0.85 } : {}),
+  };
+}
 function effective(p: Profile) {
   const { features, options, session } = resolveProfile(p);
   const prompt = options.systemPrompt ?? "default";
   const { context, ...others } = options;
+  const coding = session.coding.policies;
+  const memory = coding.working_memory;
   return [
-    Object.fromEntries(Object.entries(features).filter(([, on]) => on)),
+    Object.fromEntries(Object.entries(features).filter(([name, on]) => on && !INERT.includes(name))),
     {
       ...others,
-      context: session.control.policy,
-      coding: session.coding.policies,
+      context: contextOf(session.control.policy),
+      coding: { ...coding, ...(memory && memory.control !== "harness" ? { working_memory: { architecture: "pinned", capacity: 12, ...memory } } : {}) },
       completionPolicy: session.completion,
       resourceFeedback: options.resourceFeedback ?? false,
       systemPrompt: features.native_tools && prompt === "shared" ? "default" : prompt,
@@ -156,6 +169,8 @@ export function coverPairs(sizes: number[], valid: (row: number[]) => boolean, s
       for (const known of rows) yield put(put(known, i, a), j, b);
       for (const [k, level] of free)
         for (const [m, other] of free) if (m > k) yield put(put(pinned, k, level), m, other);
+      for (const known of rows)
+        for (const [k, level] of free) yield put(put(put(known, i, a), j, b), k, level);
     };
     let row: number[] | undefined;
     for (const tried of near())

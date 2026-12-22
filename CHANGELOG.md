@@ -5,7 +5,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ## [Unreleased]
 
 ### Added
-- [Targeted evals](eval/targeted/README.md): small coding tasks that each run in a sandbox, hidden checks, and one verdict across tasks. `npm run eval:targeted` runs them with scripted replies, local models or hosted models under a spending cap. A pairs run tries every allowed pair of settings together, and a test keeps new settings in it.
+- [Targeted evals](eval/targeted/README.md): small coding tasks that each run in a sandbox, hidden checks, and one verdict across tasks. `npm run eval:targeted` runs them with scripted replies, local models or hosted models with a spending limit. A pairs run tries every allowed pair of settings together, and a test keeps new settings in it.
 - Text mode saves each reply it rejects, with the reason, in the log and the full trace.
 - Per-model settings in a profile: `systemPrompt` (`default`, `shared` or your own text), `tools.native` (`all` or `bash`) and `textReplies` (`strict`). Experiments can sweep all three, and traces, recordings and checkpoints keep them.
 - `connection` in a profile picks how Keel reaches the model: `openai` (the default), `anthropic` for the Claude API, or `claude-code` for your own signed-in Claude Code. `profiles/sonnet.json` and `profiles/sonnet-claude-code.json` are ready to use.

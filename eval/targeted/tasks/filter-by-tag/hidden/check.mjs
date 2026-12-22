@@ -14,5 +14,7 @@ assert.equal(list().length, 4);
 assert.deepEqual(list("SHOP").map((n) => n.id), [1]);
 assert.deepEqual(list("Home").map((n) => n.id), [1, 4]);
 assert.deepEqual(list("home")[0].tags, ["Home", "shop"]);
+assert.equal(run(["add", "pay rent", "home,work"]), "added 5");
+assert.equal(run(["list", "--tag", "work"]), "2 send report");
 assert.equal(run(["nope"]), "unknown command");
 console.log("checks passed " + process.argv[2]);

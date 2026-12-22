@@ -32,6 +32,7 @@ export type AgentResult = {
   resources: Record<string, { requests: number; missing: number; tools: number }>;
   files: Files;
   skipped: string[];
+  lost: string[];
   trace: Files;
 };
 export type Job = {

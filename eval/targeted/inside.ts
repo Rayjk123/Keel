@@ -45,19 +45,22 @@ globalThis.fetch = (url, init) =>
 function collect(root: string, limit: number, first: string[] = []) {
   const files: Record<string, string> = {};
   const skipped: string[] = [];
+  const lost: string[] = [];
   let bytes = 0;
   const keep = (path: string, name: string, needed = false) => {
     try {
       chmodSync(path, 0o600);
-      if (!needed && (bytes += statSync(path).size) > limit) skipped.push(name);
-      else files[name] = readFileSync(path).toString("base64");
+      const size = statSync(path).size;
+      if (needed ? size > limit : bytes + size > limit) return (needed ? lost : skipped).push(name);
+      files[name] = readFileSync(path).toString("base64");
+      if (!needed) bytes += size;
     } catch {
-      skipped.push(name);
+      (needed ? lost : skipped).push(name);
     }
   };
   for (const name of first) {
     const found = lstatSync(join(root, name), { throwIfNoEntry: false });
-    if (found?.isFile() && found.size <= limit) keep(join(root, name), name, true);
+    if (found?.isFile()) keep(join(root, name), name, true);
   }
   const walk = (dir: string) => {
     let entries;
@@ -70,7 +73,7 @@ function collect(root: string, limit: number, first: string[] = []) {
     for (const entry of entries) {
       const path = join(dir, entry.name);
       const name = path.slice(root.length + 1);
-      if (name in files) continue;
+      if (name in files || lost.includes(name)) continue;
       if (["__pycache__", "node_modules", ".git"].includes(entry.name)) continue;
       if (entry.isDirectory()) walk(path);
       else if (!entry.isFile()) skipped.push(name);
@@ -78,7 +81,7 @@ function collect(root: string, limit: number, first: string[] = []) {
     }
   };
   walk(root);
-  return { files, skipped };
+  return { files, skipped, lost };
 }
 
 for (const [name, body] of Object.entries(job.files as Record<string, string>)) {

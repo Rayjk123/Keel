@@ -46,7 +46,7 @@ export function redact(s: string) {
     .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*PRIVATE KEY-----|$)/gi, "[redacted]")
     .replace(/\b(?:bearer|basic)\s+[^\s"']+/gi, "[redacted]")
     .replace(
-      /(["']?[\w-]*(?:password|token|secret|api[_-]?key|authorization|cookie)["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi,
+      /(["']?(?<![\w-])[\w-]*(?:password|token|secret|api[_-]?key|authorization|cookie)["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi,
       "$1[redacted]",
     )
     .replace(/\b(?:sk-|ghp_|github_pat_|AKIA)[\w-]{8,}/g, "[redacted]")
