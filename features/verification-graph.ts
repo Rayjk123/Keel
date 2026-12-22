@@ -93,6 +93,7 @@ function strings(v: unknown, where: string, empty = false) {
 function patterns(v: unknown, where: string, empty = false) {
   const list = strings(v, where, empty);
   for (const p of list) {
+    if (p !== p.trim()) fail(where, JSON.stringify(p) + " has a space at one end");
     if (/^\/|\/$|\\|^!|(^|\/)\.{1,2}(\/|$)|\/\//.test(p))
       fail(where, JSON.stringify(p) + " must be a path inside the project, such as src/** or **/*.ts");
     if (/[[\]]/.test(p)) fail(where, JSON.stringify(p) + " uses [ or ], which is not supported. Use ? to match one character");

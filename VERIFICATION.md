@@ -44,6 +44,19 @@ A profile can turn it on instead, with a path relative to the profile or with th
 
 There are [five examples](examples/verification/README.md) for different kinds of project.
 
+## See it in a browser
+
+Run this in your project's folder, then open the address it prints.
+
+```sh
+npm --prefix ~/path/to/Keel run graph:view
+```
+
+- **Graph** draws a graph and lets you edit it. It tells you at once if Keel would refuse the graph. **Generate for this project** makes a first graph from the checks it finds in `package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod` or a `Makefile`. No model is involved, so read the commands before you save.
+- **Runs** replays recorded runs one step at a time: which check failed, what it printed, what the model changed and why the run stopped. Record a run with `TRACE=full`. With `TRACE=metrics` you still get the path, without output, file names or reasons.
+
+The page never runs a check. It reads traces from `traces/` in that folder, or from the folder you give with `--traces`. Only your computer can reach it, and it saves only graph files inside the project.
+
 ## Nodes
 
 | Type | What it does | Edges |

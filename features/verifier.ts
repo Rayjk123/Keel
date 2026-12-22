@@ -66,6 +66,7 @@ export class Verifier {
   private asked = 0; // Milliseconds spent in checks the model ran itself.
   private traces: string[] = [];
   private known = new Map();
+  private drawn = false;
   constructor(run: Session, control: Policy["control"]) {
     this.run = run;
     this.control = control;
@@ -267,7 +268,7 @@ export class Verifier {
       return fn();
     };
     let at = await step({ look: s.transitions }, async () => this.look(await this.files()), false);
-    if (s.waiting !== undefined) s = this.move(s, s.waiting === at.revision ? "unchanged" : "changed");
+    if (s.waiting !== undefined) s = this.move(s, s.waiting === at.revision ? "unchanged" : "changed", undefined, at.changed);
     while (!s.end) {
       const name = s.node;
       const node = this.graph.nodes[name];
@@ -297,12 +298,28 @@ export class Verifier {
     }
     return [s, "end"];
   }
-  private move(s: State, outcome: string, r?: Result) {
+  private move(s: State, outcome: string, r?: Result, files = r?.changed) {
     const next = advance(this.graph, s, outcome, r);
-    this.log(s, next, outcome, r);
+    this.log(s, next, outcome, r, files);
     return next;
   }
-  private log(s: State, next: State, outcome: string, r?: Result) {
+  // The shape of the graph, so that a trace can be drawn without the file it came from.
+  private draw() {
+    if (this.drawn) return;
+    this.drawn = true;
+    const nodes = Object.entries(this.graph.nodes).map(([name, n]) => {
+      const { private: hidden, advisory } = n as Partial<CommandNode>;
+      return [name, { type: n.type, private: hidden, advisory, on: "on" in n ? n.on : undefined }];
+    });
+    const { entry, limits, required } = this.graph;
+    trace(this.run.usage)?.event("verification_graph.graph", {
+      hash: this.hash,
+      control: this.control,
+      graph: { version: 1, entry, limits, required, nodes: Object.fromEntries(nodes) },
+    });
+  }
+  private log(s: State, next: State, outcome: string, r?: Result, files?: string[]) {
+    this.draw();
     const rec = trace(this.run.usage);
     rec?.event("verification_graph.node", {
       node: s.node,
@@ -316,6 +333,7 @@ export class Verifier {
       exit_code: r?.exit,
       ms: r?.ms,
       ...(rec.full && r?.output ? { output: redact(r.output) } : {}),
+      ...(rec.full && files ? { changed: files.slice(0, 50).map(redact) } : {}),
     });
     if (r) console.error(`verify ${s.node}: ${outcome} (${(r.ms / 1000).toFixed(1)}s)${next.retries > s.retries ? ", trying again" : ""}`);
   }

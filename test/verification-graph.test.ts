@@ -527,6 +527,7 @@ test("shared state does not outlive a repair or a run that failed to set it", ()
   assert.deepEqual(advance(g, repair(g, s, "b"), "changed").data, {});
 });
 test("patterns match either name in braces, and ones that could never match are refused", () => {
+  assert.throws(() => parseGraph(basic(["true"], {}, { ignore: ["web/** "] })), /space at one end/);
   assert.ok(glob("web/a/b.ts", "web/**/*.{ts,tsx}"));
   assert.ok(glob("web/b.tsx", "web/**/*.{ts,tsx}"));
   assert.ok(!glob("web/b.css", "web/**/*.{ts,tsx}"));
