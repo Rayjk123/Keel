@@ -23,7 +23,7 @@ export type Case = {
 };
 const ROOT = new URL("./cases/", import.meta.url).pathname;
 const REPO = new URL("../../", import.meta.url).pathname;
-const LEFT_OUT = ["runs", "docs", "bench", "trial1", "trial2", "trial3", "eval/results"];
+const LEFT_OUT = ["runs", "docs", "trial1", "trial2", "trial3", "eval/results"];
 
 async function git(cwd: string, args: string[], input?: string) {
   const plain = ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "user.name=Keel", "-c", "user.email=keel@example.com"];
@@ -31,6 +31,8 @@ async function git(cwd: string, args: string[], input?: string) {
   if (r.error || r.status !== 0) throw Error(`git ${args[0]} failed: ` + (r.error?.message ?? r.stderr.trim()));
   return r.stdout;
 }
+
+export const touched = (patch: string) => [...patch.matchAll(/^diff --git a\/(\S+) b\/\S+$/gm)].map((m) => m[1]).sort();
 
 export function loadCase(id: string, root = ROOT): Case {
   if (!/^[a-z][a-z0-9-]{0,63}$/.test(id)) throw Error("Invalid case name " + id);
@@ -44,9 +46,7 @@ export function loadCase(id: string, root = ROOT): Case {
   for (const k of ["mayChange", "tests"])
     if (!Array.isArray(meta[k]) || !meta[k].length || meta[k].some((f: unknown) => typeof f !== "string")) throw Error(`${id}: ${k} must list files`);
   const c: Case = { id, ...meta, good: read("good.patch"), bad: read("bad.patch"), check: read("check.mjs") };
-  const touched = (patch: string) => [...patch.matchAll(/^diff --git a\/(\S+) b\/\S+$/gm)].map((m) => m[1]).sort();
-  if (JSON.stringify(touched(c.good)) !== JSON.stringify(touched(c.bad))) throw Error(id + ": both patches must touch the same files");
-  for (const f of touched(c.good)) if (!c.mayChange.includes(f)) throw Error(`${id}: ${f} is not in mayChange`);
+  for (const v of variants) for (const f of touched(c[v])) if (!c.mayChange.includes(f)) throw Error(`${id}: ${f} is not in mayChange`);
   return c;
 }
 

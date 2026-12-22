@@ -1,0 +1,28 @@
+import assert from "node:assert/strict";
+const load = (file) => import(process.cwd() + "/" + file);
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const { execute } = await load("agent.ts");
+const { textAdapter } = await load("text-mode.ts");
+const { nativeAdapter } = await load("features/native-tools.ts");
+const { parseFeatures } = await load("features/index.ts");
+const { parseGraph } = await load("features/verification-graph.ts");
+const folder = mkdtempSync("/tmp/traces-");
+process.chdir(mkdtempSync("/tmp/project-"));
+const events = async (adapter, features, options, replies) => {
+  Object.assign(process.env, { TRACE: "full", TRACE_DIR: mkdtempSync(join(folder, "t")) });
+  globalThis.fetch = async () => Response.json({ choices: [{ message: replies.shift(), finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1 } });
+  await execute(adapter, "task", 3, parseFeatures(features), { completionPolicy: "none", ...options });
+  const files = readdirSync(process.env.TRACE_DIR, { recursive: true, withFileTypes: true }).filter((f) => f.isFile() && f.name.endsWith(".jsonl"));
+  return files.flatMap((f) => readFileSync(join(f.parentPath, f.name), "utf8").trim().split("\n").map((l) => JSON.parse(l)));
+};
+const long = "y".repeat(15000) + " sk-" + "a1b2c3d4e5f6";
+const rejected = (await events(textAdapter("fake"), "none", {}, [{ content: long }, { content: "no" }, { content: "no" }])).find((e) => e.name === "reply.rejected");
+assert.ok(rejected.data.reply.length > 15000);
+assert.doesNotMatch(rejected.data.reply, /sk-/);
+const verificationGraph = parseGraph({ version: 1, entry: "tests", nodes: { tests: { type: "command", argv: ["true"], on: { pass: "done", fail: "bad" } }, bad: { type: "failure" }, done: { type: "success" } } });
+const write = { tool_calls: ["one.txt", "two.txt"].map((path, i) => ({ id: "c" + i, function: { name: "write", arguments: JSON.stringify({ path, content: "x" }) } })) };
+const listed = (await events(nativeAdapter("fake"), "none,+native_tools,+verification_graph", { verificationGraph }, [write, { content: "done" }])).flatMap((e) => (e.data?.changed ? [e.data.changed] : []));
+assert.ok(listed.length);
+for (const names of listed) assert.deepEqual(names, ["one.txt", "two.txt"]);
+console.log("checks passed " + process.argv[2]);

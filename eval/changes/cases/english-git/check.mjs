@@ -1,0 +1,16 @@
+import assert from "node:assert/strict";
+const load = (file) => import(process.cwd() + "/" + file);
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+mkdirSync("/tmp/bin", { recursive: true });
+writeFileSync("/tmp/bin/git", '#!/bin/sh\n[ "$1" = check-ignore ] && exit 1\necho "$LC_ALL|$HOME" >> /tmp/seen\n');
+chmodSync("/tmp/bin/git", 0o755);
+const { snapshot } = await load("features/workspace.ts");
+mkdirSync("/tmp/repo/.git", { recursive: true });
+process.chdir("/tmp/repo");
+process.env.PATH = "/tmp/bin:" + process.env.PATH;
+process.env.HOME = "homefolder";
+writeFileSync("/tmp/seen", "");
+await snapshot(() => false, new Map());
+const seen = readFileSync("/tmp/seen", "utf8").trim().split("\n");
+assert.deepEqual([...new Set(seen)], ["C|homefolder"]);
+console.log("checks passed " + process.argv[2]);

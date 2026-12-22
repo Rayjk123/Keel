@@ -1,0 +1,13 @@
+import assert from "node:assert/strict";
+const load = (file) => import(process.cwd() + "/" + file);
+import { spawnSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
+const { rejectedReply, rejection } = await load("text-mode.ts");
+const text = "Error: 500 cyber_policy";
+const shown = rejectedReply(text, rejection(text));
+assert.ok(shown.split("\n").every((l) => l.startsWith("rejected | ")));
+writeFileSync("/tmp/run.log", shown + "\nstopped: the model request failed: 500 oops\n");
+const py = "import sys; sys.path.insert(0, 'bench'); from pathlib import Path; import summarize; print(summarize.agent_reason(Path('/tmp/run.log')))";
+const r = spawnSync("python3", ["-c", py], { encoding: "utf8" });
+assert.equal(r.stdout.trim(), "model-error", r.stderr);
+console.log("checks passed " + process.argv[2]);

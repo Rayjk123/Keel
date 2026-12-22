@@ -6,7 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 - `eval/targeted/evals/versions.json` runs the same tasks on two versions of Keel and says better, worse or no clear difference, along with the smallest gain it could have noticed.
-- [Reviewer evals](https://github.com/Rayjk123/Keel/blob/main/eval/changes/README.md): twenty real Keel changes, each in a good and a bad version. `npm run eval:reviewer` counts how many bad ones a reviewer catches and how many good ones it wrongly rejects.
+- [Reviewer evals](https://github.com/Rayjk123/Keel/blob/main/eval/changes/README.md): 28 Keel changes, each in a good and a bad version, eight of them with a bug that only shows outside the change. `npm run eval:reviewer` counts how many bad ones a reviewer catches and how many good ones it wrongly rejects.
 - `eval/targeted/evals/checks.json` compares a project's own checks three ways: recorded only, stopping on a failure, and sending failures back to the model. Every targeted task now has visible checks as well as hidden ones.
 - When a model server rejects a tool call it cannot parse, Keel tells the model what was wrong and asks for the call again, up to four times in a row. It used to resend the same request.
 - [Targeted evals](https://github.com/Rayjk123/Keel/blob/main/eval/targeted/README.md): small coding tasks that each run in a sandbox, hidden checks, and one verdict across tasks. `npm run eval:targeted` runs them with scripted replies, local models or hosted models with a spending limit. A pairs run tries every allowed pair of settings together, and a test keeps new settings in it.

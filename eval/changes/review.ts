@@ -7,7 +7,7 @@ import { parseArgs } from "node:util";
 import { command, type Output } from "../../subprocess.ts";
 import { random } from "../targeted/plan.ts";
 import { interval, signFlip } from "../targeted/verdict.ts";
-import { caseNames, loadCase, Projects, variants, type Case, type Variant } from "./cases.ts";
+import { caseNames, loadCase, Projects, touched, variants, type Case, type Variant } from "./cases.ts";
 
 export type Trial = { case: string; variant: Variant; round: number };
 export type Review = Trial & { outcome: "pass" | "fail" | "error"; feedback: string; ms: number };
@@ -160,7 +160,7 @@ export async function run(o: Options) {
           const c = byId.get(t.case)!;
           const project = await projects.open(c, t.variant);
           try {
-            const input = { node: "review", task: c.request, answer: "The change is finished.", changed: c.mayChange, revision: "", repairs: 0, state: {} };
+            const input = { node: "review", task: c.request, answer: "The change is finished.", changed: touched(c[t.variant]), revision: "", repairs: 0, state: {} };
             const began = performance.now();
             const r = await command(o.command, seconds * 1000, o.signal, JSON.stringify(input) + "\n", { cwd: project.dir });
             const row: Review = { ...t, ...judge(r), ms: Math.round(performance.now() - began) };

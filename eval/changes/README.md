@@ -1,6 +1,6 @@
 # Reviewer evals
 
-Twenty real changes to Keel, each in a good and a bad version. A reviewer sees one version at a time and says whether to accept it. The score is how many bad ones it catches and how many good ones it wrongly rejects.
+Twenty-eight changes to Keel, each in a good and a bad version. A reviewer sees one version at a time and says whether to accept it. The score is how many bad ones it catches and how many good ones it wrongly rejects.
 
 ```sh
 npm run eval:reviewer -- traces/my-reviewer --rounds 3 -- node my-reviewer.ts
@@ -10,7 +10,7 @@ Everything after the second `--` is the reviewer's own command. Give paths to it
 
 ## What the reviewer gets
 
-It starts in a fresh copy of Keel, as it was before the change, with the change applied but not committed. `git diff` shows it. The input is the same JSON a [verification graph](../../VERIFICATION.md) command gets, with what was asked in `task` and the changed files in `changed`.
+It starts in a fresh copy of Keel, as it was before the change, with the change applied but not committed. `git diff` shows it. The input is the same JSON a [verification graph](../../VERIFICATION.md) command gets, with what was asked in `task` and the files this version changed in `changed`.
 
 It prints one JSON object, as a graph command with `"result": "json"` does:
 
@@ -34,11 +34,13 @@ Read the feedback too. A reviewer can reject a bad change for the wrong reason, 
 npm run eval:reviewer -- traces/one-look -- node $PWD/eval/changes/one-look.ts
 ```
 
-It caught 60 of 60 bad changes and rejected none of 60 good ones. So these cases show when a reviewer is broken, but can't show that one is better than a single read.
+On the first twenty cases it caught 60 of 60 bad changes and rejected none of 60 good ones, so those show when a reviewer is broken. On six of the eight harder cases below it caught 9 of 18 and rejected none of 18, so those leave room for a better reviewer. It has not been measured on the final versions of `english-git` and `shorter-output`.
 
 ## The cases
 
 The bugs come from reviews of Keel, from its first self-improvement round, or were written for the case. Each `case.json` says which. An early trial of the Sonnet reviewer also found real faults in five good versions or their requests, which were then corrected.
+
+Eight cases were written because one read is likely to miss them: `count-retries`, `english-git`, `log-files`, `longer-trace`, `shorter-marker`, `shorter-output`, `step-limit-message` and `too-many-calls`. Each change looks right on its own, and the bug only shows in a file outside it. They measure whether a reviewer looks around the project, not how often such bugs happen.
 
 Cases with the split `held` are for confirming a reviewer once it is finished. Pass `--split held` to use them.
 
@@ -52,7 +54,7 @@ Make a folder in `cases/`:
 |---|---|
 | `case.json` | The commit to start from, the split, the request, the bug, where it came from, the files that change and the existing tests to run |
 | `good.patch` | The change done right |
-| `bad.patch` | The same change with the bug, in the same files |
+| `bad.patch` | The same change with the bug |
 | `check.mjs` | The proof. It gets a token and must print `checks passed TOKEN` as its last line |
 
 Then run `npm run eval:cases -- NAME`. It needs Docker, and confirms that the check fails before the change, passes on the good version and fails on the bad one. The project's own tests must pass on both, since a reviewer is for what tests miss.
