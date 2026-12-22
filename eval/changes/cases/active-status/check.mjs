@@ -1,0 +1,15 @@
+import assert from "node:assert/strict";
+const load = (file) => import(process.cwd() + "/" + file);
+const { Session } = await load("reliability.ts");
+const { parseFeatures } = await load("features/index.ts");
+const { newUsage } = await load("model.ts");
+const f = parseFeatures("planning,working_memory,code_search");
+const { control } = new Session(newUsage(), f, { activation: ["working_memory", "planning"] }, "task", "m");
+assert.deepEqual(control.status().activation, { active: [], inactive: ["working_memory", "planning"] });
+control.state.active = ["planning", "working_memory"];
+const snapshot = control.status().activation;
+assert.deepEqual(snapshot, { active: ["working_memory", "planning"], inactive: [] });
+snapshot.active.length = 0;
+assert.equal(control.status().activation.active.length, 2);
+assert.equal(Object.hasOwn(new Session(newUsage(), f, {}, "task", "m").control.status(), "activation"), false);
+console.log("checks passed " + process.argv[2]);

@@ -26,6 +26,8 @@ export type Verdict = {
   result: "better" | "worse" | "no clear difference" | "incomplete";
   requests: number;
   tokens: number | null;
+  seconds: number;
+  notice: number | null;
 };
 
 const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
@@ -70,11 +72,26 @@ export function holm(ps: number[]) {
   return out;
 }
 
+export function noticeable(rates: number[], repeats: number, cutoff = 0.05, draws = 200): number | null {
+  const next = random(13);
+  const share = (p: number) => Array.from({ length: repeats }, () => +(next() < p)).reduce((a, b) => a + b, 0) / repeats;
+  for (let gain = 0.1; gain < 1.01; gain += 0.1) {
+    let seen = 0;
+    for (let i = 0; i < draws; i++) {
+      const diffs = rates.map((p) => share(Math.min(1, p + gain)) - share(p));
+      if (mean(diffs) > 0 && signFlip(diffs, 1000) <= cutoff) seen++;
+    }
+    if (seen >= draws * 0.8) return Math.round(gain * 100) / 100;
+  }
+  return null;
+}
+
 export function verdicts(rows: Row[], plan: Pick<Plan, "compare" | "interaction" | "schedule">): Verdict[] {
   const tasks = [...new Set(plan.schedule.map((s) => s.task))];
   const planned = plan.schedule.reduce((n, s) => Math.max(n, s.round), 0);
   const results: Verdict[] = [];
-  for (const model of new Set(plan.schedule.map((s) => s.model))) {
+  const models = new Set(plan.schedule.map((s) => s.model));
+  for (const model of models) {
     const cell = (setup: string, task: string) =>
       rows.filter((r) => r.valid && r.model === model && r.setup === setup && r.task === task);
     const tests: { label: string; weights: [string, number][] }[] = plan.compare.map(([a, b]) => ({
@@ -105,6 +122,11 @@ export function verdicts(rows: Row[], plan: Pick<Plan, "compare" | "interaction"
         adjusted: NaN,
         result: "incomplete" as Verdict["result"],
         requests: complete ? mean(per((r) => r.requests)) : NaN,
+        seconds: complete ? mean(per((r) => r.ms / 1000)) : NaN,
+        notice:
+          complete && weights.length === 2
+            ? noticeable(tasks.map((t) => mean(cell(weights[0][0], t).map((r) => +r.passed))), planned, 0.05 / (tests.length * models.size))
+            : null,
         tokens: complete && known ? mean(per((r) => r.tokens!)) : null,
       };
     });

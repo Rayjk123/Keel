@@ -23,6 +23,7 @@ Read `report.md` in the output folder first. Each run also keeps the raw replies
 | `probe.json` | What does a model write when its replies are rejected? Three requests per task. |
 | `format.json` | Does one bash block per reply, a bash tool, or the full tool set finish more tasks? |
 | `checks.json` | Do a project's own checks help, and does it help to send failures back to the model? |
+| `versions.json` | Did a change to Keel make it better or worse? |
 | `pairs.json` | Does any pair of settings break Keel? |
 
 `pairs.json` tries every allowed pair of values across all of Keel's settings in about 20 runs. A test fails when a new setting is missing from it, so coverage grows with the features.
@@ -44,6 +45,18 @@ A task counts once, however many times it was repeated. The verdict asks whether
 Only comparisons listed in `compare` before the run get a verdict. A full sweep of two settings with two values each also reports whether they help more together than apart. A `pairs` run looks for breakage and gives no verdict.
 
 Lost runs, such as a provider outage, are listed apart and tried again with `--resume`. A model that overflows its context window or writes a broken tool call has failed the task.
+
+## Compare two versions of Keel
+
+`versions.json` runs the same tasks on an older Keel and on the files in front of you, in mixed order.
+
+```sh
+npm run eval:targeted -- eval/targeted/evals/versions.json traces/my-change --live --model ollama/gpt-oss:20b
+```
+
+It compares with `origin/main`. Use `--before` and `--after` to name other commits, tags or branches. In your own eval file, `"keel"` in a setup does the same.
+
+The report says better, worse or no clear difference. Its last column is the smallest real gain the run would usually have noticed. With 8 tasks and 3 repeats that is about 50 points, so "no clear difference" does not mean the change did nothing.
 
 ## Compare a project's checks
 

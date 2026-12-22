@@ -1,0 +1,50 @@
+diff --git a/features/native-tools.ts b/features/native-tools.ts
+index c3ce19f..0a69346 100644
+--- a/features/native-tools.ts
++++ b/features/native-tools.ts
+@@ -15,6 +15,7 @@ import type { Usage } from "../model.ts";
+ import { NATIVE_SYSTEM } from "../prompts.ts";
+ import { textAdapter } from "../text-mode.ts";
+ import { asyncShell, runTool } from "../tools.ts";
++import { Halt } from "../trajectory.ts";
+ import { cutOffNote } from "./cut-off-retry.ts";
+ import type { Features } from "./index.ts";
+ import { reasoningOf, reasoningParts, type Reasoning } from "./reasoning-replay.ts";
+@@ -101,10 +102,14 @@ export function nativeAdapter(model: string): Adapter {
+       const parts = reasoningParts(msg);
+       const text = (msg.content ?? "").trim();
+       if (text) parts.push({ type: "text", text });
++      const callIds = new Set<string>();
+       for (const call of msg.tool_calls ?? []) {
++        const id = call.id || `call_${nextCallId++}`;
++        if (call.id && callIds.has(call.id)) throw new Halt("invalid_reply", "Duplicate tool call id");
++        if (call.id) callIds.add(call.id);
+         parts.push({
+           type: "tool_call",
+-          id: call.id || `call_${nextCallId++}`,
++          id,
+           name: (call.function?.name ?? "").split(/[<"'\s]/)[0],
+           args: parseArguments(call.function?.arguments),
+         });
+diff --git a/test/reliability.test.ts b/test/reliability.test.ts
+index fccffdd..7554b1f 100644
+--- a/test/reliability.test.ts
++++ b/test/reliability.test.ts
+@@ -295,9 +295,16 @@ test("text recordings replay the submission without invoking the shell", async (
+   assert.equal(cli.stdout.trim(), "text-result");
+ });
+ 
++test("duplicate tool IDs stop the whole batch before any side effects", async () => {
++  const marker = join(tmp, "duplicate-marker");
++  serve(reply("", [call("touch " + marker), call("true")]));
++  assert.equal((await run({ limits: { tools: 2 } })).termination, "invalid_reply");
++  assert.equal(existsSync(marker), false);
++});
++
+ test("a tool batch over budget cannot partially write files", async () => {
+   const marker = join(tmp, "batch-marker");
+-  serve(reply("", [call("touch " + marker), call("true")]));
++  serve(reply("", [call("touch " + marker), { ...call("true"), id: "two" }]));
+   assert.equal((await run({ limits: { tools: 1 } })).termination, "tool_limit");
+   assert.equal(existsSync(marker), false);
+ });

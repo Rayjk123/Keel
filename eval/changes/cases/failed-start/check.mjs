@@ -1,0 +1,16 @@
+import assert from "node:assert/strict";
+const load = (file) => import(process.cwd() + "/" + file);
+import { spawnSync } from "node:child_process";
+const { command } = await load("subprocess.ts");
+const r = await command(["bad\0name"], 1000);
+assert.ok(r.error instanceof Error);
+assert.equal(r.status, null);
+assert.equal(r.stdout, "");
+assert.equal((await command(["/no/such/program"], 1000)).error.code, "ENOENT");
+assert.equal((await command(["echo", "hi"], 5000)).stdout, "hi\n");
+await assert.rejects(async () => command(["echo"], 1000, AbortSignal.abort(Error("stop"))), /stop/);
+const started = performance.now();
+const child = spawnSync(process.execPath, ["--input-type=module", "-e", `const { command } = await import(process.cwd() + "/subprocess.ts"); await command(["bad\\0name"], 20000);`], { encoding: "utf8", timeout: 25000 });
+assert.equal(child.status, 0, child.stderr);
+assert.ok(performance.now() - started < 10000, "a failed start kept the process open");
+console.log("checks passed " + process.argv[2]);

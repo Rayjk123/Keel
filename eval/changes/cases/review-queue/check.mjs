@@ -1,0 +1,12 @@
+import assert from "node:assert/strict";
+const load = (file) => import(process.cwd() + "/" + file);
+const { reconcile } = await load("eval/review.ts");
+const item = { run: "a", task: "read", rubric: "correct?" };
+const grade = { run: "a", pass: true, reason: "ok" };
+assert.equal(reconcile([item], [grade]).passed, 1);
+assert.throws(() => reconcile([], []), /Invalid review queue/);
+for (const k of ["task", "run", "rubric"]) for (const bad of [null, 42, "  "]) assert.throws(() => reconcile([{ ...item, [k]: bad }], [grade]), /Invalid review queue/);
+assert.throws(() => reconcile([null], [grade]), /Invalid review queue/);
+assert.throws(() => reconcile([item], [null]), /Invalid or duplicate grade/);
+assert.throws(() => reconcile([item], []), /Missing grades/);
+console.log("checks passed " + process.argv[2]);

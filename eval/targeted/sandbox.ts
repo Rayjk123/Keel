@@ -1,9 +1,9 @@
 // Runs Keel and the hidden checks in throwaway containers with no network and no view of the graders.
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, cpSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { command } from "../../subprocess.ts";
 import type { Profile } from "../../config.ts";
@@ -60,14 +60,35 @@ export function sourceFiles() {
   const list = (dir: string) => readdirSync(join(REPO, dir)).filter((f) => f.endsWith(".ts")).map((f) => join(dir, f));
   return ["", "features", "protocols"].flatMap(list).sort();
 }
+const git = async (...args: string[]) => {
+  const r = await command(["git", "-C", REPO, ...args], 60_000);
+  if (r.error || r.status !== 0) throw Error(`git ${args[0]} failed: ` + (r.error?.message ?? r.stderr.trim()));
+  return r.stdout;
+};
+export async function commitOf(ref: string) {
+  try {
+    return (await git("rev-parse", "--verify", "--end-of-options", ref + "^{commit}")).trim();
+  } catch {
+    throw Error("There is no commit called " + ref);
+  }
+}
+
 export const sourceDigest = () =>
   digest([...sourceFiles().map((f) => [f, readFileSync(join(REPO, f), "utf8")]), readFileSync(join(HERE, "inside.ts"), "utf8")]);
 
-export function stage() {
+export async function stage(commit?: string) {
   const dir = mkdtempSync(join(tmpdir(), "keel-eval-"));
-  for (const file of sourceFiles()) cpSync(join(REPO, file), join(dir, file));
+  if (commit) {
+    const files = (await git("ls-tree", "-r", "--name-only", commit)).split("\n").filter((f) => /^((features|protocols)\/)?[^/]+\.ts$/.test(f));
+    for (const file of [...files, "package.json"]) {
+      mkdirSync(dirname(join(dir, file)), { recursive: true });
+      writeFileSync(join(dir, file), await git("show", `${commit}:${file}`));
+    }
+  } else {
+    for (const file of sourceFiles()) cpSync(join(REPO, file), join(dir, file));
+    cpSync(join(REPO, "package.json"), join(dir, "package.json"));
+  }
   cpSync(join(HERE, "inside.ts"), join(dir, "eval/targeted/inside.ts"));
-  cpSync(join(REPO, "package.json"), join(dir, "package.json"));
   chmodSync(dir, 0o755);
   for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true }))
     chmodSync(join(entry.parentPath, entry.name), entry.isDirectory() ? 0o755 : 0o644);

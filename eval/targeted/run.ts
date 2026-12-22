@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { live, ollamaDigests, recording, scripted, Spending, type Exchange } from "./models.ts";
 import { makePlan, type Plan } from "./plan.ts";
-import { buildImage, grade, runAgent, sourceDigest, stage, type Ask } from "./sandbox.ts";
+import { buildImage, commitOf, grade, runAgent, sourceDigest, stage, type Ask } from "./sandbox.ts";
 import { withChecks, withoutChecks, type CheckResult } from "./checks.ts";
 import { changes, digest, loadTask, selectTasks, taskNames, type Task } from "./tasks.ts";
 import { verdicts, type Row } from "./verdict.ts";
@@ -92,16 +92,16 @@ export function report(plan: Plan, rows: Result[], extra: { lost?: Result[]; spe
     md.push(
       "## Verdicts",
       "",
-      "Each task counts once. Lift is in percentage points, with a 95% range across tasks. The chance column is adjusted for the number of comparisons.",
+      "Each task counts once. Lift is in percentage points, with a 95% range across tasks. The chance column is adjusted for the number of comparisons. The last column is the smallest real gain this run would have called better 4 times in 5, given how often each task passed before.",
       "",
-      "| Model | Comparison | Result | Lift | Range | Tasks up / down | Chance | Change in requests | Change in tokens |",
-      "|---|---|---|---:|---:|---:|---:|---:|---:|",
+      "| Model | Comparison | Result | Lift | Range | Tasks up / down | Chance | Change in requests | Change in tokens | Change in seconds | Smallest gain it would usually notice |",
+      "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|",
     );
     for (const v of all)
       md.push(
         v.result === "incomplete"
-          ? `| ${v.model} | ${v.label} | incomplete | | | | | | |`
-          : `| ${v.model} | ${v.label} | ${v.result} | ${pct(v.lift)} | ${pct(v.low)} to ${pct(v.high)} | ${v.up} / ${v.down} | ${v.adjusted.toFixed(3)} | ${v.requests > 0 ? "+" : ""}${v.requests.toFixed(1)} | ${v.tokens === null ? "unknown" : (v.tokens > 0 ? "+" : "") + Math.round(v.tokens)} |`,
+          ? `| ${v.model} | ${v.label} | incomplete | | | | | | | | |`
+          : `| ${v.model} | ${v.label} | ${v.result} | ${pct(v.lift)} | ${pct(v.low)} to ${pct(v.high)} | ${v.up} / ${v.down} | ${v.adjusted.toFixed(3)} | ${v.requests > 0 ? "+" : ""}${v.requests.toFixed(1)} | ${v.tokens === null ? "unknown" : (v.tokens > 0 ? "+" : "") + Math.round(v.tokens)} | ${v.seconds > 0 ? "+" : ""}${v.seconds.toFixed(0)} | ${v.notice === null ? "none" : pct(v.notice)} |`,
       );
     md.push("");
   }
@@ -207,10 +207,22 @@ export type RunOptions = {
   resume?: boolean;
   models?: string[];
   workers?: number;
+  before?: string;
+  after?: string;
   signal?: AbortSignal;
 };
-export async function run(o: RunOptions) {
+function readEval(o: Pick<RunOptions, "file" | "before" | "after">) {
   const input = JSON.parse(readFileSync(o.file, "utf8"));
+  for (const side of ["before", "after"] as const) {
+    if (!o[side]) continue;
+    if (!input.setups?.[side]) throw Error(`--${side} needs an eval file with a setup called ${side}`);
+    input.setups[side].keel = o[side];
+  }
+  return input;
+}
+export async function run(o: RunOptions) {
+  const input = readEval(o);
+  for (const s of Object.values(input.setups ?? {}) as { keel?: unknown }[]) if (typeof s.keel === "string") s.keel = await commitOf(s.keel);
   const { tasks: choice, ...rest } = input;
   const tasks = selectTasks(choice, !!o.held);
   const plan = makePlan(rest, tasks.map((t) => t.id), o.models);
@@ -286,7 +298,8 @@ async function go(o: RunOptions, plan: Plan, tasks: Task[], out: string, endpoin
     renameSync(spendFile + ".new", spendFile);
   };
   const spending = new Spending(plan.maxSpendUsd, JSON.parse(readFileSync(spendFile, "utf8")).usd, saveSpend);
-  const keel = stage();
+  const keels = new Map<string | undefined, Awaited<ReturnType<typeof stage>>>();
+  for (const { keel } of plan.setups) if (!keels.has(keel)) keels.set(keel, await stage(keel));
   const byName = new Map(tasks.map((t) => [t.id, t]));
   const setups = new Map(plan.setups.map((s) => [s.name, s]));
   const finished = new Set(rows.map((r) => r.n));
@@ -311,7 +324,7 @@ async function go(o: RunOptions, plan: Plan, tasks: Task[], out: string, endpoin
       const setup = setups.get(trial.setup)!;
       const started = performance.now();
       const { result, log, error } = await runAgent(
-        keel.dir,
+        keels.get(setup.keel)!.dir,
         {
           task: task.id,
           prompt: task.prompt,
@@ -405,7 +418,7 @@ async function go(o: RunOptions, plan: Plan, tasks: Task[], out: string, endpoin
       else if (lost >= 3) stopped = "three runs in a row were lost";
     });
   } finally {
-    keel.remove();
+    keels.forEach((k) => k.remove());
   }
   rows.sort((a, b) => a.n - b.n);
   const md = report(plan, rows, { lost: lostRows, spent: spending.spent });
@@ -426,6 +439,8 @@ async function main() {
       "check-tasks": { type: "boolean" },
       model: { type: "string", multiple: true },
       workers: { type: "string" },
+      before: { type: "string" },
+      after: { type: "string" },
     },
   });
   const workers = values.workers === undefined ? undefined : Number(values.workers);
@@ -441,7 +456,7 @@ async function main() {
   const [file, out, ...extra] = positionals;
   if (!file || extra.length || (!out && !values.plan)) throw Error("Use EVAL.json NEW_OUTPUT_FOLDER, or EVAL.json --plan");
   if (values.plan) {
-    const { tasks, ...rest } = JSON.parse(readFileSync(file, "utf8"));
+    const { tasks, ...rest } = readEval({ file, before: values.before, after: values.after });
     const plan = makePlan(rest, selectTasks(tasks, !!values.held).map((t) => t.id), values.model);
     console.log(`${plan.setups.length} setups, ${plan.schedule.length} runs`);
     for (const s of plan.setups) console.log(s.name, JSON.stringify(s.profile));

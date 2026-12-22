@@ -1,0 +1,13 @@
+import assert from "node:assert/strict";
+const load = (file) => import(process.cwd() + "/" + file);
+const { rejectedReply, rejection } = await load("text-mode.ts");
+const show = (text) => rejectedReply(text, rejection(text));
+const key = "sk-" + "a1b2c3d4e5f6";
+assert.doesNotMatch(show("the key is " + key), /sk-/);
+assert.match(show("plain text"), /plain text/);
+assert.doesNotMatch(show("plain text"), /\[cut\]/);
+for (const before of [3988, 3990, 3993, 3995]) assert.doesNotMatch(show("x ".repeat(before / 2) + (before % 2 ? " " : "") + key + " end".repeat(50)), /sk-/, String(before));
+const long = show("y".repeat(9000));
+assert.match(long, /\[cut\]$/);
+assert.ok(long.match(/y+/)[0].length <= 4000);
+console.log("checks passed " + process.argv[2]);

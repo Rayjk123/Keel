@@ -14,7 +14,7 @@ import type { Graph } from "../features/verification-graph.ts";
 import { command } from "../subprocess.ts";
 import { coverPairs, makePlan } from "../eval/targeted/plan.ts";
 import { changes, loadTask, selectTasks, taskNames } from "../eval/targeted/tasks.ts";
-import { holm, interval, signFlip, verdicts, type Row } from "../eval/targeted/verdict.ts";
+import { holm, interval, signFlip, verdicts, type Row, noticeable } from "../eval/targeted/verdict.ts";
 
 const EVALS = new URL("../eval/targeted/evals/", import.meta.url).pathname;
 const read = (name: string) => JSON.parse(readFileSync(join(EVALS, name), "utf8"));
@@ -246,6 +246,22 @@ test("verdicts report better, worse and incomplete", () => {
   assert.equal(part[1].result, "incomplete");
   better[0].valid = false;
   assert.equal(verdicts(better, { compare: [["a", "b"]], schedule })[0].result, "incomplete");
+});
+
+test("two versions of Keel can share the same settings, but the same version twice is refused", () => {
+  const versions = (before?: unknown, after?: unknown) =>
+    plan({ setups: { before: before === undefined ? {} : { keel: before }, after: after === undefined ? {} : { keel: after } }, compare: [["before", "after"]] }, names);
+  assert.deepEqual(versions("main").setups.map((s) => s.keel), ["main", undefined]);
+  assert.throws(() => versions("main", "main"), /same setup/);
+  for (const bad of ["--output=x", "", 3, "a b", "a:b"]) assert.throws(() => versions(bad), /must be a Git commit/);
+});
+
+test("a verdict says how small a gain it could have noticed", () => {
+  const few = noticeable(Array(8).fill(0.4), 3)!;
+  assert.ok(few >= 0.4 && few <= 0.6);
+  assert.ok(noticeable(Array(36).fill(0.4), 3)! < few);
+  assert.equal(noticeable(Array(8).fill(1), 3), null);
+  assert.equal(noticeable(Array(4).fill(0), 3), null);
 });
 
 test("a two by two sweep reports the extra effect of both together", () => {

@@ -6,7 +6,7 @@ import { Session } from "../../reliability.ts";
 import { allowed, canonical, set } from "../design.ts";
 import { checkModes, type CheckMode } from "./checks.ts";
 
-export type Setup = { name: string; levels?: number[]; profile: Profile; checks?: CheckMode };
+export type Setup = { name: string; levels?: number[]; profile: Profile; checks?: CheckMode; keel?: string };
 export type Limits = { requests: number; tools: number; milliseconds: number };
 export type Price = { input: number; output: number };
 export type Trial = { model: string; task: string; round: number; setup: string };
@@ -241,11 +241,12 @@ export function makePlan(input: unknown, tasks: string[], models?: string[]): Pl
     if (!object(input.setups) || coverage === "pairs") throw Error("setups is an object, and pairs needs a sweep");
     setups = Object.entries(input.setups).map(([name, change]) => {
       if (!/^[a-z][a-z0-9-]{0,39}$/.test(name) || !object(change)) throw Error("Invalid setup " + name);
-      const { checks, ...settings } = change;
+      const { checks, keel, ...settings } = change;
       if (checks !== undefined && !checkModes.includes(checks as CheckMode)) throw Error(`${name}: checks must be ${checkModes.join(", ")}`);
+      if (keel !== undefined && (typeof keel !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._/~^@-]*$/.test(keel))) throw Error(`${name}: keel must be a Git commit, tag or branch`);
       const bad = Object.keys(settings).find((path) => !allowed(path));
       if (bad) throw Error(`${name}: ${bad} is not a registered setting`);
-      return { name, profile: build(base, Object.entries(settings)), ...(checks ? { checks: checks as CheckMode } : {}) };
+      return { name, profile: build(base, Object.entries(settings)), ...(checks ? { checks: checks as CheckMode } : {}), ...(keel ? { keel: keel as string } : {}) };
     });
   } else {
     if (!object(input.sweep)) throw Error("Invalid sweep");
@@ -292,7 +293,7 @@ export function makePlan(input: unknown, tasks: string[], models?: string[]): Pl
   if (!setups.length) throw Error("No setups");
   const seen = new Map<string, string>();
   for (const s of setups) {
-    const key = canonical([effective(s.profile), s.checks ?? null]);
+    const key = canonical([effective(s.profile), s.checks ?? null, s.keel ?? null]);
     if (coverage === "full" && seen.has(key)) throw Error(`${s.name} and ${seen.get(key)} are the same setup`);
     seen.set(key, s.name);
   }

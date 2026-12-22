@@ -1,0 +1,17 @@
+import assert from "node:assert/strict";
+const load = (file) => import(process.cwd() + "/" + file);
+const { verdicts } = await load("eval/targeted/verdict.ts");
+const tasks = Array.from({ length: 8 }, (_, i) => "t" + i);
+const schedule = tasks.flatMap((task) => ["a", "b", "c"].map((setup) => ({ model: "m", task, round: 1, setup })));
+const rows = schedule.map((s) => ({ ...s, valid: true, passed: s.setup === "b" && s.task < "t6", requests: 1, tokens: 1, ms: 1 }));
+const compare = [["a", "b"], ["a", "c"]];
+const whole = verdicts(rows, { compare, schedule });
+const part = verdicts(rows.slice(0, -1), { compare, schedule });
+assert.equal(whole[0].adjusted, 0.0625);
+assert.equal(part[0].adjusted, 0.0625);
+assert.equal(part[0].result, "no clear difference");
+assert.equal(part[1].result, "incomplete");
+const two = ["m", "n"].flatMap((model) => schedule.map((x) => ({ ...x, model })));
+const both = verdicts(two.map((x) => ({ ...x, valid: true, passed: x.setup === "b" && x.task < "t6", requests: 1, tokens: 1, ms: 1 })).slice(0, -1), { compare, schedule: two });
+assert.equal(both[0].adjusted, 0.125);
+console.log("checks passed " + process.argv[2]);

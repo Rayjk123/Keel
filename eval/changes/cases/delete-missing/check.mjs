@@ -1,0 +1,12 @@
+import assert from "node:assert/strict";
+const load = (file) => import(process.cwd() + "/" + file);
+const { set } = await load("eval/design.ts");
+const after = (target, path, value) => (set(target, path, value), target);
+assert.deepEqual(after({}, "features.context_management.strategy", null), {});
+assert.deepEqual(after({ features: {} }, "features.context_management.strategy", null), { features: {} });
+assert.deepEqual(after({ features: { planning: true } }, "features.planning", null), { features: {} });
+assert.deepEqual(after({ recovery: { attempts: 1 } }, "recovery.protocol", null), { recovery: { attempts: 1 } });
+assert.deepEqual(after({ recovery: null }, "recovery.attempts", null), { recovery: null });
+assert.deepEqual(after({}, "recovery.attempts", 2), { recovery: { attempts: 2 } });
+assert.throws(() => set({ features: true }, "features.planning", null), /Cannot vary/);
+console.log("checks passed " + process.argv[2]);

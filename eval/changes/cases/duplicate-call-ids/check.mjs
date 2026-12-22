@@ -1,0 +1,12 @@
+import assert from "node:assert/strict";
+const load = (file) => import(process.cwd() + "/" + file);
+const { nativeAdapter } = await load("features/native-tools.ts");
+const adapter = nativeAdapter("fake");
+const parse = (...ids) => adapter.fromWire({ choices: [{ message: { tool_calls: ids.map((id) => ({ id, function: { name: "read", arguments: "{}" } })) } }] });
+const ambiguous = (e) => e.reason === "invalid_reply" && e.message === "Duplicate tool call id";
+assert.throws(() => parse("x", "x"), ambiguous);
+parse("x");
+parse("x");
+assert.throws(() => parse(undefined, "call_0"), ambiguous);
+assert.equal(parse(undefined, undefined).parts.length, 2);
+console.log("checks passed " + process.argv[2]);
