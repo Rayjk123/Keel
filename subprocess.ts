@@ -1,5 +1,5 @@
 // A separate POSIX process group lets cancellation reach the shell's children.
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 export type Output = {
   stdout: string;
   stderr: string;
@@ -12,23 +12,35 @@ export function command(
   timeout: number,
   signal?: AbortSignal,
   input?: string,
-  extra: { env?: NodeJS.ProcessEnv; onData?: () => void; onOutput?: (bytes: Buffer) => void } = {},
+  extra: { env?: NodeJS.ProcessEnv; cwd?: string; onData?: () => void; onOutput?: (bytes: Buffer) => void } = {},
 ): Promise<Output> {
   signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
     const group = process.platform !== "win32";
-    const child = spawn(argv[0], argv.slice(1), { stdio: ["pipe", "pipe", "pipe"], detached: group, env: extra.env });
+    let child: ChildProcessWithoutNullStreams;
+    try {
+      child = spawn(argv[0], argv.slice(1), { stdio: ["pipe", "pipe", "pipe"], detached: group, env: extra.env, cwd: extra.cwd });
+    } catch (e) {
+      // Node throws for some of these, such as a path that runs through a file, instead of sending an error event.
+      return resolve({ stdout: "", stderr: "", status: null, signal: null, error: e as NodeJS.ErrnoException });
+    }
     child.stdin.on("error", () => {}); // Commands are allowed to exit without reading stdin.
     child.stdin.end(input);
     const stdout: Buffer[] = [],
       stderr: Buffer[] = [];
     let size = 0,
       error: NodeJS.ErrnoException | undefined;
+    let release: NodeJS.Timeout | undefined;
     function kill() {
       try {
         if (group && child.pid) process.kill(-child.pid, "SIGKILL");
         else child.kill("SIGKILL");
       } catch {}
+      // A process that left the group can hold the output open. Stop waiting for it.
+      release ??= setTimeout(() => {
+        child.stdout.destroy();
+        child.stderr.destroy();
+      }, 500);
     }
     const timer = setTimeout(() => {
       error = Object.assign(Error("command timed out"), { code: "ETIMEDOUT" });
@@ -54,6 +66,7 @@ export function command(
     });
     child.on("close", (status, why) => {
       clearTimeout(timer);
+      clearTimeout(release);
       signal?.removeEventListener("abort", kill);
       if (signal?.aborted) return reject(signal.reason);
       resolve({

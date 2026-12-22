@@ -205,7 +205,7 @@ export async function textLoop(
         messages.push(say("user", run.coding.confirmation! + " Submit again when done."));
         continue;
       }
-      if (await run.coding.finish(messages)) return answer;
+      if (await run.coding.finish(messages, answer)) return answer;
       pending = undefined;
     }
   }

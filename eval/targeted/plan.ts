@@ -82,6 +82,7 @@ export function resolveProfile(p: Profile): { features: Features; options: Optio
   const c = configure([], env, p);
   const features = parseFeatures(c.features);
   if (features.test_feedback) throw Error("test_feedback needs a test command per task, which is not supported yet");
+  if (features.verification_graph) throw Error("verification_graph needs a graph per task, which is not supported yet");
   const session = new Session(newUsage(), features, c.options, "preflight", "scripted");
   return { features, options: c.options, session };
 }

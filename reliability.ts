@@ -12,6 +12,7 @@ import { Halt, Submitted, Tape } from "./trajectory.ts";
 import type { Features } from "./features/index.ts";
 import type { Usage } from "./model.ts";
 import type { Message, Part, ToolCallPart } from "./messages.ts";
+import { graphHash, parseGraph } from "./features/verification-graph.ts";
 import { completionPolicies, profile, type CompletionPolicy, type Options } from "./config.ts";
 
 const sessions = new WeakMap<Usage, Session>();
@@ -63,6 +64,7 @@ export class Session {
   options: Options;
   features: Features;
   usage: Usage;
+  task: string;
   tape?: Tape;
   identity: string;
   signal?: AbortSignal;
@@ -81,6 +83,7 @@ export class Session {
 
   constructor(u: Usage, f: Features, o: Options, task: string, model: string) {
     this.usage = u;
+    this.task = task;
     this.lifecycle = new Lifecycle(u, o.hooks, !!o.replay);
     if ([o.record, o.replay, o.checkpoint, o.resume].filter(Boolean).length > 1)
       throw Error("conflicting state files");
@@ -90,6 +93,7 @@ export class Session {
         activation,
         recovery,
         coding,
+        verificationGraph,
         context,
         tools,
         systemPrompt,
@@ -115,6 +119,7 @@ export class Session {
         recovery: o.recovery ?? recovery,
         completionPolicy: o.completionPolicy ?? completionPolicy,
         coding: { ...coding, ...o.coding },
+        verificationGraph: o.verificationGraph ?? (verificationGraph && parseGraph(verificationGraph)),
         context: o.context ?? context,
         tools: o.tools ?? tools,
         systemPrompt: o.systemPrompt ?? systemPrompt,
@@ -149,6 +154,9 @@ export class Session {
         if (JSON.stringify(expected) !== JSON.stringify(this.coding.policies[name]))
           throw new Halt("replay_mismatch", "coding policy changed: " + name);
       }
+      const graph = recorded.controls?.verificationGraph;
+      if (this.coding.graph && (!graph || graphHash(graph) !== this.coding.graph.hash))
+        throw new Halt("replay_mismatch", "verification graph changed");
     }
     const modelSettings = (c: Options = {}) => ({
       ...(c.systemPrompt && c.systemPrompt !== "default" ? { systemPrompt: c.systemPrompt } : {}),
@@ -251,6 +259,7 @@ export class Session {
           )
             throw new Halt("checkpoint_error", "invalid coding state");
           this.coding.state = saved.coding;
+          this.coding.graph?.restore();
         }
         if (this.control.enabled) {
           if (
@@ -461,6 +470,31 @@ export class Session {
     const rec = trace(this.usage);
     const result = await this.measured(call, () => (rec ? rec.tool(call, dispatch) : dispatch()));
     if (result.type !== "tool_result") throw new Halt("invalid_reply");
+    return result;
+  }
+  // One recorded step of the verification graph. Replay returns what was recorded and runs nothing.
+  async graphStep(args: Record<string, unknown>, step: () => Promise<object>, command: boolean) {
+    if (command) this.before("tool");
+    else this.check();
+    // Reading files is safe to repeat, so only a check makes the checkpoint unsafe to resume.
+    if (this.checkpoint && "node" in args) this.save(this.checkpoint, true);
+    const call: ToolCallPart = { type: "tool_call", name: "verification_graph", id: "automatic", args };
+    const execute = async (): Promise<Part> => ({
+      type: "tool_result",
+      callId: call.id,
+      // Record a step that could not run, so replay stops in the same place.
+      output: JSON.stringify(
+        await step().catch((e) => {
+          if (e instanceof Halt && e.reason === "verification_error") return { halted: e.message };
+          throw e;
+        }),
+      ),
+    });
+    const dispatch = () => (this.tape ? this.tape.tool(call, execute) : execute());
+    const part = await (command ? this.measured(call, dispatch) : dispatch());
+    if (part.type !== "tool_result") throw new Halt("invalid_reply");
+    const result = JSON.parse(part.output);
+    if (typeof result.halted === "string") throw new Halt("verification_error", result.halted);
     return result;
   }
   async batch(calls: ToolCallPart[], messages: Message[], execute: (c: ToolCallPart) => Promise<Part>) {

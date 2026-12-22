@@ -9,10 +9,11 @@ export const CODING = {
   git: ["model"],
   test_feedback: ["harness", "model", "hybrid"],
   self_review: ["harness"],
+  verification_graph: ["harness", "model", "hybrid", "observe"],
 } as const;
 export type CodingName = keyof typeof CODING;
 export type Policy = {
-  control: "model" | "harness" | "hybrid" | "off";
+  control: "model" | "harness" | "hybrid" | "observe" | "off";
   maxRetries?: number;
   allowUndo?: boolean;
   architecture?: (typeof memories)[number];

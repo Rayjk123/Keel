@@ -74,8 +74,10 @@ def profile() -> dict:
     path = profile_path()
     if path is None:
         return {}
-    parse(os.environ.get("KEEL_FEATURES", ""), {"profile": True})
     settings = json.loads(path.read_text())
+    if isinstance(settings, dict) and isinstance(settings.get("verificationGraph"), str):
+        raise ValueError("KEEL_PROFILE: write the verification graph inside the profile, because a separate file is not copied into benchmark containers")
+    parse(os.environ.get("KEEL_FEATURES", ""), {"profile": True})
     if settings.get("connection") == "claude-code":
         raise ValueError("KEEL_PROFILE: the claude-code connection uses your own sign-in on this machine, so it can't run in benchmark containers. Use the anthropic connection.")
     return settings

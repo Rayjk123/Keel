@@ -193,7 +193,7 @@ export async function nativeLoop(
       continue;
     }
     if (pending !== undefined || run.completion === "none") {
-      if (await run.coding.finish(messages))
+      if (await run.coding.finish(messages, textOf(msg.parts) || pending))
         return textOf(msg.parts) || pending || "finished without a summary";
       pending = undefined;
       continue;

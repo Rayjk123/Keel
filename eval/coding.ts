@@ -1,19 +1,22 @@
 // A separate suite keeps the original E0 and E1 protocols frozen.
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
-import { codingNames, type CodingName } from "../features/policies.ts";
+import { codingNames, type CodingName as AnyCoding } from "../features/policies.ts";
 import type { Options } from "../config.ts";
 import type { Evidence } from "./grade.ts";
 import type { Case } from "./tasks.ts";
 import { Halt } from "../trajectory.ts";
 import { textOf, toolCallsOf, type Adapter } from "../messages.ts";
 
+// The graph has its own tests, so this suite and its baseline stay as they were.
+type CodingName = Exclude<AnyCoding, "verification_graph">;
+const names = codingNames.filter((n): n is CodingName => n !== "verification_graph");
 function feature(c: Case) {
   return c.name.replaceAll("-", "_") as CodingName;
 }
 export function codingCases(n: number) {
   const cases: Case[] = [];
-  for (const key of codingNames) {
+  for (const key of names) {
     for (let v = 0; v <= n; v++) {
       const marker = "BIRCH-" + (7400 + v * 31);
       const files: Record<string, string> = {};

@@ -16,7 +16,9 @@ import {
 } from "./features/registry.ts";
 import type { Hook } from "./features/lifecycle.ts";
 import { CODING, codingNames, policy, type Policies, type CodingName } from "./features/policies.ts";
+import { parseGraph, type Graph } from "./features/verification-graph.ts";
 import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { FEATURES, parseFeatures, type Features } from "./features/index.ts";
 
 export type Limits = {
@@ -42,6 +44,7 @@ export type Controls = {
   completionPolicy?: CompletionPolicy;
   coding?: Policies;
   testCommand?: string[];
+  verificationGraph?: Graph;
   context?: ContextPolicy;
   tools?: { exposure?: "all" | "progressive"; native?: (typeof nativeToolSets)[number] };
   systemPrompt?: SystemPrompt;
@@ -75,6 +78,7 @@ export type Profile = Pick<
     };
   limits?: Limits;
   verify?: string[];
+  verificationGraph?: string | Graph;
   loopRepeats?: number;
   staleSteps?: number;
 };
@@ -116,6 +120,7 @@ export function profile(value: unknown): Profile {
       "limits",
       "verify",
       "testCommand",
+      "verificationGraph",
       "loopRepeats",
       "staleSteps",
     ],
@@ -191,6 +196,10 @@ export function profile(value: unknown): Profile {
       p.testCommand.some((v) => typeof v !== "string" || v.includes("\0")))
   )
     throw Error("testCommand must be an argv array");
+  if ("verificationGraph" in p) {
+    if (typeof p.verificationGraph !== "string") parseGraph(p.verificationGraph);
+    else if (!p.verificationGraph.trim()) throw Error("verificationGraph needs a file or a graph");
+  }
   if ("resourceFeedback" in p && typeof p.resourceFeedback !== "boolean")
     throw Error("invalid resourceFeedback");
   if ("tools" in p) {
@@ -246,6 +255,19 @@ export function profile(value: unknown): Profile {
   return p;
 }
 
+// A profile's path is relative to the profile. Looking in the current folder instead would let any project you open
+// choose commands for a profile you trust. Naming the project's own graph takes an explicit --graph.
+function loadGraph(source: string | Graph, folder: string) {
+  if (typeof source !== "string") return parseGraph(source);
+  source = resolve(folder, source);
+  let text: string;
+  try {
+    text = readFileSync(source, "utf8");
+  } catch (e) {
+    throw Error("verification graph: cannot read " + source + " (" + (e as NodeJS.ErrnoException).code + ")");
+  }
+  return parseGraph(JSON.parse(text));
+}
 export function configure(
   argv: string[],
   env: NodeJS.ProcessEnv = process.env,
@@ -253,6 +275,7 @@ export function configure(
 ): { rest: string[]; features: string; steps: number; options: Options } {
   const opts: Options = {};
   let file: string | undefined;
+  let graph: string | undefined;
   const rest: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -260,16 +283,17 @@ export function configure(
       rest.push(...argv.slice(i));
       break;
     }
-    const match = /^--(config|record|replay|checkpoint|resume)(?:=(.*))?$/.exec(arg);
+    const match = /^--(config|graph|record|replay|checkpoint|resume)(?:=(.*))?$/.exec(arg);
     if (!match) {
       rest.push(arg);
       if (arg === "--disable-features") rest.push(argv[++i] ?? "");
       continue;
     }
-    const key = match[1] as "config" | "record" | "replay" | "checkpoint" | "resume";
+    const key = match[1] as "config" | "graph" | "record" | "replay" | "checkpoint" | "resume";
     const path = match[2] ?? argv[++i];
     if (!path || path.startsWith("--")) throw Error("--" + key + " requires a file");
     if (key === "config") file = path;
+    else if (key === "graph") graph = path;
     else opts[key] = path;
   }
   if ([opts.record, opts.replay, opts.checkpoint, opts.resume].filter(Boolean).length > 1)
@@ -279,7 +303,12 @@ export function configure(
   const switches = Object.entries(p.features ?? {}).map(
     ([k, on]) => ((typeof on === "object" ? on.control !== "off" : on) ? "+" : "-") + k,
   );
+  // Naming a graph on the command line turns it on. The profile can still choose who controls it.
+  if (graph || (p.verificationGraph && p.features?.verification_graph === undefined)) switches.push("+verification_graph");
+  const source = graph ?? p.verificationGraph;
   const features = [...switches, env.FEATURES ?? ""].join(",");
+  if (source !== undefined && !parseFeatures(features).verification_graph)
+    console.error("verification graph: configured but switched off, so no checks will run");
   parseFeatures(features);
   if (p.model) env.MODEL ??= p.model;
   if (p.baseUrl) env.BASE_URL ??= p.baseUrl;
@@ -298,6 +327,7 @@ export function configure(
       recovery: p.recovery,
       completionPolicy: p.completionPolicy,
       testCommand: p.testCommand,
+      verificationGraph: source === undefined ? undefined : loadGraph(source, file && !graph ? dirname(file) : "."),
       coding: Object.fromEntries(
         codingNames.filter((k) => p.features?.[k] !== undefined).map((k) => [k, policy(k, p.features![k])]),
       ),

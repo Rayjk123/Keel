@@ -39,6 +39,8 @@ FEATURES=+repository_map,+code_search node agent.ts --config profiles/qwen.json 
 
 Native mode uses tool schemas. Text mode accepts one fenced bash command such as `keel planning {"action":"list"}` per turn. Keel intercepts these built-ins. Ordinary shell commands do not trigger native file discovery or undo.
 
+For more than one check, or a different path for each result, use a [verification graph](VERIFICATION.md) instead of `test_feedback`.
+
 ## Limits and trust
 
 Run in a trusted checkout with appropriate process isolation. Tool exposure is not a sandbox. Shell, Git configuration, project instructions, test code and model-visible outputs all require care. Git status and diffs can include hidden paths and sensitive changes. Full traces, replay tapes and checkpoints may contain source or secrets.

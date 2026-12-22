@@ -143,6 +143,11 @@ class Profiles(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "containers"):
             features.profile()
 
+    def test_a_graph_in_a_separate_file_is_refused(self) -> None:
+        self.use({"verificationGraph": "checks.json"})
+        with self.assertRaisesRegex(ValueError, "inside the profile"):
+            features.profile()
+
     def test_profile_values_hold_unless_overridden(self) -> None:
         self.use({"trace": "full", "contextWindow": 9000}, KEEL_EFFORT="high")
         self.assertEqual(features.overrides(features.profile()), {"EFFORT": "high"})

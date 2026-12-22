@@ -139,6 +139,8 @@ export function design(input: unknown, cases?: ReadonlyMap<string, unknown>) {
         p.features?.native_tools === false ||
         p.features?.execution_budgets === false ||
         p.features?.test_feedback ||
+        p.features?.verification_graph ||
+        p.verificationGraph ||
         p.verify ||
         p.testCommand
       )

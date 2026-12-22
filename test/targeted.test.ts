@@ -118,6 +118,7 @@ test("a plan refuses mistakes before anything runs", () => {
     [{ repetitions: 3, temperature: 0 }, /temperature 0/],
     [{ setups: undefined, sweep, coverage: "pairs", compare: [["s0-0", "s1-1"]] }, /cannot compare/],
     [{ setups: { one: { "features.test_feedback": true } } }, /test command/],
+    [{ setups: { one: { "features.verification_graph": true } } }, /graph per task/],
     [{ models: ["hosted/x"] }, /needs prices/],
     [{ models: ["ollama/x:cloud"] }, /models must list/],
     [{ limits: { requests: 1 } }, /limits needs/],
@@ -146,6 +147,7 @@ test("pairs coverage includes every allowed pair and reports the rest", () => {
 test("the breakage sweep covers every registered setting", () => {
   const skipped = {
     "features.test_feedback": "needs a test command for each task",
+    "features.verification_graph": "needs a graph for each task",
     textReplies: "has one value",
   };
   const swept = Object.keys(read("pairs.json").sweep);

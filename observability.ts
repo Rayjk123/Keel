@@ -63,6 +63,7 @@ export class Recorder {
   step = 0;
   reason = "model_finished";
   full = false;
+  directory?: string;
   private sequence = 0;
   private queue: Event[] = [];
   private bytes = 0;
@@ -245,6 +246,7 @@ export async function begin(usage: Usage, task: string, model: string, features:
       mode === "full",
     );
     recorder.run = runId;
+    recorder.directory = directory;
     active.set(usage, recorder);
     const prompt = session(usage)?.options.systemPrompt;
     fingerprint ??= sourceHash().catch(() => undefined);
@@ -271,6 +273,7 @@ export async function begin(usage: Usage, task: string, model: string, features:
       recovery: session(usage)?.options.recovery,
       completionPolicy: session(usage)?.completion,
       coding: session(usage)?.coding.policies,
+      verification_graph: session(usage)?.coding.graph?.hash,
       max_steps: maxSteps,
       limits: session(usage)?.options.limits,
       replay: !!session(usage)?.tape?.replay,
@@ -297,6 +300,7 @@ export async function begin(usage: Usage, task: string, model: string, features:
         termination: recorder.reason,
         classification: failureClass(recorder.reason),
         verification: run?.verification ?? "unverified",
+        verification_graph: run?.coding.graph?.traced(recorder.full),
         resources: run?.lifecycle.totals,
         usage: counts,
         requests: run?.requests,

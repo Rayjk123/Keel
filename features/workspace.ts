@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { createHash } from "node:crypto";
 import { command } from "../subprocess.ts";
 import { forgetFiles } from "../tools.ts";
 
@@ -106,6 +107,112 @@ async function inventory(signal?: AbortSignal) {
   }
   return { names: [...new Set(names)].sort(), partial };
 }
+// Every file's content, for telling whether the workspace changed. Unlike inventory this has no size or count
+// caps, and it includes dotfiles, because a skipped file would let a change go unnoticed.
+export type Snapshot = Map<string, string>;
+type Known = Map<string, { stat: string; hash: string }>;
+const generated = (f: string) =>
+  /(^|\/)(\.git|node_modules|__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache)(\/|$)|\.(pyc|tsbuildinfo)$/.test(f);
+// A path whose parent became a file is as gone as one that was deleted.
+function look(file: string) {
+  try {
+    return fs.lstatSync(file, { bigint: true });
+  } catch (e) {
+    if (["ENOENT", "ENOTDIR"].includes((e as NodeJS.ErrnoException).code!)) return;
+    return "unreadable";
+  }
+}
+export async function snapshot(skip: (f: string) => boolean, known: Known, signal?: AbortSignal): Promise<Snapshot> {
+  const files: string[] = [];
+  // Reading a large folder takes a while. Pause often enough for Ctrl-C and the time limit to be noticed.
+  let paused = performance.now();
+  const pause = async () => {
+    if (performance.now() - paused > 50) {
+      await new Promise((r) => setImmediate(r));
+      paused = performance.now();
+    }
+    signal?.throwIfAborted();
+  };
+  const walk = async (top: string) => {
+    for (const dirs = [top]; dirs.length; ) {
+      await pause();
+      const dir = dirs.pop()!;
+      let items: fs.Dirent[];
+      try {
+        items = fs.readdirSync(dir || ".", { withFileTypes: true });
+      } catch (e) {
+        if (!dir) throw e;
+        files.push(dir); // A folder Keel cannot open still counts as something that can change.
+        continue;
+      }
+      for (const item of items) {
+        const file = dir + item.name;
+        if (generated(file)) continue;
+        if (item.isDirectory()) dirs.push(file + "/");
+        else files.push(file);
+      }
+    }
+  };
+  const list = async (dir: string) => {
+    const run = async (...kind: string[]) =>
+      (await git(["-C", dir || ".", "ls-files", "-z", ...kind, "--", "."], signal)).split("\0").filter(Boolean);
+    const listed = await run("--cached");
+    listed.push(...(await run("--others", "--exclude-standard")).filter((f) => !generated(f)));
+    for (const f of new Set(listed.map((f) => dir + f))) {
+      await pause();
+      const st = look(f);
+      if (st === undefined || st === "unreadable" || !st.isDirectory()) files.push(f);
+      else {
+        // Git names a submodule or a nested repository without its files. It has its own ignore rules.
+        const inner = f.replace(/\/?$/, "/");
+        if (fs.existsSync(inner + ".git")) await list(inner);
+        else await walk(inner);
+      }
+    }
+  };
+  // Git lists nothing inside a folder it ignores, so walk that folder instead.
+  const ignored =
+    inGit() && (await command(["git", "check-ignore", "-q", "--", process.cwd()], 10000, signal)).status === 0;
+  if (inGit() && !ignored) await list("");
+  else await walk("");
+  const found: Snapshot = new Map();
+  const chunk = Buffer.allocUnsafe(1 << 20);
+  for (const file of [...new Set(files)].sort()) {
+    if (skip(file)) continue;
+    await pause();
+    const st = look(file);
+    if (!st) continue;
+    if (st === "unreadable") {
+      found.set(file, st);
+      continue;
+    }
+    const stat = [st.ino, st.size, st.mode, st.mtimeNs, st.ctimeNs].join();
+    let entry = known.get(file);
+    if (entry?.stat !== stat) {
+      const h = createHash("sha256").update(st.isSymbolicLink() ? "link" : st.mode & 0o111n ? "program" : "file");
+      let fd: number | undefined;
+      try {
+        if (st.isSymbolicLink()) h.update(fs.readlinkSync(file));
+        else if (st.isFile()) {
+          fd = fs.openSync(file, "r");
+          for (let n; (n = fs.readSync(fd, chunk)) > 0; await pause()) h.update(chunk.subarray(0, n));
+        }
+      } catch {
+        signal?.throwIfAborted();
+        h.update("unreadable " + stat);
+      } finally {
+        if (fd !== undefined) fs.closeSync(fd);
+      }
+      entry = { stat, hash: h.digest("hex") };
+      known.set(file, entry);
+    }
+    found.set(file, entry.hash);
+  }
+  return found;
+}
+export const revisionOf = (s: Snapshot) => createHash("sha256").update(JSON.stringify([...s])).digest("hex");
+export const changedFiles = (a: Snapshot, b: Snapshot) =>
+  [...new Set([...a.keys(), ...b.keys()])].filter((f) => a.get(f) !== b.get(f)).sort();
 function scoped(file: string, dir: string) {
   return !dir || file === dir || file.startsWith(dir + "/");
 }

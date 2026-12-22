@@ -97,7 +97,7 @@ The [Sol ledger](eval/results/self01/sol.csv) and [raw edits](eval/results/self0
 
 ## Proposed verification graph
 
-**Design proposal only.** Keel does not currently parse this graph. The example uses YAML for readability. A versioned JSON representation would fit existing configuration and avoid requiring another parser. Choose one canonical schema before implementation.
+**Partly built.** [Verification graphs](VERIFICATION.md) implement P0.1 and P0.2 as JSON, with changed-path conditions from P1. Reviewer agents, parallel branches and the P0.3 study remain. The original proposal follows. The example uses YAML for readability. A versioned JSON representation would fit existing configuration and avoid requiring another parser. Choose one canonical schema before implementation.
 
 The project supplies trusted states, commands, outcome routes and budgets. A small deterministic runtime advances the graph. Keel runs agent turns with constrained capabilities. The outer orchestrator assigns workers and owns integration. Keep the independent acceptance gate outside any path the implementation agent can bypass.
 

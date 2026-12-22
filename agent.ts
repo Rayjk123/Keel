@@ -86,6 +86,7 @@ export async function execute(
     resources: run.lifecycle.totals,
     classification: failureClass(run.reason),
     verification: run.verification,
+    graph: run.coding.graph?.summary,
     usage,
   };
 }
@@ -99,7 +100,7 @@ export async function agent(
   return (await execute(adapter, task, maxSteps, features, options)).output;
 }
 
-const USAGE = 'usage: node agent.ts [--config profile.json] [--disable-features a,b] "<task>"';
+const USAGE = 'usage: node agent.ts [--config profile.json] [--graph checks.json] [--disable-features a,b] "<task>"';
 
 export function parseArgs(
   argv: string[],

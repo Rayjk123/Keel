@@ -52,6 +52,7 @@ type Fixture = {
     | "connection"
     | "maxOutputTokens"
     | "coding"
+    | "verificationGraph"
   >;
   windows?: number[];
   project?: string[];
@@ -90,6 +91,7 @@ export class Tape {
             activation: opts.activation,
             recovery: opts.recovery,
             coding: opts.coding,
+            verificationGraph: opts.verificationGraph,
             context: opts.context,
             tools: opts.tools,
             systemPrompt: opts.systemPrompt,

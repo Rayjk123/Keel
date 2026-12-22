@@ -7,6 +7,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Added
 - [Targeted evals](https://github.com/Rayjk123/Keel/blob/main/eval/targeted/README.md): small coding tasks that each run in a sandbox, hidden checks, and one verdict across tasks. `npm run eval:targeted` runs them with scripted replies, local models or hosted models with a spending limit. A pairs run tries every allowed pair of settings together, and a test keeps new settings in it.
 - Text mode saves each reply it rejects, with the reason, in the log and the full trace.
+- Verification graphs: a JSON file says which checks a project runs, what each result leads to and how many repairs the model gets. `--graph checks.json` turns one on, `npm run graph` checks one without a model, and `VERIFICATION.md` explains them.
 - Per-model settings in a profile: `systemPrompt` (`default`, `shared` or your own text), `tools.native` (`all` or `bash`) and `textReplies` (`strict`). Experiments can sweep all three, and traces, recordings and checkpoints keep them.
 - `connection` in a profile picks how Keel reaches the model: `openai` (the default), `anthropic` for the Claude API, or `claude-code` for your own signed-in Claude Code. `profiles/sonnet.json` and `profiles/sonnet-claude-code.json` are ready to use.
 - `PROFILE` runs a full model profile in `bench/baseline.sh`, and `KEEL_PROFILE` does the same for Harbor and SWE-bench Lite. The manifest records its contents and the run is named after it.
