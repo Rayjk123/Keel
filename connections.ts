@@ -21,11 +21,14 @@ export type Wire = { model: string; messages: WireMessage[]; tools?: WireTool[] 
 export type Call = {
   wire: Wire;
   features: Features;
+  baseUrl?: string;
+  apiKey?: string;
   effort?: string;
   maxOutputTokens?: number;
   signal: AbortSignal;
   alive: () => void;
   note: (facts: Record<string, unknown>) => void;
+  spent: (usage: WireReply["usage"]) => void;
 };
 export type Connection = {
   send(call: Call): Promise<Response>;
@@ -33,12 +36,12 @@ export type Connection = {
 };
 
 const openai: Connection = {
-  send: ({ wire, features, effort, signal }) =>
-    fetch(`${process.env.BASE_URL ?? "http://localhost:8000/v1"}/chat/completions`, {
+  send: ({ wire, features, baseUrl, apiKey, effort, signal }) =>
+    fetch(`${baseUrl ?? "http://localhost:8000/v1"}/chat/completions`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${process.env.API_KEY ?? "none"}`,
+        Authorization: `Bearer ${apiKey ?? "none"}`,
         Connection: "close",
       },
       body: JSON.stringify({

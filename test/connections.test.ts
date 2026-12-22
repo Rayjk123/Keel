@@ -189,6 +189,7 @@ test("anthropic never runs tools from a stream with overlapping or open blocks",
     streamed.map((e: any) => (e.index === 1 ? { ...e, index: 1e9 } : e)),
     [...streamed.slice(0, -2), { type: "message_delta", delta: { stop_reason: "refusal" } }, ...streamed.slice(-2)],
     [streamed[0], ...streamed],
+    [stopped("refusal"), ...streamed],
     ...["refusal", "max_tokens"].map((stop_reason) => [
       { type: "message_start", message: { content: [], usage, stop_reason } },
       ...streamed.slice(1),
@@ -332,8 +333,10 @@ const file = argv[argv.indexOf("--system-prompt-file") + 1];
 log.push({ argv, input, system: fs.readFileSync(file, "utf8"), file, cwd: process.cwd(), env: Object.keys(process.env) });
 fs.writeFileSync(plan.log, JSON.stringify(log));
 const r = plan.replies[Math.min(log.length, plan.replies.length) - 1];
+if (r.hang) setInterval(() => {}, 1000);
 if (r.garbled) { console.log("{oops"); process.exit(0); }
 console.log((r.pad ?? "") + JSON.stringify({ type: "system", subtype: "init", tools: argv.includes("--json-schema") ? ["StructuredOutput"] : [], mcp_servers: [], claude_code_version: "9.9.9", apiKeySource: "none", ...r.init }));
+if (r.hang) return;
 console.log(JSON.stringify({ type: "result", is_error: false, num_turns: 1, stop_reason: "end_turn", usage: { input_tokens: 7, output_tokens: 3, cache_read_input_tokens: 1, cache_creation_input_tokens: 1 }, ...r.result }));
 process.exitCode = r.exit ?? 0;
 `;
@@ -387,7 +390,6 @@ test("claude-code stops if the reply was billed to a key", async () => {
   await signedInClaude({ replies: [{ ...look, init: { apiKeySource: "ANTHROPIC_API_KEY" } }] });
   const r = await run("", { connection: "claude-code" });
   assert.equal(r.termination, "connection_error");
-  assert.equal(r.usage.input_tokens, 9);
   assert.equal(existsSync(join(dir, "made")), false);
 });
 
@@ -399,6 +401,55 @@ test("claude-code never retries once a key was used, even when the reply failed"
     assert.equal((await run("", { connection: "claude-code" })).termination, "connection_error");
     assert.equal(log().length, 1);
     rmSync(join(dir, "log.json"));
+  }
+});
+
+test("claude-code stops at once when a stalled reply used a key", async () => {
+  process.env.IDLE_TIMEOUT_MS = "5000";
+  const log = await signedInClaude({ replies: [{ hang: true, init: { apiKeySource: "ANTHROPIC_API_KEY" } }] });
+  const r = await run("", { connection: "claude-code" });
+  assert.equal(r.termination, "connection_error");
+  assert.match(r.output, /API key/);
+  assert.equal(log().length, 1);
+});
+
+test("a reply that breaks after reporting its tokens still counts toward the budget", async () => {
+  const f = parseFeatures("+execution_budgets");
+  const broken = { type: "error", error: { type: "overloaded_error", message: "busy" } };
+  for (const [i, events] of [[streamed[0], broken], [streamed[0]]].entries()) {
+    const tape = join(dir, `broken-${i}.json`);
+    const go = (o: Options) =>
+      execute(adapterFor(f, "test-model"), "the task", 6, f, { limits: { tokens: 10 }, completionPolicy: "none", ...o });
+    const sent = await claude({ events }, done);
+    const live = await go({ connection: "anthropic", record: tape });
+    assert.deepEqual([live.termination, live.usage.input_tokens, sent.length], ["token_limit", 17, 1]);
+    const again = await go({ replay: tape });
+    assert.deepEqual([again.termination, again.usage.input_tokens], ["token_limit", 17]);
+    await new Promise((d) => server!.close(d));
+  }
+  server = undefined;
+});
+
+test("retries keep the address and key the request started with", async () => {
+  for (const connection of ["openai", "anthropic"] as const) {
+    const seen: [string, string | null][] = [];
+    const real = globalThis.fetch;
+    process.env.BASE_URL = "https://one.invalid";
+    process.env.API_KEY = "first";
+    globalThis.fetch = async (url, init) => {
+      const headers = new Headers(init!.headers);
+      seen.push([new URL(String(url)).host, headers.get("x-api-key") ?? headers.get("authorization")]);
+      process.env.BASE_URL = "https://two.invalid";
+      process.env.API_KEY = "second";
+      return new Response("busy", { status: 503 });
+    };
+    try {
+      await run("-streaming", { connection });
+    } finally {
+      globalThis.fetch = real;
+    }
+    assert.ok(seen.length > 1);
+    for (const s of seen) assert.deepEqual(s, seen[0]);
   }
 });
 

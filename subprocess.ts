@@ -12,7 +12,7 @@ export function command(
   timeout: number,
   signal?: AbortSignal,
   input?: string,
-  extra: { env?: NodeJS.ProcessEnv; onData?: () => void } = {},
+  extra: { env?: NodeJS.ProcessEnv; onData?: () => void; onOutput?: (bytes: Buffer) => void } = {},
 ): Promise<Output> {
   signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
@@ -42,6 +42,7 @@ export function command(
       stream.on("data", (b: Buffer) => {
         size += b.length;
         extra.onData?.();
+        if (stream === child.stdout) extra.onOutput?.(b);
         if (size > 50 * 1024 * 1024) {
           error = Error("command output too large");
           kill();

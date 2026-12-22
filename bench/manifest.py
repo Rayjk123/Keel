@@ -4,6 +4,7 @@ import os
 import platform
 import subprocess
 import sys
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
@@ -69,9 +70,10 @@ def main() -> None:
     target.mkdir(parents=True, exist_ok=True)
     text = json.dumps(manifest, indent=2) + "\n"
     if path:
-        partial = target / f".manifest-{os.getpid()}"
-        partial.touch(mode=0o600)
-        partial.write_text(text)
+        handle, name = tempfile.mkstemp(prefix=".manifest-", dir=target)
+        with os.fdopen(handle, "w") as file:
+            file.write(text)
+        partial = Path(name)
         partial.chmod(path.stat().st_mode & 0o777)
         partial.replace(target / "manifest.json")
     else:

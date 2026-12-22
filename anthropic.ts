@@ -216,7 +216,7 @@ const failed = (error: Failure = {}): WireReply => ({
   error: { code: STATUS[error.type ?? ""] ?? 500, message: `${error.type}: ${error.message}` },
 });
 
-async function readStream(res: Response, { alive, note }: Call): Promise<WireReply> {
+async function readStream(res: Response, { alive, note, spent }: Call): Promise<WireReply> {
   const reply: Reply = { content: [] };
   const json = new Map<number, string>();
   const open = new Set<number>();
@@ -226,12 +226,15 @@ async function readStream(res: Response, { alive, note }: Call): Promise<WireRep
   const take = (line: string) => {
     if (done || !line.startsWith("data:")) return;
     const event = JSON.parse(line.slice(5)) as StreamEvent;
+    if (!started && !["message_start", "ping", "error"].includes(event.type ?? ""))
+      throw new Error("the stream sent a reply before starting it");
     const index = event.index ?? 0;
     reply.input_transformations = event.input_transformations ?? reply.input_transformations;
     if (event.type === "message_start") {
       if (started) throw new Error("the stream started twice");
       started = true;
       reply.usage = { ...event.message?.usage };
+      spent(usageOf(reply.usage));
       reply.stop_reason = event.message?.stop_reason;
       reply.input_transformations = event.message?.input_transformations ?? reply.input_transformations;
     } else if (event.type === "content_block_start" && event.content_block) {
@@ -253,6 +256,7 @@ async function readStream(res: Response, { alive, note }: Call): Promise<WireRep
         throw new Error("the stream gave two stop reasons");
       reply.stop_reason ??= reason;
       reply.usage = { ...reply.usage, ...event.usage };
+      spent(usageOf(reply.usage));
     } else if (event.type === "error") failure = event.error ?? {};
     done = event.type === "message_stop" || !!failure;
   };
@@ -273,13 +277,13 @@ async function readStream(res: Response, { alive, note }: Call): Promise<WireRep
 }
 
 export const anthropic: Connection = {
-  send: ({ wire, features, effort, maxOutputTokens, signal }: Call) =>
-    fetch(`${process.env.BASE_URL ?? "https://api.anthropic.com/v1"}/messages`, {
+  send: ({ wire, features, baseUrl, apiKey, effort, maxOutputTokens, signal }: Call) =>
+    fetch(`${baseUrl ?? "https://api.anthropic.com/v1"}/messages`, {
       method: "POST",
       redirect: "error",
       headers: {
         "Content-Type": "application/json",
-        "x-api-key": process.env.API_KEY ?? "none",
+        "x-api-key": apiKey ?? "none",
         "anthropic-version": VERSION,
         "anthropic-beta": BINDING,
         Connection: "close",

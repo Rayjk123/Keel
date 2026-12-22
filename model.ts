@@ -122,7 +122,7 @@ export async function chat(
   purpose: Purpose = "agent",
 ): Promise<Message> {
   const connection = connections[adapter.connection ?? "openai"];
-  const effort = process.env.EFFORT;
+  const { EFFORT: effort, BASE_URL: baseUrl, API_KEY: apiKey } = process.env;
   const retryDelayMs = Number(process.env.RETRY_DELAY_MS ?? 2000);
   const idleTimeoutMs = Number(process.env.IDLE_TIMEOUT_MS ?? 300_000);
   const stalled = `no data from the model server for ${idleTimeoutMs / 1000} seconds`;
@@ -210,6 +210,7 @@ export async function chat(
     let status = 0;
     let reply: WireReply | undefined;
     let spent: WireReply["usage"];
+    let partial: WireReply["usage"];
     try {
       alive();
       const onData = () => {
@@ -220,10 +221,13 @@ export async function chat(
       const call = {
         wire,
         features,
+        baseUrl,
+        apiKey,
         effort,
         maxOutputTokens: adapter.maxOutputTokens,
         alive: onData,
         note,
+        spent: (u: WireReply["usage"]) => (partial = u),
         signal: run?.signal ? AbortSignal.any([idle.signal, run.signal]) : idle.signal,
       };
       const res = run?.tape?.replay ? run.tape.response(purpose) : await connection.send(call);
@@ -235,9 +239,9 @@ export async function chat(
       else last = `${res.status} ${(await res.text()).slice(0, 2000)}`;
     } catch (e) {
       if (e instanceof Halt) {
-        spent = e.usage;
-        if (e.usage) count(usage, e.usage, 0);
-        if (claude && !run?.signal?.aborted) run?.tape?.halted(e.reason, e.usage);
+        spent = e.usage ?? partial;
+        if (spent) count(usage, spent, 0);
+        if (claude && !run?.signal?.aborted) run?.tape?.halted(e.reason, spent);
         if (span) rec!.end(span, { error: true, purpose, category: e.reason });
         throw e;
       }
@@ -246,7 +250,7 @@ export async function chat(
       last = `${err.name}: ${err.message}${err.cause instanceof Error ? ` (${err.cause.name}: ${err.cause.message})` : ""}`;
     } finally {
       clearTimeout(timer);
-      spent ??= reply?.usage;
+      spent ??= reply?.usage ?? partial;
       run?.lifecycle.emit("after_model", owner, purpose, {
         ms: performance.now() - began,
         requests: 1,
@@ -313,8 +317,8 @@ export async function chat(
         throw new Halt("cut_off", "the reply hit its output limit");
       return message;
     }
+    if (claude && spent) count(usage, spent, 0);
     if (reply?.error) {
-      if (claude && reply.usage) count(usage, reply.usage, 0);
       status = Number(reply.error.code) || 500;
       last = `${status} ${JSON.stringify({ error: reply.error }).slice(0, 2000)}`;
     }
@@ -335,9 +339,9 @@ export async function chat(
       });
     run?.check();
     const overflow = OVERFLOW.test(last);
-    const failure = { code: status, message: overflow ? "prompt is too long" : "recorded failure" };
-    run?.tape?.fault(status, claude ? { error: failure, usage: reply?.usage } : undefined);
-    if (claude && reply?.usage) run?.account(reply.usage.prompt_tokens, reply.usage.completion_tokens);
+    const failure = { code: status || 500, message: overflow ? "prompt is too long" : "recorded failure" };
+    run?.tape?.fault(status, claude ? { error: failure, usage: spent } : undefined);
+    if (claude && spent) run?.account(spent.prompt_tokens, spent.completion_tokens);
     console.error(`model request failed (${last.slice(0, 200)}), attempt ${attempt + 1} of ${RETRIES + 1}`);
     if (
       features.context_management &&

@@ -91,15 +91,42 @@ const schemaFor = (tools: NonNullable<Wire["tools"]>) => ({
   },
 });
 
-function toKeel(lines: Line[], result: Result, structured: boolean, note: Call["note"]): WireReply {
-  const inits = lines.filter((l) => l.type === "system" && l.subtype === "init");
-  if (inits.length !== 1) throw new Halt("connection_error", "Claude Code didn't say how it was signed in");
-  if (!PLAN_SOURCES.includes(inits[0].apiKeySource))
+function checkStart(init: Line) {
+  if (!PLAN_SOURCES.includes(init.apiKeySource))
     throw new Halt("connection_error", "Claude Code used an API key instead of your plan. Run: claude auth login");
-  const [init] = inits;
   const tools = (init.tools ?? []) as string[];
   if (tools.some((t) => t !== REPLY_TOOL) || (init.mcp_servers as unknown[] | undefined)?.length)
     throw new Halt("connection_error", "Claude Code loaded tools of its own: " + tools.join(", "));
+}
+
+const isStart = (l: Line) => l.type === "system" && l.subtype === "init";
+
+function watchStart(stop: AbortController) {
+  const decoder = new TextDecoder();
+  let buffer = "";
+  return (bytes: Buffer) => {
+    const lines = (buffer + decoder.decode(bytes, { stream: true })).split("\n");
+    buffer = lines.pop() ?? "";
+    for (const text of lines) {
+      let line: Line | undefined;
+      try {
+        line = JSON.parse(text);
+      } catch {}
+      if (!line || !isStart(line)) continue;
+      try {
+        checkStart(line);
+      } catch (error) {
+        stop.abort(error);
+      }
+    }
+  };
+}
+
+function toKeel(lines: Line[], result: Result, structured: boolean, note: Call["note"]): WireReply {
+  const inits = lines.filter(isStart);
+  if (inits.length !== 1) throw new Halt("connection_error", "Claude Code didn't say how it was signed in");
+  const [init] = inits;
+  checkStart(init);
   if (result.is_error) {
     const text = String(result.result ?? "unknown error");
     const status = result.api_error_status;
@@ -164,6 +191,7 @@ export const claudeCode: Connection = {
     const history = wire.messages
       .filter((m) => m.role !== "system")
       .map(({ reasoning, reasoning_details, ...m }) => m);
+    const stop = new AbortController();
     const folder = mkdtempSync(join(tmpdir(), "keel-claude-"));
     try {
       const prompt = join(folder, "system.txt");
@@ -181,9 +209,9 @@ export const claudeCode: Connection = {
           ...(tools ? ["--json-schema", JSON.stringify(schemaFor(tools))] : []),
         ],
         TIMEOUT_MS,
-        signal,
+        AbortSignal.any([signal, stop.signal]),
         HISTORY_NOTE + JSON.stringify(history),
-        { env: childEnv(), onData: alive },
+        { env: childEnv(), onData: alive, onOutput: watchStart(stop) },
       );
       if (out.error) throw out.error;
       const lines = linesOf(out.stdout);

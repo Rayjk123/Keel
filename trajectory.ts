@@ -157,8 +157,8 @@ export class Tape {
   }
   fault(status: number, reply?: WireReply) {
     this.add(
-      status >= 400 && status < 600
-        ? { kind: "fault", status, ...(reply ? { reply } : {}) }
+      (status >= 400 && status < 600) || reply?.usage
+        ? { kind: "fault", ...(status ? { status } : {}), ...(reply ? { reply } : {}) }
         : { kind: "fault", fault: "disconnect" },
     );
   }
