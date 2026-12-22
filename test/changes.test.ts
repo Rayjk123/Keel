@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { caseNames, loadCase } from "../eval/changes/cases.ts";
+import * as self from "../eval/changes/improve.ts";
 import { against, judge, latest, report, schedule, score, type Review, type Trial } from "../eval/changes/review.ts";
 
 const ran = (stdout: string, status = 0) => ({ stdout, stderr: "", status, signal: null });
@@ -72,4 +73,39 @@ test("a repeated review replaces the one that broke", () => {
   } finally {
     rmSync(dir, { recursive: true });
   }
+});
+
+const works = (plan: self.Try[], right: (t: self.Try) => boolean): self.Work[] =>
+  plan.map((t) => ({ ...t, outcome: right(t) ? "right" : "wrong", finished: true, failed: right(t) ? [] : ["hidden checks"], also: [], detail: "", ms: 1 }));
+
+test("only the worker's own failures count against it", () => {
+  const r = { status: 0, signal: null };
+  assert.deepEqual(self.ended(r), { finished: true });
+  assert.deepEqual(self.ended({ ...r, status: 1 }), { finished: false });
+  assert.deepEqual(self.ended({ status: null, signal: "SIGKILL", error: Object.assign(Error("late"), { code: "ETIMEDOUT" }) }), { finished: false });
+  for (const broken of [{ ...r, status: 75 }, { ...r, status: 127 }, { status: null, signal: "SIGKILL" as const }, { ...r, error: Error("gone") }]) assert.ok(self.ended(broken).broken);
+});
+
+test("a worker cannot pass by changing the project's tests, and extra changes are listed", () => {
+  const before = { "a.ts": "1", "b.ts": "1", "test/a.test.ts": "real" };
+  const after = { "a.ts": "2", "c.ts": "new", "test/a.test.ts": "weakened" };
+  const { also, files } = self.graded({ tests: ["test/a.test.ts"], mayChange: ["a.ts"] }, before, after, before);
+  assert.deepEqual(also, ["b.ts", "c.ts", "test/a.test.ts"]);
+  assert.deepEqual(files, { "a.ts": "2", "c.ts": "new", "test/a.test.ts": "real" });
+});
+
+test("two versions of Keel are compared on the same tasks", () => {
+  const plan = self.schedule(names, 2);
+  assert.equal(new Set(plan.map((t) => JSON.stringify(t))).size, 16);
+  const all = self.score(works(plan, () => true), plan);
+  const none = self.score(works(plan, () => false), plan);
+  assert.equal(self.against(all, none).result, "better");
+  assert.equal(self.against(none, all).result, "worse");
+  assert.equal(self.against(all, all).result, "no clear difference");
+  assert.equal(none.cases[0].claimed, 2);
+  const broken = works(plan, () => true);
+  broken[0].outcome = "error";
+  assert.equal(self.against(self.score(broken, plan), all).result, "incomplete");
+  assert.match(self.report(broken, plan), /\*\*incomplete\*\*/);
+  assert.match(self.report(works(plan, () => true), plan, none), /16 of 16 changes were right[\s\S]*\*\*better\*\*, \+100 points/);
 });

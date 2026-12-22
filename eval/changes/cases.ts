@@ -1,5 +1,5 @@
 // Loads real changes to Keel, each in a good and a bad version, and lays them out as a project to review or work in.
-import { cpSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { cpSync, lstatSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { command } from "../../subprocess.ts";
@@ -86,6 +86,11 @@ export class Projects {
     await git(dir, ["commit", "-q", "-m", "Start"]);
     if (variant) await git(dir, ["apply", "-"], c[variant]);
     return { dir, remove: () => rmSync(dir, { recursive: true, force: true }) };
+  }
+  async listed(dir: string): Promise<Files> {
+    const names = (await git(dir, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"])).split("\0").filter(Boolean);
+    const here = [...new Set(names)].sort().filter((f) => !f.startsWith("node_modules/") && lstatSync(join(dir, f), { throwIfNoEntry: false })?.isFile());
+    return Object.fromEntries(here.map((f) => [f, readFileSync(join(dir, f)).toString("base64")]));
   }
   async files(c: Case, variant?: Variant): Promise<Files> {
     const { dir, remove } = await this.open(c, variant);

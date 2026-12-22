@@ -34,7 +34,25 @@ Read the feedback too. A reviewer can reject a bad change for the wrong reason, 
 npm run eval:reviewer -- traces/one-look -- node $PWD/eval/changes/one-look.ts
 ```
 
-On the first twenty cases it caught 60 of 60 bad changes and rejected none of 60 good ones, so those show when a reviewer is broken. On six of the eight harder cases below it caught 9 of 18 and rejected none of 18, so those leave room for a better reviewer. It has not been measured on the final versions of `english-git` and `shorter-output`.
+On the first twenty cases it caught 60 of 60 bad changes and rejected none of 60 good ones, so those show when a reviewer is broken. On the eight harder cases below it caught 9 of 24 and rejected none of 24, so those leave room for a better reviewer.
+
+## Can Keel improve Keel?
+
+`eval:self` gives the same requests to a worker, such as Keel with Sonnet, and grades the change it makes.
+
+```sh
+npm run eval:self -- traces/my-worker --workers 2 -- node $PWD/eval/changes/one-try.ts --model claude-sonnet-5-6
+```
+
+The worker starts in a fresh copy of Keel as it was before the change. It gets `{"task": "..."}` as JSON input, and leaves its changes in the folder. Exit code 0 means it says the work is finished. Exit code 75 means it could not work, for example at a usage limit. That try is not graded, and `--resume` repeats it.
+
+A change is right when the hidden check and the project's own tests both pass. The worker never sees the check or the known good change, and the tests are put back to the good change's versions first, so weakening one does not help. `report.md` counts right changes, and changes handed over as finished that were wrong. Files changed beyond the known good change are listed for you to read.
+
+Use `--against OLDER_OUTPUT` to compare two workers or two versions of Keel. `--split held` confirms the winner.
+
+`one-try.ts` is the simplest worker to beat: the `keel` command gets the request once.
+
+With Sonnet it got 6 of 6 tasks right in one try each. So with a strong model these tasks show when a change makes Keel worse, and there is little room to show that it got better.
 
 ## The cases
 
@@ -44,7 +62,7 @@ Eight cases were written because one read is likely to miss them: `count-retries
 
 Cases with the split `held` are for confirming a reviewer once it is finished. Pass `--split held` to use them.
 
-A reviewer that can read outside its folder could find the answers in this one. Keep it inside the project it was given.
+A reviewer or worker that can read outside its folder could find the answers in this one. Keep it inside the project it was given.
 
 ## Add a case
 

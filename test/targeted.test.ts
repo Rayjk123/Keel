@@ -391,7 +391,7 @@ test("the visible checks run without leaving a file the model could read", async
     const r = await command(node.argv, 30_000, undefined, "", { env: process.env, cwd: work });
     assert.equal(r.status, status, r.stderr);
     assert.match(r.stderr, /checks\/check\.py/);
-    assert.doesNotMatch(r.stderr, /tmp\/keel/);
+    assert.doesNotMatch(r.stderr, /keel-\w{6}/);
   }
   rmSync(work, { recursive: true });
 });

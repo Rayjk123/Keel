@@ -9,7 +9,7 @@ export type CheckResult = { first?: string; result?: string; repairs: number };
 const LAUNCH = `
 const fs = require("node:fs"), path = require("node:path"), { spawnSync } = require("node:child_process");
 const [program, file, files] = process.argv.slice(1);
-const dir = fs.mkdtempSync("/tmp/keel-");
+const dir = fs.realpathSync(fs.mkdtempSync(path.join(require("node:os").tmpdir(), "keel-")));
 let r;
 try {
   for (const [name, body] of Object.entries(JSON.parse(files))) {
