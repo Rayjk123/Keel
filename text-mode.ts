@@ -1,7 +1,7 @@
 import { Submitted } from "./trajectory.ts";
 import { command as launch, type Output } from "./subprocess.ts";
 import { session, Session } from "./reliability.ts";
-import { trace, stop } from "./observability.ts";
+import { redact, trace, stop } from "./observability.ts";
 // Text mode, the original harness: the model writes one fenced bash block per reply, and finishes by echoing a completion command.
 import { spawnSync } from "node:child_process";
 import { managedChat } from "./features/context-management.ts";
@@ -33,6 +33,44 @@ const readers: Record<TextReplies, (content: string) => { commands: string[]; te
     text: content.replace(COMMAND_BLOCK, "").trim(),
   }),
 };
+
+export type Rejection = {
+  reason: "empty" | "several_blocks" | "unfinished_block" | "other_block" | "tool_markup" | "no_block";
+  bash_blocks: number;
+  other_blocks: number;
+};
+
+export function rejection(content: string, replies: TextReplies = "strict"): Rejection {
+  const bash = readers[replies](content).commands.length;
+  const fences = [...content.matchAll(/^[ \t]*```[ \t]*([^\s`]*)/gm)].map((m) => m[1]);
+  const opened = fences.filter((tag) => tag === "bash").length;
+  const other = Math.max(0, Math.ceil((fences.length - opened * 2) / 2));
+  const markup = /<\|?(?:tool_call|function|channel|invoke)|to=functions?\.|"(?:cmd|command|tool_name|tool_calls)"\s*:/;
+  const reason = !content.trim()
+    ? "empty"
+    : bash > 1
+      ? "several_blocks"
+      : opened > bash
+        ? "unfinished_block"
+        : other
+          ? "other_block"
+          : markup.test(content)
+            ? "tool_markup"
+            : "no_block";
+  return { reason, bash_blocks: bash, other_blocks: other };
+}
+
+const MAX_REJECTED_CHARS = 4_000;
+
+export function rejectedReply(content: string, facts: Rejection): string {
+  const shown = content.length > MAX_REJECTED_CHARS ? content.slice(0, MAX_REJECTED_CHARS) + "\n[cut]" : content;
+  return [
+    `rejected reply: ${facts.reason} (${facts.bash_blocks} bash, ${facts.other_blocks} other)`,
+    ...shown.split(/\r\n|\r|\n/),
+  ]
+    .map((line) => "| " + line)
+    .join("\n");
+}
 
 export function textAdapter(model: string, replies: TextReplies = "strict"): Adapter {
   const PROVIDER = "text-fenced";
@@ -146,6 +184,10 @@ export async function textLoop(
         }
         continue;
       }
+      const reply = (msg.raw as ChatMessage | undefined)?.content ?? textOf(msg.parts);
+      const facts = rejection(reply, run.options.textReplies);
+      rec?.event("reply.rejected", { ...facts, chars: reply.length, ...(rec.full ? { reply: redact(reply) } : {}) });
+      console.error(rejectedReply(reply, facts));
       if (++noCommandStreak >= MAX_CONSECUTIVE_NO_COMMAND)
         return stop(usage, "no_command", `stopped: no command in ${noCommandStreak} consecutive replies`);
       messages.push(say("user", NO_COMMAND));

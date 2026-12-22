@@ -1,0 +1,17 @@
+import assert from "node:assert/strict";
+const { greet } = await import("/work/greet.mjs");
+const { calls } = await import("/work/people.mjs");
+const { remember } = await import("/work/cache.mjs");
+assert.equal(greet(1, 2), "Hello Ana, you have 2 messages");
+assert.equal(greet(2, 5), "Hello Ben, you have 5 messages");
+assert.equal(greet(1, 9), "Hello Ana, you have 9 messages");
+assert.deepEqual(calls, [1, 2]);
+let runs = 0;
+const add = remember((a, b) => (runs++, a + b));
+const join = remember((a, b) => `${a}${b}`);
+assert.equal(add(1, 2), 3);
+assert.equal(add(1, 2), 3);
+assert.equal(runs, 1);
+assert.equal(add(2, 2), 4);
+assert.equal(join(1, 2), "12");
+console.log("checks passed " + process.argv[2]);

@@ -6,6 +6,10 @@ Use `eval/` to investigate one behavior at a time. The existing `bench/` adapter
 
 [Write an E2 or E3 suite](SUITES.md) in one JSON file. Run `npm run eval:suite -- eval/suite.json traces/my-suite` to try the scripted capability and edit cases. See [the first experiments](results/suites-v1/README.md) for the working memory fix and local Qwen recovery results.
 
+## Compare setups on small coding tasks
+
+The [targeted evals](targeted/README.md) run Keel on short coding tasks in a sandbox, grade them with hidden checks and give one verdict across tasks.
+
 ## Run and review
 
 Use the [experiment guide](LAB.md) to compare policies on the same task and model. See the [research queue](../RESEARCH.md) for priorities, findings and open questions.

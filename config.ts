@@ -249,6 +249,7 @@ export function profile(value: unknown): Profile {
 export function configure(
   argv: string[],
   env: NodeJS.ProcessEnv = process.env,
+  given?: Profile,
 ): { rest: string[]; features: string; steps: number; options: Options } {
   const opts: Options = {};
   let file: string | undefined;
@@ -273,7 +274,7 @@ export function configure(
   }
   if ([opts.record, opts.replay, opts.checkpoint, opts.resume].filter(Boolean).length > 1)
     throw Error("use one of --record, --replay, --checkpoint, --resume");
-  const p = file ? profile(JSON.parse(readFileSync(file, "utf8"))) : {};
+  const p = file ? profile(JSON.parse(readFileSync(file, "utf8"))) : profile(given ?? {});
   const context = p.features?.context_management;
   const switches = Object.entries(p.features ?? {}).map(
     ([k, on]) => ((typeof on === "object" ? on.control !== "off" : on) ? "+" : "-") + k,

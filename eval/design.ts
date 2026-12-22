@@ -25,7 +25,7 @@ export type Row = {
   requests: number;
   ms: number;
 };
-const canonical = (v: unknown): string =>
+export const canonical = (v: unknown): string =>
   JSON.stringify(v, (_, x) =>
     x && typeof x === "object" && !Array.isArray(x)
       ? Object.fromEntries(
@@ -36,7 +36,7 @@ const canonical = (v: unknown): string =>
       : x,
   );
 const unique = (xs: unknown[]) => new Set(xs.map(canonical)).size === xs.length;
-function allowed(path: string) {
+export function allowed(path: string) {
   return (
     registry.some((r) => r.path === path) ||
     /^features\.context_management\.(control|strategy|threshold|fallbackThreshold)$/.test(path) ||
@@ -44,7 +44,7 @@ function allowed(path: string) {
     /^recovery\.(strategy|attempts|trigger|protocol)$/.test(path)
   );
 }
-function set(target: Record<string, unknown>, path: string, value: unknown) {
+export function set(target: Record<string, unknown>, path: string, value: unknown) {
   const parts = path.split(".");
   for (const key of parts.slice(0, -1)) {
     const obj = (target[key] ??= {});

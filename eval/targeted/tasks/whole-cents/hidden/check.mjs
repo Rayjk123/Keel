@@ -1,0 +1,12 @@
+import assert from "node:assert/strict";
+const { createOrder } = await import("/work/orders.mjs");
+const { summary } = await import("/work/report.mjs");
+const a = createOrder("a", [{ price: 0.1, quantity: 3 }]);
+assert.deepEqual(a, { id: "a", count: 1, totalCents: 30 });
+assert.equal(createOrder("b", [{ price: 4.35, quantity: 100 }]).totalCents, 43500);
+assert.equal(createOrder("c", [{ price: 19.99, quantity: 3 }, { price: 1.15, quantity: 1 }]).totalCents, 6112);
+assert.equal(createOrder("d", []).totalCents, 0);
+assert.equal(summary([a, createOrder("b", [{ price: 4.35, quantity: 100 }])]), "2 orders, $435.30");
+assert.equal(summary([]), "0 orders, $0.00");
+assert.equal(summary([createOrder("e", [{ price: 0.05, quantity: 1 }])]), "1 orders, $0.05");
+console.log("checks passed " + process.argv[2]);

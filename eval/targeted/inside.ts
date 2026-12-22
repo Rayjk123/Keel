@@ -1,0 +1,99 @@
+// Runs inside the container: one Keel run on one task, with every model request passed out over stdout.
+import { createInterface } from "node:readline";
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { execute } from "../../agent.ts";
+import { configure } from "../../config.ts";
+import { adapterFor } from "../../features/native-tools.ts";
+import { parseFeatures } from "../../features/index.ts";
+
+type Answer = { type: "response"; id: number; status: number; contentType: string; body: string; error?: string };
+const WORK = "/work";
+const TRACE = "/tmp/trace";
+const send = (message: object) => process.stdout.write(JSON.stringify(message) + "\n");
+const lines = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
+const job = JSON.parse((await lines.next()).value);
+const waiting = new Map<number, (answer: Answer) => void>();
+void (async () => {
+  for await (const line of { [Symbol.asyncIterator]: () => lines }) {
+    const answer = JSON.parse(line) as Answer;
+    waiting.get(answer.id)?.(answer);
+    waiting.delete(answer.id);
+  }
+})();
+
+let count = 0;
+globalThis.fetch = (url, init) =>
+  new Promise((resolve, reject) => {
+    const id = ++count;
+    const signal = init?.signal;
+    const cancel = () => {
+      waiting.delete(id);
+      send({ type: "cancel", id });
+      reject(signal!.reason);
+    };
+    if (signal?.aborted) return reject(signal.reason);
+    signal?.addEventListener("abort", cancel, { once: true });
+    waiting.set(id, (answer) => {
+      signal?.removeEventListener("abort", cancel);
+      if (answer.error) reject(Error(answer.error));
+      else resolve(new Response(answer.body, { status: answer.status, headers: { "content-type": answer.contentType } }));
+    });
+    send({ type: "request", id, path: new URL(String(url)).pathname, body: String(init?.body) });
+  });
+
+function collect(root: string, limit: number) {
+  const files: Record<string, string> = {};
+  const skipped: string[] = [];
+  let bytes = 0;
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      const name = path.slice(root.length + 1);
+      if (["__pycache__", "node_modules", ".git"].includes(entry.name)) continue;
+      if (entry.isDirectory()) walk(path);
+      else if (!entry.isFile()) skipped.push(name);
+      else {
+        const body = readFileSync(path);
+        bytes += body.length;
+        if (bytes > limit) skipped.push(name);
+        else files[name] = body.toString("base64");
+      }
+    }
+  };
+  walk(root);
+  return { files, skipped };
+}
+
+for (const [name, body] of Object.entries(job.files as Record<string, string>)) {
+  mkdirSync(dirname(join(WORK, name)), { recursive: true });
+  writeFileSync(join(WORK, name), Buffer.from(body, "base64"));
+}
+process.chdir(WORK);
+Object.assign(process.env, {
+  MODEL: job.model,
+  BASE_URL: "http://host.invalid/v1",
+  CONTEXT_WINDOW: String(job.contextWindow),
+  IDLE_TIMEOUT_MS: String(job.limits.milliseconds + 60_000),
+  TRACE: "metrics",
+  TRACE_DIR: TRACE,
+  TASK_ID: job.task,
+  EXPERIMENT_ID: job.experiment,
+  TRACE_PROVIDER: job.provider,
+});
+mkdirSync(TRACE, { recursive: true });
+const settings = configure([], {}, job.profile);
+const features = parseFeatures(settings.features);
+const adapter = adapterFor(features, job.model, settings.options.textReplies);
+const result = await execute(adapter, job.prompt, job.limits.requests, features, {
+  ...settings.options,
+  limits: job.limits,
+});
+const work = collect(WORK, 4_000_000);
+await new Promise<void>((done) =>
+  process.stdout.write(
+    JSON.stringify({ type: "result", ...result, ...work, trace: collect(TRACE, 8_000_000).files }) + "\n",
+    () => done(),
+  ),
+);
+process.exit(0);

@@ -1,0 +1,16 @@
+import assert from "node:assert/strict";
+const { run } = await import("/work/cli.mjs");
+const { list } = await import("/work/store.mjs");
+assert.equal(run(["add", "buy milk", "Home", "shop"]), "added 1");
+assert.equal(run(["add", "send report", "work"]), "added 2");
+assert.equal(run(["add", "homework", "school"]), "added 3");
+assert.equal(run(["list"]), "1 buy milk\n2 send report\n3 homework");
+assert.equal(run(["list", "--tag", "home"]), "1 buy milk");
+assert.equal(run(["list", "--tag", "WORK"]), "2 send report");
+assert.equal(run(["list", "--tag", "wor"]), "no notes");
+assert.equal(run(["list", "--tag"]), "missing tag name");
+assert.equal(list().length, 3);
+assert.deepEqual(list("SHOP").map((n) => n.id), [1]);
+assert.deepEqual(list("home")[0].tags, ["Home", "shop"]);
+assert.equal(run(["nope"]), "unknown command");
+console.log("checks passed " + process.argv[2]);
