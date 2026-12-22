@@ -40,8 +40,11 @@ def pin(value: str) -> Path:
     pinned = CACHE / hashlib.sha256(data).hexdigest() / path.name
     if not pinned.exists() or pinned.read_bytes() != data:
         pinned.parent.mkdir(parents=True, exist_ok=True)
+        pinned.parent.chmod(0o700)
         partial = pinned.with_name(f"{uuid.uuid4().hex}.partial")
+        partial.touch(mode=0o600)
         partial.write_bytes(data)
+        partial.chmod(path.stat().st_mode & 0o777)
         partial.replace(pinned)
     return pinned
 
@@ -82,8 +85,13 @@ def profile_label(spec: str = "") -> str:
     if path is None:
         return ""
     name = re.sub(r"[^a-z0-9.]+", "-", path.stem.lower()).strip("-")
-    own, chosen = parse("", {"profile": True}), parse(spec, {"profile": True})
+    listed = json.loads(path.read_text()).get("features") or {}
+    own = {n: v.get("control") != "off" if isinstance(v, dict) else v for n, v in listed.items()}
+    chosen = parse(spec, {"profile": True})
     extra = [f"{'with' if chosen.get(n) else 'without'}-{n.replace('_', '-')}" for n in sorted({*own, *chosen} - {*NAMES}) if bool(own.get(n)) != bool(chosen.get(n))]
+    extra += [f"{word}-{os.environ[key]}" for word, key in (("steps", "KEEL_MAX_STEPS"), ("window", "KEEL_CONTEXT_WINDOW")) if os.environ.get(key)]
+    if os.environ.get("KEEL_BASE_URL"):
+        extra.append("server-" + hashlib.sha256(os.environ["KEEL_BASE_URL"].encode()).hexdigest()[:6])
     return "-".join([*extra, "profile", name, hashlib.sha256(path.read_bytes()).hexdigest()[:8]])
 
 

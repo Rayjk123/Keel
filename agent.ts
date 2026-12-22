@@ -21,6 +21,14 @@ export async function execute(
   // Embedders may supply a built-in adapter without setting its matching CLI switch.
   if (adapter.loop === textLoop || adapter.loop === nativeLoop)
     features = { ...features, native_tools: adapter.loop === nativeLoop };
+  if (adapter.connection || adapter.maxOutputTokens)
+    options = {
+      ...options,
+      connection: options.connection ?? adapter.connection,
+      maxOutputTokens: options.maxOutputTokens ?? adapter.maxOutputTokens,
+    };
+  if (options.connection === "claude-code" && !options.replay && "CLAUDE_CODE_OAUTH_TOKEN" in process.env)
+    throw Error("unset CLAUDE_CODE_OAUTH_TOKEN first, so commands can't see it. This connection uses claude auth login");
   if (options.connection || options.maxOutputTokens)
     adapter = {
       ...adapter,

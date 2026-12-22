@@ -8,6 +8,7 @@ import type { Options } from "./config.ts";
 
 export class Halt extends Error {
   reason: string;
+  usage?: WireReply["usage"];
   constructor(reason: string, message = reason.replaceAll("_", " ")) {
     super(message);
     this.reason = reason;
@@ -26,6 +27,7 @@ type Entry =
       kind: "fault";
       status?: number;
       retryAfter?: string;
+      reply?: WireReply;
       fault?: "disconnect" | "broken_stream" | "malformed" | "timeout";
     }
   | { kind: "tool"; name: string; args: unknown; output: string; error?: boolean; submitted?: boolean };
@@ -125,6 +127,7 @@ export class Tape {
   response(purpose: string): Response {
     const e = this.next();
     if (e.kind === "fault") {
+      if (e.reply) return Response.json(e.reply);
       if (e.fault === "disconnect") throw new TypeError("injected disconnect");
       if (e.fault === "timeout") throw new DOMException("injected timeout", "TimeoutError");
       if (e.fault === "broken_stream")
@@ -149,9 +152,11 @@ export class Tape {
     });
     this.add({ kind: "model", purpose, reply: { choices, usage: reply.usage } });
   }
-  fault(status: number) {
+  fault(status: number, reply?: WireReply) {
     this.add(
-      status >= 400 && status < 600 ? { kind: "fault", status } : { kind: "fault", fault: "disconnect" },
+      status >= 400 && status < 600
+        ? { kind: "fault", status, ...(reply ? { reply } : {}) }
+        : { kind: "fault", fault: "disconnect" },
     );
   }
   async tool(call: ToolCallPart, execute: () => Promise<Part>): Promise<Part> {

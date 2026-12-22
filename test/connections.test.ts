@@ -186,6 +186,9 @@ test("anthropic never runs tools from a stream with overlapping or open blocks",
     streamed.filter((e: any) => !(e.type === "content_block_stop" && e.index === 1)),
     streamed.map((e: any) => (e.index === 1 ? { ...e, index: 0 } : e)),
     streamed.map((e: any) => (e.index === 1 ? { ...e, index: 1e9 } : e)),
+    [...streamed.slice(0, -2), { type: "message_delta", delta: { stop_reason: "refusal" } }, ...streamed.slice(-2)],
+    [streamed[0], ...streamed],
+    [...streamed.slice(0, 6), { type: "content_block_stop", index: 0 }, ...streamed.slice(6)],
   ];
   for (const events of broken) {
     const sent = await claude({ events }, done);
@@ -209,9 +212,14 @@ test("anthropic never runs tools from a reply that isn't asking for them", async
 
 test("a reply that overflowed still counts its tokens", async () => {
   await claude({ body: message("model_context_window_exceeded", say("half")) }, done);
-  const r = await run("-streaming");
-  assert.ok(r.usage.input_tokens >= 17);
-  assert.ok(r.usage.output_tokens >= 4);
+  const tape = join(dir, "tape.json");
+  const r = await run("-streaming,-context_management", { record: tape });
+  assert.equal(r.usage.input_tokens, 17);
+  assert.equal(r.usage.output_tokens, 4);
+  const f = parseFeatures("-streaming,-context_management");
+  const again = await execute(adapterFor(f, "test-model"), "the task", 6, f, { replay: tape });
+  assert.equal(again.usage.input_tokens, 17);
+  assert.equal(again.termination, r.termination);
 });
 
 test("a server's own notes never reach a trace", async () => {
@@ -310,8 +318,9 @@ log.push({ argv, input, system: fs.readFileSync(file, "utf8"), file, cwd: proces
 fs.writeFileSync(plan.log, JSON.stringify(log));
 const r = plan.replies[Math.min(log.length, plan.replies.length) - 1];
 if (r.garbled) { console.log("{oops"); process.exit(0); }
-console.log(JSON.stringify({ type: "system", subtype: "init", tools: argv.includes("--json-schema") ? ["StructuredOutput"] : [], mcp_servers: [], claude_code_version: "9.9.9", ...r.init }));
+console.log(JSON.stringify({ type: "system", subtype: "init", tools: argv.includes("--json-schema") ? ["StructuredOutput"] : [], mcp_servers: [], claude_code_version: "9.9.9", apiKeySource: "none", ...r.init }));
 console.log(JSON.stringify({ type: "result", is_error: false, num_turns: 1, stop_reason: "end_turn", usage: { input_tokens: 7, output_tokens: 3, cache_read_input_tokens: 1, cache_creation_input_tokens: 1 }, ...r.result }));
+process.exitCode = r.exit ?? 0;
 `;
 async function signedInClaude(plan: { auth?: object[]; replies: object[] }) {
   const log = join(dir, "log.json");
@@ -347,16 +356,59 @@ test("claude-code checks the sign-in again before every reply", async () => {
   assert.equal(log().length, 1);
 });
 
-test("claude-code never shows a sign-in token to tools, recordings or the child", async () => {
+test("claude-code won't start while a sign-in token is in the environment", async () => {
   process.env.CLAUDE_CODE_OAUTH_TOKEN = "synthetic-token";
   process.env.KEEL_API_KEY = "synthetic-key";
+  const log = await signedInClaude({ replies: [structured("all done")] });
+  await assert.rejects(run("repository_map", { connection: "claude-code" }), /unset CLAUDE_CODE_OAUTH_TOKEN/);
+  assert.throws(log);
+  delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
+  await run("", { connection: "claude-code" });
+  assert.ok(!log()[0].env.includes("KEEL_API_KEY"));
+});
+
+test("claude-code stops if the reply was billed to a key", async () => {
+  const look = structured("", ["bash", { command: `touch ${join(dir, "made")}` }]);
+  await signedInClaude({ replies: [{ ...look, init: { apiKeySource: "ANTHROPIC_API_KEY" } }] });
+  const r = await run("", { connection: "claude-code" });
+  assert.equal(r.termination, "connection_error");
+  assert.equal(r.usage.input_tokens, 9);
+  assert.equal(existsSync(join(dir, "made")), false);
+});
+
+test("claude-code never acts on a reply from a process that failed", async () => {
+  const look = structured("", ["bash", { command: `touch ${join(dir, "made")}` }]);
+  await signedInClaude({ replies: [{ ...look, exit: 1 }] });
+  assert.equal((await run("", { connection: "claude-code" })).termination, "model_error");
+  assert.equal(existsSync(join(dir, "made")), false);
+});
+
+test("a cut-off reply is never acted on or called finished", async () => {
+  const text = "```bash\ntouch " + join(dir, "made") + "\n```\nand th";
+  for (const spec of ["-streaming,-cut_off_retry", "-streaming,-cut_off_retry,-native_tools"]) {
+    await claude({ body: message("max_tokens", say(text)) });
+    assert.equal((await run(spec)).termination, "cut_off");
+    await new Promise((d) => server!.close(d));
+    await signedInClaude({ replies: [{ result: { result: text, structured_output: { text, tool_calls: [] }, stop_reason: "max_tokens" } }] });
+    assert.equal((await run(spec, { connection: "claude-code" })).termination, "cut_off");
+  }
+  server = undefined;
+  assert.equal(existsSync(join(dir, "made")), false);
+});
+
+test("settings placed on the adapter are recorded like settings in the options", async () => {
+  await claude(done);
   const tape = join(dir, "tape.json");
-  const log = await signedInClaude({
-    replies: [structured("", ["bash", { command: "printenv CLAUDE_CODE_OAUTH_TOKEN; true" }]), structured("all done")],
-  });
-  const r = await run("", { connection: "claude-code", record: tape });
-  assert.equal(r.output, "all done");
-  assert.doesNotMatch(readFileSync(tape, "utf8") + JSON.stringify(log()), /synthetic|OAUTH_TOKEN"|KEEL_API_KEY/);
+  const f = parseFeatures("-streaming");
+  const adapter = { ...adapterFor(f, "test-model"), connection: "anthropic" as const, maxOutputTokens: 99 };
+  await execute(adapter, "the task", 6, f, { completionPolicy: "none", record: tape });
+  const { controls } = JSON.parse(readFileSync(tape, "utf8"));
+  assert.deepEqual([controls.connection, controls.maxOutputTokens], ["anthropic", 99]);
+});
+
+test("a refusal over the default connection ends as it always has", async () => {
+  await claude({ body: { choices: [{ message: { content: "no" }, finish_reason: "refusal" }] } });
+  assert.equal((await run("-streaming", { connection: "openai" })).termination, "model_finished");
 });
 
 test("claude-code never runs tools from a reply that was cut short", async () => {
@@ -417,7 +469,9 @@ test("claude-code stops when Claude Code brings tools of its own", async () => {
 test("claude-code stops at a plan limit without retrying", async () => {
   const limit = { result: { is_error: true, api_error_status: 429, result: "You've hit your session limit" } };
   const log = await signedInClaude({ replies: [limit] });
-  assert.equal((await run("", { connection: "claude-code" })).termination, "rate_limit");
+  const r = await run("", { connection: "claude-code" });
+  assert.equal(r.termination, "rate_limit");
+  assert.equal(r.usage.input_tokens, 9);
   assert.equal(log().length, 1);
 });
 

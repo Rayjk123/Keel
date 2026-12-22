@@ -153,6 +153,15 @@ export const overflowed = (usage?: Usage): WireReply => ({
   usage: usageOf(usage),
 });
 
+export function withUsage<T>(usage: Usage | undefined, read: () => T): T {
+  try {
+    return read();
+  } catch (error) {
+    if (error instanceof Halt) error.usage = usageOf(usage);
+    throw error;
+  }
+}
+
 function toKeel(reply: Reply, note: Call["note"]): WireReply {
   const dropped = reply.input_transformations?.length ?? 0;
   if (dropped) note({ reasoning_blocks_dropped: dropped });
@@ -210,16 +219,19 @@ async function readStream(res: Response, { alive, note }: Call): Promise<WireRep
   const open = new Set<number>();
   let failure: Failure | undefined;
   let done = false;
+  let started = false;
   const take = (line: string) => {
     if (done || !line.startsWith("data:")) return;
     const event = JSON.parse(line.slice(5)) as StreamEvent;
     const index = event.index ?? 0;
     reply.input_transformations = event.input_transformations ?? reply.input_transformations;
     if (event.type === "message_start") {
+      if (started) throw new Error("the stream started twice");
+      started = true;
       reply.usage = { ...event.message?.usage };
       reply.input_transformations = event.message?.input_transformations ?? reply.input_transformations;
     } else if (event.type === "content_block_start" && event.content_block) {
-      if (index !== reply.content.length || index > 1023) throw new Error("the stream sent blocks out of order");
+      if (reply.stop_reason || index !== reply.content.length || index > 1023) throw new Error("the stream sent blocks out of order");
       reply.content.push({ ...event.content_block });
       open.add(index);
     } else if (event.type === "content_block_delta" && event.delta) {
@@ -230,9 +242,12 @@ async function readStream(res: Response, { alive, note }: Call): Promise<WireRep
       if (event.delta.type === "input_json_delta")
         json.set(index, (json.get(index) ?? "") + String(event.delta.partial_json ?? ""));
     } else if (event.type === "content_block_stop") {
-      open.delete(index);
+      if (!open.delete(index)) throw new Error("the stream closed a block that isn't open");
     } else if (event.type === "message_delta") {
-      reply.stop_reason = (event.delta?.stop_reason as string | undefined) ?? reply.stop_reason;
+      const reason = event.delta?.stop_reason as string | undefined;
+      if (reason && reply.stop_reason && reason !== reply.stop_reason)
+        throw new Error("the stream gave two stop reasons");
+      reply.stop_reason = reason ?? reply.stop_reason;
       reply.stop_details = (event.delta?.stop_details as Reply["stop_details"]) ?? reply.stop_details;
       reply.usage = { ...reply.usage, ...event.usage };
     } else if (event.type === "error") failure = event.error ?? {};
@@ -251,7 +266,7 @@ async function readStream(res: Response, { alive, note }: Call): Promise<WireRep
   if (failure) return failed(failure);
   if (!done || !reply.stop_reason || open.size) throw new Error("the stream ended before the reply was finished");
   for (const [index, raw] of json) if (raw) reply.content[index].input = raw;
-  return toKeel(reply, note);
+  return withUsage(reply.usage, () => toKeel(reply, note));
 }
 
 export const anthropic: Connection = {
@@ -278,6 +293,6 @@ export const anthropic: Connection = {
   async read(res, call) {
     if (res.headers.get("content-type")?.includes("text/event-stream")) return readStream(res, call);
     const body = (await res.json()) as Reply & { type?: string; error?: Failure };
-    return body.type === "error" ? failed(body.error) : toKeel(body, call.note);
+    return body.type === "error" ? failed(body.error) : withUsage(body.usage, () => toKeel(body, call.note));
   },
 };

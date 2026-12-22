@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { finishOf, overflowed, usageOf } from "./anthropic.ts";
+import { finishOf, overflowed, usageOf, withUsage } from "./anthropic.ts";
 import type { Call, Connection, Wire } from "./connections.ts";
 import { readReply, type WireReply } from "./features/streaming.ts";
 import { command } from "./subprocess.ts";
@@ -21,6 +21,7 @@ type Result = {
 };
 
 const PASSED = /^(?:PATH|HOME|USER|LOGNAME|SHELL|TMPDIR|LANG|LC_\w+|TERM|CLAUDE_CONFIG_DIR|XDG_\w+|NODE_EXTRA_CA_CERTS|SSL_CERT_\w+|(?:https?|no)_proxy)$/i;
+const PLAN_SOURCES: unknown[] = ["none", "oauth"];
 const REPLY_TOOL = "StructuredOutput";
 const TIMEOUT_MS = 30 * 60_000;
 const ISOLATED = [
@@ -90,9 +91,8 @@ const schemaFor = (tools: NonNullable<Wire["tools"]>) => ({
   },
 });
 
-function toKeel(lines: Line[], structured: boolean, note: Call["note"]): WireReply {
+function toKeel(lines: Line[], result: Result, structured: boolean, note: Call["note"]): WireReply {
   const init = lines.find((l) => l.type === "system" && l.subtype === "init");
-  const result = lines.filter((l) => l.type === "result").at(-1) as Result;
   if (result.is_error) {
     const text = String(result.result ?? "unknown error");
     const status = result.api_error_status;
@@ -102,12 +102,14 @@ function toKeel(lines: Line[], structured: boolean, note: Call["note"]): WireRep
   const tools = (init?.tools ?? []) as string[];
   if (!init || tools.some((t) => t !== REPLY_TOOL) || (init.mcp_servers as unknown[] | undefined)?.length)
     throw new Halt("connection_error", "Claude Code loaded tools of its own: " + tools.join(", "));
+  if (!PLAN_SOURCES.includes(init.apiKeySource))
+    throw new Halt("connection_error", "Claude Code used an API key instead of your plan. Run: claude auth login");
+  const version = String(init.claude_code_version);
   note({
-    claude_code: init.claude_code_version,
-    key_source: init.apiKeySource,
+    claude_code: /^\d+(?:\.\d+){1,3}$/.test(version) ? version : "unknown",
     history: "one JSON user message",
     adds: ["agent identity line", "environment note", ...(structured ? ["structured reply tool"] : [])],
-    turns: result.num_turns,
+    turns: Number(result.num_turns) || 0,
   });
   if (result.stop_reason === "model_context_window_exceeded") return overflowed(result.usage);
   const reply = result.structured_output;
@@ -154,7 +156,6 @@ function linesOf(stdout: string): Line[] {
 
 export const claudeCode: Connection = {
   async send({ wire, effort, signal, alive, note }: Call) {
-    delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
     await checkSignIn(signal);
     const tools = wire.tools?.length ? wire.tools : undefined;
     const system = wire.messages.flatMap((m) => (m.role === "system" && m.content ? [m.content] : []));
@@ -184,7 +185,10 @@ export const claudeCode: Connection = {
       );
       if (out.error) throw out.error;
       const lines = linesOf(out.stdout);
-      if (lines.some((l) => l.type === "result")) return Response.json(toKeel(lines, !!tools, note));
+      const results = lines.filter((l) => l.type === "result") as Result[];
+      const [result] = results;
+      if (results.length === 1 && (out.status === 0 || result.is_error))
+        return Response.json(withUsage(result.usage, () => toKeel(lines, result, !!tools, note)));
       const message = "claude failed: " + (out.stderr || out.stdout).trim().slice(-500);
       return Response.json({ error: { code: 400, message } });
     } finally {

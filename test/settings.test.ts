@@ -161,7 +161,10 @@ test("experiments can sweep the prompt and tool set", () => {
     tasks: ["lookup"],
     repetitions: 1,
     seed: 1,
-    sweep: { "tools.native": ["all", "bash"], systemPrompt: ["default", "shared", { text: "Mine." }] },
+    sweep: { "tools.native": ["all", "bash"], systemPrompt: ["default", { text: "Mine." }] },
   });
-  assert.equal(plan.conditions.length, 6);
+  assert.equal(plan.conditions.length, 4);
+  const base = { completionPolicy: "none" as const };
+  const same = { base, models: ["scripted"], tasks: ["lookup"], repetitions: 1, seed: 1 };
+  assert.throws(() => design({ ...same, sweep: { systemPrompt: ["default", "shared"] } }), /same prompt/);
 });

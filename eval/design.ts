@@ -145,6 +145,8 @@ export function design(input: unknown, cases?: ReadonlyMap<string, unknown>) {
         throw Error("Lab requires native tools, budgets and no command execution");
       return { levels, profile: p };
     });
+  if (d.sweep.systemPrompt?.includes("default") && d.sweep.systemPrompt.includes("shared"))
+    throw Error("default and shared are the same prompt with native tools");
   if (!unique(conditions.map((x) => x.profile))) throw Error("Duplicate conditions");
   let seed = d.seed;
   const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;

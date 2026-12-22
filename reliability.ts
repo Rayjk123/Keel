@@ -24,7 +24,7 @@ export function failureClass(reason: string) {
   if (reason === "model_error" || reason === "connection_error" || reason === "provider_timeout" || reason === "rate_limit") return "provider";
   if (reason === "loop_detected" || reason === "no_progress" || reason === "no_command")
     return "agent_behavior";
-  if (reason === "context_exhausted" || reason === "invalid_reply") return "protocol";
+  if (reason === "context_exhausted" || reason === "invalid_reply" || reason === "cut_off") return "protocol";
   if (reason.endsWith("_limit") || reason === "usage_missing") return "budget";
   if (reason === "cancelled") return "cancelled";
   if (reason === "replay_mismatch" || reason === "checkpoint_error") return "harness";

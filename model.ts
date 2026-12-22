@@ -137,6 +137,7 @@ export async function chat(
     });
   }
   const run = session(usage);
+  const claude = (run?.options.connection ?? adapter.connection ?? "openai") !== "openai";
   if (purpose === "agent" && run?.control.enabled)
     rec?.event("capability.advertised", {
       tools: run.control.schemas().map((t) => t.name),
@@ -227,6 +228,7 @@ export async function chat(
       else last = `${res.status} ${(await res.text()).slice(0, 2000)}`;
     } catch (e) {
       if (e instanceof Halt) {
+        if (e.usage) count(usage, e.usage, 0);
         if (span) rec!.end(span, { error: true, purpose, category: e.reason });
         throw e;
       }
@@ -296,11 +298,13 @@ export async function chat(
       }
       if(run&&purpose==="agent")run.nextRequestOwner=undefined;
       run?.account(reply.usage?.prompt_tokens, reply.usage?.completion_tokens);
-      if (message.finish === "refusal") throw new Halt("refused", "the model declined the request");
+      if (claude && message.finish === "refusal") throw new Halt("refused", "the model declined the request");
+      if (claude && message.finish === "length" && purpose === "agent" && !features.cut_off_retry)
+        throw new Halt("cut_off", "the reply hit its output limit");
       return message;
     }
     if (reply?.error) {
-      if (adapter.connection && adapter.connection !== "openai" && reply.usage) {
+      if (claude && reply.usage) {
         count(usage, reply.usage, 0);
         run?.account(reply.usage.prompt_tokens, reply.usage.completion_tokens);
       }
@@ -323,7 +327,7 @@ export async function chat(
               : "response",
       });
     run?.check();
-    run?.tape?.fault(status);
+    run?.tape?.fault(status, claude && reply?.error ? { error: reply.error, usage: reply.usage } : undefined);
     console.error(`model request failed (${last.slice(0, 200)}), attempt ${attempt + 1} of ${RETRIES + 1}`);
     if (
       features.context_management &&

@@ -76,6 +76,20 @@ class Profiles(unittest.TestCase):
         self.assertNotIn("planning", features.profile_label())
         self.assertRegex(features.profile_label("-planning"), "^without-planning-profile-")
 
+    def test_labels_name_overridden_limits(self) -> None:
+        self.use({"effort": "low"}, KEEL_MAX_STEPS="20", KEEL_CONTEXT_WINDOW="8192", KEEL_BASE_URL="http://h/v1")
+        self.assertRegex(features.profile_label(), r"^steps-20-window-8192-server-[0-9a-f]{6}-profile-")
+
+    def test_an_override_can_fix_a_clash(self) -> None:
+        self.use({"features": {"native_tools": False}, "tools": {"native": "bash"}}, KEEL_FEATURES="+native_tools")
+        features.profile()
+        self.assertRegex(features.profile_label("+native_tools"), "^profile-")
+
+    def test_the_pinned_copy_keeps_the_file_private(self) -> None:
+        self.use({"systemPrompt": {"text": f"private {os.getpid()}"}})
+        Path(os.environ["KEEL_PROFILE"]).chmod(0o600)
+        self.assertEqual(features.profile_path().stat().st_mode & 0o777, 0o600)
+
     def test_settings_that_clash_are_rejected_before_anything_runs(self) -> None:
         self.use({"tools": {"native": "bash"}}, KEEL_FEATURES="-native_tools")
         with self.assertRaisesRegex(ValueError, "tools.native requires native_tools"):
