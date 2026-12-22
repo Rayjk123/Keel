@@ -124,8 +124,11 @@ export function sandboxProfile(root: string, scratch: string, limits: Limits = {
     for (let dir = path.dirname(file); within(dir, root) && dir !== root; dir = path.dirname(dir)) fixed.add(dir);
   const secret = [...PRIVATE.map(inHome), home()];
   // Moved elsewhere, the project would no longer be covered by the rules above. Its parent folders can be writable too.
+  // Keel runs Git outside the sandbox, so its settings stay closed even where a write permission covers them.
+  const settings = [gitDir, commonDir].filter((d) => d && !within(root, d));
   const pinned = [root, scratch];
-  for (let dir = path.dirname(root); write.some((w) => within(dir, w)) && path.dirname(dir) !== dir; dir = path.dirname(dir)) pinned.push(dir);
+  for (const from of [root, ...settings])
+    for (let dir = path.dirname(from); write.some((w) => within(dir, w)) && path.dirname(dir) !== dir; dir = path.dirname(dir)) pinned.push(dir);
   return `(version 1)
 (allow default)
 (deny file-read-data ${paths(closed)})
@@ -133,6 +136,7 @@ export function sandboxProfile(root: string, scratch: string, limits: Limits = {
 (deny file-write*)
 (allow file-write* ${paths(write)} (subpath "/dev/fd") ${["/dev/null", "/dev/zero", "/dev/tty", "/dev/stdout", "/dev/stderr", "/dev/ptmx"].map((p) => `(literal "${p}")`).join(" ")} (regex #"^/dev/ttys[0-9]+$"))
 (deny file-write* (regex #"${under}\\.[gG][iI][tT](/|$)"))
+${settings.length ? `(deny file-write* ${paths(settings)})` : ""}
 (deny file-read-data (regex #"${below(around)}(${SECRETS})$"))
 (deny file-write* (regex #"${under}(${SECRETS})$"))
 (allow file-read-data (regex #"${below(around)}(node_modules|site-packages)/.*\\.(pem|key)$") (regex #"${below(around)}\\.env\\.(example|sample|template|dist)$"))

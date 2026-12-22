@@ -235,17 +235,40 @@ test("folders with secrets can't be moved away, and a planted repository is repo
   assert.equal(said.length, 1);
   assert.match(said[0], /planted/);
 });
-test("a command can't get at the Git settings by moving the project or a writable folder around it", { skip: !canSandbox() }, () => {
+test("a command can't get at the Git settings by moving folders, or through a permission to write around them", { skip: !canSandbox() }, () => {
   const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "keel-move-")));
+  const git = (at: string, ...args: string[]) => assert.equal(spawnSync("git", ["-C", at, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args]).status, 0);
   try {
-    const project = path.join(base, "w/proj"), scratch = path.join(base, "scratch");
-    fs.mkdirSync(path.join(project, ".git"), { recursive: true });
+    const main = path.join(base, "w/main"), project = path.join(base, "w/proj"), inner = path.join(main, "inner"), scratch = path.join(base, "scratch");
+    fs.mkdirSync(inner, { recursive: true });
     fs.mkdirSync(scratch);
-    const guard = new Guard(project, { write: [path.join(base, "w")] }, process.env, scratch);
-    for (const from of [project, path.join(base, "w")]) {
-      const run = guard.launch(["/bin/sh", "-c", `cd /; mv '${from}' "$TMPDIR/x"`]);
-      assert.notEqual(spawnSync(run.argv[0], run.argv.slice(1), { env: run.env, cwd: project }).status, 0);
-      assert.ok(fs.existsSync(path.join(project, ".git")));
+    git(main, "init", "-q");
+    git(main, "commit", "-q", "--allow-empty", "-m", "x");
+    git(main, "worktree", "add", "-q", path.join(base, "w/tree"));
+    fs.mkdirSync(project);
+    git(project, "init", "-q");
+    const w = path.join(base, "w");
+    for (const [root, write, held, moves] of [
+      [project, [w], project, [project, path.join(w, "PROJ"), w]],
+      [inner, [main], main, [main]],
+      [path.join(base, "w/tree"), [main], main, [main]],
+      [path.join(base, "w/tree"), [w], main, [main, w]],
+    ] as const) {
+      const guard = new Guard(root, { write: [...write] }, process.env, scratch);
+      const sh = (s: string) => {
+        const run = guard.launch(["/bin/sh", "-c", s]);
+        return spawnSync(run.argv[0], run.argv.slice(1), { env: run.env, cwd: root, encoding: "utf8" });
+      };
+      // The same command works on another folder, so what stops it below is the rule.
+      const free = sh(`mkdir free && mv free "$TMPDIR/free" && rmdir "$TMPDIR/free"`);
+      assert.equal(free.status, 0, free.stderr);
+      const config = path.join(held, ".git/config"), before = fs.readFileSync(config, "utf8");
+      for (const s of [`echo X >> '${config}'`, `ln '${config}' "$TMPDIR/link"`, ...moves.map((m) => `cd /; mv '${m}' "$TMPDIR/x"`)]) {
+        const r = sh(s);
+        assert.equal(r.status, 1, s + r.stderr);
+        assert.match(r.stderr, /not permitted/, s);
+        assert.equal(fs.readFileSync(config, "utf8"), before, s);
+      }
     }
   } finally {
     fs.rmSync(base, { recursive: true, force: true });

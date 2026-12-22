@@ -1,7 +1,7 @@
 // The self-improvement loop: what it hands over, what it refuses, and what it leaves alone.
 import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -129,6 +129,36 @@ test("only the files that passed are handed over", async () => {
   const [c] = await go({ id: "one", worker: does("printf 'hello\\n' > a.txt; printf 'x\\n' > n.bat; printf 'y\\r\\n' > w.txt") });
   assert.equal(c.state, "ready", c.reason);
 });
+test("a change that was put back after it passed is noticed, whatever the checks look at", async () => {
+  put({ "b.txt": "b\n", "gone.txt": "g\n" });
+  git("add", ".");
+  git("commit", "-qm", "more");
+  const worker = (late: string) => does("echo hello > a.txt; echo more > b.txt; rm gone.txt", 0, late);
+  for (const [late, file] of [["echo b > b.txt", "b.txt"], ["echo g > gone.txt", "gone.txt"], ["rm b.txt", "b.txt"]]) {
+    const [a] = await go({ id: "one", worker: worker(late) });
+    assert.equal(a.state, "failed", late);
+    assert.equal(a.reason, "these changed after the checks passed: " + file);
+  }
+  const [a] = await go({ id: "one", worker: worker("true") });
+  assert.deepEqual([a.state, a.files], ["ready", ["a.txt", "b.txt", "gone.txt"]]);
+});
+test("on the fresh copy a check's JSON means what it means while it works", async () => {
+  for (const said of [`echo '{"outcome":"pass"}'; exit 1`, `echo '{"outcome":"fine"}'`, "echo '[]'", `echo '{"extra":1}'`]) {
+    const graph = GRAPH(["/bin/sh", "-c", said]);
+    Object.assign(graph.nodes.check, { result: "json" });
+    put({ "improve/checks.json": JSON.stringify(graph) });
+    const [a] = await go({ id: "one", worker: does("echo hello > a.txt") });
+    assert.deepEqual([a.state, a.again.map((c) => c.outcome)], ["failed", ["error"]], said);
+  }
+});
+test("a project can have any name", async () => {
+  for (const name of ["again", "git", "work", "result.json"]) {
+    const other = path.join(dir, "names", name);
+    execFileSync("git", ["clone", "-q", root, other]);
+    const [a] = await go({ cwd: other, worker: does("echo hello > a.txt") });
+    assert.equal(a.state, "ready", name + ": " + a.reason);
+  }
+});
 test("a usage limit keeps its reason, and folders that can't be brought along are named before any work", async () => {
   const [a] = await go({ worker: does("echo x > z; chmod 000 z", 75) });
   assert.equal(a.state, "blocked");
@@ -138,7 +168,7 @@ test("a usage limit keeps its reason, and folders that can't be brought along ar
   git("add", "vend");
   await assert.rejects(go({ worker: ["/usr/bin/false"] }), /vend is partly tracked/);
 });
-test("a check that hands state to the next one does so again", async () => {
+test("a check that hands state to the next one does so again, also when nothing depends on how it ends", async () => {
   const graph = {
     version: 1, entry: "look",
     nodes: {
@@ -147,8 +177,12 @@ test("a check that hands state to the next one does so again", async () => {
       no: { type: "failure" }, done: { type: "success" },
     },
   };
+  const steps = ["look:pass", "check:pass"];
+  put({ "improve/checks.json": JSON.stringify({ ...graph, nodes: { ...graph.nodes, look: { ...graph.nodes.look, advisory: true, on: { pass: "check", fail: "check" } } } }) });
+  const [b] = await go({ id: "one", worker: does("echo hello > a.txt", 0, "", steps) });
+  assert.deepEqual([b.state, b.again.map((c) => c.name)], ["ready", ["check"]], b.reason);
   put({ "improve/checks.json": JSON.stringify(graph) });
-  const [a] = await go({ worker: does("echo hello > a.txt", 0, "", ["look:pass", "check:pass"]) });
+  const [a] = await go({ id: "one", worker: does("echo hello > a.txt", 0, "", steps) });
   assert.deepEqual([a.state, a.again.map((c) => c.outcome)], ["ready", ["pass", "pass"]]);
   assert.equal(spawnSync("pgrep", ["-f", "sleep 86398"], { encoding: "utf8" }).stdout, "");
 });
@@ -232,6 +266,30 @@ test("a branch you already have with that name is left alone", async () => {
   assert.equal(a.branch, "keel/one-2");
   assert.equal(git("rev-parse", "keel/one"), git("rev-parse", "main"));
 });
+test("a branch made with that name while it worked is left alone too, and the change is kept", async () => {
+  const [a] = await go({ worker: does(`git -C '${root}' branch keel/one; echo hello > a.txt`) });
+  assert.equal(git("rev-parse", "keel/one"), git("rev-parse", "main"));
+  assert.deepEqual([a.state, a.branch], ["failed", undefined]);
+  assert.match(a.reason, /could not be handed over/);
+  assert.match(fs.readFileSync(store.file("improve/one-1/change.patch"), "utf8"), /hello/);
+});
+test("stopping it at the moment the branch is made keeps the report with it", async () => {
+  const real = execFileSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" }).trim(), made = path.join(dir, "made");
+  put({ "bin/git": `#!/bin/sh\n'${real}' "$@"; r=$?\ncase "$*" in *update-ref*) touch '${made}'; sleep 1;; esac\nexit $r\n` }, dir);
+  fs.chmodSync(path.join(dir, "bin/git"), 0o755);
+  process.env.PATH = path.join(dir, "bin") + ":" + process.env.PATH;
+  const stop = new AbortController();
+  const timer = setInterval(() => fs.existsSync(made) && stop.abort(new Halt("cancelled")), 20);
+  try {
+    await assert.rejects(go({ count: 2, worker: does("echo hello > a.txt"), signal: stop.signal }));
+  } finally {
+    clearInterval(timer);
+  }
+  assert.ok(stop.signal.aborted);
+  assert.deepEqual(attempts(store).map((a) => [a.id, a.state, a.branch]), [["one", "ready", "keel/one"]]);
+  assert.equal(git("branch", "--list", "keel/*"), "keel/one");
+  clean();
+});
 test("changed checks, models or folders to copy need a new yes, and what you agreed to is what runs", async () => {
   await assert.rejects(improve({ cwd: root }), /not agreed/);
   let text = "";
@@ -261,11 +319,23 @@ test("a copy starts from the commit, without your unfinished edits, other branch
 });
 test("only one loop runs at a time, and a lock from one that died is taken over", async () => {
   fs.mkdirSync(store.file("improve"), { recursive: true });
-  fs.writeFileSync(store.file("improve/lock"), String(process.pid));
+  const live = store.file(`improve/lock-${process.pid}-x`), dead = store.file("improve/lock-999999999-x");
+  fs.writeFileSync(live, "");
   await assert.rejects(go(), /already running/);
-  fs.writeFileSync(store.file("improve/lock"), "999999999");
+  fs.rmSync(live);
+  fs.writeFileSync(dead, "");
   assert.equal((await go({ worker: does("echo hello > a.txt") }))[0].state, "ready");
-  assert.equal(fs.existsSync(store.file("improve/lock")), false);
+  assert.deepEqual(fs.readdirSync(store.file("improve")), ["one-1"]);
+  // Several that start together over a dead one's lock: at most one may work at a time.
+  fs.writeFileSync(dead, "");
+  const log = path.join(dir, "log");
+  fs.writeFileSync(log, "");
+  const script = `import { improve } from ${JSON.stringify(LOOP)};
+    await improve({ cwd: ${JSON.stringify(root)}, id: "two", agree: async () => true, permissions: { trustTests: true }, worker: ${JSON.stringify(does(`echo in >> '${log}'; sleep 0.5; echo out >> '${log}'; echo hello > a.txt`))} }).catch((e) => { if (!/already running/.test(e.message)) throw e; });`;
+  const ends = await Promise.all(Array.from({ length: 5 }, () => new Promise((done) => spawn(process.execPath, ["--input-type=module", "-e", script], { env: process.env, stdio: "ignore" }).on("close", done))));
+  assert.deepEqual(ends, [0, 0, 0, 0, 0]);
+  assert.match(fs.readFileSync(log, "utf8"), /^(in\nout\n)*$/);
+  assert.deepEqual(fs.readdirSync(store.file("improve")).filter((f) => f.startsWith("lock")), []);
 });
 test("stopping it leaves no copy, no branch and the task on the list", async () => {
   const stop = new AbortController();

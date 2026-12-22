@@ -61,6 +61,43 @@ const OUTPUT = 4000;
 const REVIEWER = path.join(import.meta.dirname, "../scripts/review.ts");
 const TIMED_OUT = 124; // How the reviewer says that it ran out of time.
 
+// What a finished check says: its exit code, and its JSON when it was asked for that.
+export function judge(node: CommandNode, r: Output, ms: number): { outcome: string; output: string; state?: Result["state"] } {
+  const said = (outcome: string, output: string, state?: Result["state"]) => ({ outcome, output, state });
+  const text = node.review ? r.stderr.trim().slice(-1500) : [r.stdout, r.stderr].filter(Boolean).join("\n");
+  if (r.error?.code === "ETIMEDOUT" || (node.review && r.status === TIMED_OUT)) return said("timeout", text + "\n[stopped after " + ms + " ms]");
+  if (r.error || r.signal) return said("error", (r.error?.message ?? "stopped by " + r.signal) + "\n" + text);
+  const mapped = node.exits && Object.hasOwn(node.exits, r.status!) ? node.exits[r.status!] : undefined;
+  // Shells use 126 and 127 for a program that could not run, which says nothing about the code.
+  if (!mapped && (r.status === 126 || r.status === 127)) return said("error", text);
+  const outcome = mapped ?? (r.status === 0 ? "pass" : "fail");
+  if (node.review && r.status !== 0) return said("error", text);
+  if (!node.review && node.result !== "json") return said(outcome, text);
+  try {
+    const v = JSON.parse(r.stdout);
+    if (!v || typeof v !== "object" || Array.isArray(v)) throw Error("not an object");
+    const extra = Object.keys(v).find((k) => !["outcome", "state", "feedback"].includes(k));
+    if (extra) throw Error("unknown field " + extra);
+    const claimed = v.outcome ?? outcome;
+    if (!outcomes(node).includes(claimed)) throw Error("undeclared outcome " + JSON.stringify(claimed));
+    if (claimed === "pass" && outcome !== "pass") throw Error("said pass but exited with " + r.status);
+    if (v.feedback !== undefined && typeof v.feedback !== "string") throw Error("feedback must be text");
+    const state = v.state ?? {};
+    if (
+      typeof state !== "object" ||
+      Array.isArray(state) ||
+      Object.keys(state).length > 50 ||
+      !Object.entries(state).every(([k, x]) => named(k) && scalar(x))
+    )
+      throw Error("state needs simple names with text, number, true, false or null values");
+    // Branches and other checks could pass it on to the model.
+    if (node.private && Object.keys(state).length) throw Error("a private check cannot set state");
+    return said(claimed, v.feedback ?? "", state);
+  } catch (e) {
+    return said("error", "invalid JSON result: " + (e as Error).message + "\n" + text);
+  }
+}
+
 export class Verifier {
   graph: Graph;
   hash: string;
@@ -241,7 +278,8 @@ export class Verifier {
     const after = this.look(now);
     if (after.revision !== before.revision)
       console.error(`verify ${name}: changed ${changedFiles(files, now).slice(0, 5).join(", ")}`);
-    const report = (outcome: string, output: string, state?: Result["state"]): Result => ({
+    const { outcome, output, state } = judge(node, r, ms);
+    return {
       outcome,
       revision: before.revision,
       after: after.revision,
@@ -251,39 +289,7 @@ export class Verifier {
       output: node.private ? "" : clip(output.trim(), OUTPUT),
       state,
       usage,
-    });
-    const text = node.review ? r.stderr.trim().slice(-1500) : [r.stdout, r.stderr].filter(Boolean).join("\n");
-    if (r.error?.code === "ETIMEDOUT" || (node.review && r.status === TIMED_OUT)) return report("timeout", text + "\n[stopped after " + ms + " ms]");
-    if (r.error || r.signal) return report("error", (r.error?.message ?? "stopped by " + r.signal) + "\n" + text);
-    const mapped = node.exits && Object.hasOwn(node.exits, r.status!) ? node.exits[r.status!] : undefined;
-    // Shells use 126 and 127 for a program that could not run, which says nothing about the code.
-    if (!mapped && (r.status === 126 || r.status === 127)) return report("error", text);
-    const outcome = mapped ?? (r.status === 0 ? "pass" : "fail");
-    if (node.review && r.status !== 0) return report("error", text);
-    if (!node.review && node.result !== "json") return report(outcome, text);
-    try {
-      const v = JSON.parse(r.stdout);
-      if (!v || typeof v !== "object" || Array.isArray(v)) throw Error("not an object");
-      const extra = Object.keys(v).find((k) => !["outcome", "state", "feedback"].includes(k));
-      if (extra) throw Error("unknown field " + extra);
-      const said = v.outcome ?? outcome;
-      if (!outcomes(node).includes(said)) throw Error("undeclared outcome " + JSON.stringify(said));
-      if (said === "pass" && outcome !== "pass") throw Error("said pass but exited with " + r.status);
-      if (v.feedback !== undefined && typeof v.feedback !== "string") throw Error("feedback must be text");
-      const state = v.state ?? {};
-      if (
-        typeof state !== "object" ||
-        Array.isArray(state) ||
-        Object.keys(state).length > 50 ||
-        !Object.entries(state).every(([k, x]) => named(k) && scalar(x))
-      )
-        throw Error("state needs simple names with text, number, true, false or null values");
-      // Branches and other checks could pass it on to the model.
-      if (node.private && Object.keys(state).length) throw Error("a private check cannot set state");
-      return report(said, v.feedback ?? "", state);
-    } catch (e) {
-      return report("error", "invalid JSON result: " + (e as Error).message + "\n" + text);
-    }
+    };
   }
 
   // In a conversation the change can come from earlier messages too, and "go on" says nothing by itself.

@@ -2,14 +2,15 @@
 // Keel itself only ever does one task, through scripts/work.ts. The list, the branches and your decisions are handled here.
 // It never merges, pushes or touches the files you have open. Whether a change is kept is always your decision.
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import { pathToFileURL } from "node:url";
 import { profile, type Profile } from "../config.ts";
-import { parseGraph, type CommandNode, type Graph } from "../features/verification-graph.ts";
+import { glob, parseGraph, type CommandNode, type Graph } from "../features/verification-graph.ts";
+import { judge } from "../features/verifier.ts";
 import { discard } from "../features/workspace.ts";
 import { filesNow, PLEASE_RETRY, type Work } from "../scripts/work.ts";
 import { command } from "../subprocess.ts";
@@ -155,27 +156,32 @@ export function next(tasks: Task[], past: Attempt[], skip: Set<string> = new Set
     .sort((a, b) => blocked(a) - blocked(b))[0];
 }
 
-// Only one loop at a time, so two never take the same task.
+// Only one loop at a time, so two never take the same task. Each makes its own file before it looks for others,
+// so of two that start together at least one sees the other, and nothing but a dead loop's file is ever removed.
 function lock(store: Store) {
-  const file = path.join(runs(store), "lock");
-  fs.mkdirSync(runs(store), { recursive: true, mode: 0o700 });
-  for (let tries = 0; ; tries++) {
-    try {
-      fs.writeFileSync(file, String(process.pid), { flag: "wx", mode: 0o600 });
-      return () => fs.rmSync(file, { force: true });
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "EEXIST" || tries) throw e;
-      const pid = Number(fs.readFileSync(file, "utf8"));
-      let alive = pid > 0;
+  const folder = runs(store);
+  fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
+  const own = `lock-${process.pid}-${randomUUID()}`;
+  const release = () => fs.rmSync(path.join(folder, own), { force: true });
+  fs.writeFileSync(path.join(folder, own), "", { flag: "wx", mode: 0o600 });
+  try {
+    for (const name of fs.readdirSync(folder)) {
+      const pid = Number(/^lock-(\d+)-/.exec(name)?.[1]);
+      if (!pid || name === own) continue;
+      let alive = true;
       try {
-        if (alive) process.kill(pid, 0);
+        process.kill(pid, 0);
       } catch (e) {
         alive = (e as NodeJS.ErrnoException).code === "EPERM";
       }
       if (alive) throw Error(`the loop is already running here (process ${pid})`);
-      fs.rmSync(file, { force: true });
+      fs.rmSync(path.join(folder, name), { force: true });
     }
+  } catch (e) {
+    release();
+    throw e;
   }
+  return release;
 }
 
 // A repository of its own with only the history up to the starting commit. Other branches could hold earlier tries.
@@ -207,7 +213,8 @@ export function checksIn(traces: string): Check[] {
 }
 
 // Runs the checks that passed once more, on a fresh copy of the commit. It catches work that needs a file Git ignores.
-async function confirm(dir: string, graph: Graph, passed: string[], input: object, permissions: Permissions, signal?: AbortSignal): Promise<Check[]> {
+// Checks that only hand something to later ones run too, but nothing depends on how they end.
+async function confirm(dir: string, graph: Graph, ran: string[], passed: Set<string>, input: object, permissions: Permissions, signal?: AbortSignal): Promise<Check[]> {
   const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "keel-again-")));
   const scratch = path.join(temp, "scratch");
   fs.mkdirSync(scratch);
@@ -217,24 +224,19 @@ async function confirm(dir: string, graph: Graph, passed: string[], input: objec
   try {
     guard = new TrackingGuard(dir, permissions, Object.fromEntries(Object.entries(process.env).filter(([k]) => !KEEL_ENV.includes(k))), scratch);
     guard.groups = path.join(temp, "groups");
-    for (const name of passed) {
+    for (const name of ran) {
       const node = graph.nodes[name] as CommandNode;
-      if (!node.argv || node.advisory) continue;
+      if (!node.argv || (node.result !== "json" && (node.advisory || !passed.has(name)))) continue;
       const refused = await guard.checks(node.argv, signal);
       if (refused) throw Error(refused);
       const run = guard.launch(node.argv);
       const began = performance.now();
       const r = await command(run.argv, (node.seconds ?? 300) * 1000, signal, JSON.stringify({ node: name, ...input, state }) + "\n", { env: { ...run.env, ...node.env }, cwd: path.join(dir, node.cwd ?? "") });
-      let outcome = r.error?.code === "ETIMEDOUT" ? "timeout" : r.error || r.signal ? "error" : (node.exits?.[r.status!] ?? (r.status === 0 ? "pass" : "fail"));
-      if (node.result === "json" && !r.error && !r.signal)
-        try {
-          const said = JSON.parse(r.stdout);
-          outcome = said.outcome ?? outcome;
-          Object.assign(state, said.state);
-        } catch {
-          outcome = "error";
-        }
-      found.push({ name, outcome, seconds: Math.round((performance.now() - began) / 1000), output: node.private || outcome === "pass" ? "" : (r.error?.message ?? "") + (r.stdout + r.stderr).trim().slice(-4000) });
+      const ms = Math.round(performance.now() - began);
+      const { outcome, output, state: said } = judge(node, r, ms);
+      Object.assign(state, said);
+      if (!passed.has(name) || node.advisory) continue;
+      found.push({ name, outcome, seconds: Math.round(ms / 1000), output: node.private || outcome === "pass" ? "" : output.trim().slice(-4000) });
       if (outcome !== "pass") break;
     }
     return found;
@@ -303,6 +305,7 @@ export async function improve(o: Options = {}): Promise<Attempt[]> {
     }
     const tried = new Set<string>();
     while (done.length < (o.count ?? 1)) {
+      o.signal?.throwIfAborted();
       const past = attempts(store);
       const task = o.id ? plan.tasks.find((t) => t.id === o.id && !tried.has(t.id)) : next(plan.tasks, past, tried);
       if (!task) break;
@@ -343,7 +346,8 @@ async function attempt(task: Task, base: string, plan: Plan, root: string, store
   };
   const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "keel-improve-")));
   try {
-    const dir = path.join(temp, path.basename(root));
+    const dir = path.join(temp, "work", path.basename(root));
+    fs.mkdirSync(path.dirname(dir));
     await copyOf(root, base, dir, plan.copy, o.signal);
     // Git's own files from before the worker started. What it leaves in the copy's .git is never used.
     const mine = path.join(temp, "git");
@@ -417,8 +421,10 @@ async function attempt(task: Task, base: string, plan: Plan, root: string, store
       const back = process.cwd();
       process.chdir(dir);
       const files = await filesNow(graph, o.signal).finally(() => process.chdir(back));
-      const mixed = list(await own(["diff", "--name-only", "--no-renames", "--ignore-submodules=all", "-z"])).filter((f) => a.files.includes(f));
-      const differs = [...new Set([...a.files.filter((f) => files.get(f) !== passed![f]), ...mixed])];
+      const mixed = list(await own(["diff", "--name-only", "--no-renames", "--ignore-submodules=all", "-z"])).filter((f) => a.files.includes(f) || !graph.ignore.some((g) => glob(f, g)));
+      // Also what was put back, which is no longer a change. New files that no check saw are left out above.
+      const all = [...Object.keys(passed!), ...[...files.keys()].filter((f) => old.has(f)), ...a.files];
+      const differs = [...new Set([...all.filter((f) => files.get(f) !== passed![f]), ...mixed])];
       if (differs.length) return void (a.reason = "these changed after the checks passed: " + differs.slice(0, 5).join(", "));
 
       const who = async (key: string, other: string) => (await git(root, ["config", "--get", key], o.signal, [0, 1])).trim() || other;
@@ -430,19 +436,27 @@ async function attempt(task: Task, base: string, plan: Plan, root: string, store
       // Packages come from your project, not from the copy the worker could write to.
       bring(root, clean, plan.copy);
       o.say?.("Checking the finished commit once more, in a fresh copy.");
-      const last = new Map(said.path.map((step): [string, string] => [step.slice(0, step.lastIndexOf(":")), step.slice(step.lastIndexOf(":") + 1)]));
-      const names = [...last].filter(([name, outcome]) => outcome === "pass" && graph.nodes[name]?.type === "command").map(([name]) => name);
+      const last = new Map<string, string>();
+      for (const step of said.path) {
+        const at = step.lastIndexOf(":"), name = step.slice(0, at);
+        last.delete(name); // In the order of the last time each one ran.
+        if (graph.nodes[name]?.type === "command") last.set(name, step.slice(at + 1));
+      }
+      const good = new Set([...last].filter(([, outcome]) => outcome === "pass").map(([name]) => name));
       const input = { task: task.task, answer: said.answer, changed: a.files, revision: commit, repairs: said.repairs };
-      a.again = await confirm(clean, graph, names, input, o.permissions ?? {}, o.signal);
+      a.again = await confirm(clean, graph, [...last.keys()], good, input, o.permissions ?? {}, o.signal);
       const broke = a.again.find((c) => c.outcome !== "pass");
       if (broke) return void (a.reason = `${broke.name} passed while it worked, but not on a fresh copy of the commit`);
-      // Without a plus sign this can only make a new branch, never move one of yours.
-      await git(root, ["fetch", "-q", "--no-tags", "--no-write-fetch-head", "--update-shallow", "--no-recurse-submodules", mine, `refs/heads/work:refs/heads/${branch()}`], o.signal);
+      // First only the commit, then the branch, which Git makes only if there is none with that name by now.
+      await git(root, ["fetch", "-q", "--no-tags", "--no-write-fetch-head", "--update-shallow", "--no-recurse-submodules", mine, "refs/heads/work"], o.signal);
+      o.signal?.throwIfAborted();
+      // Can't be stopped halfway, so a branch never exists without its report.
+      await git(root, ["update-ref", "refs/heads/" + branch(), commit, ""]);
       Object.assign(a, { state: "ready", branch: branch(), commit });
     }
   } finally {
     discard(temp);
-    if (o.signal?.aborted) discard(folder);
+    if (o.signal?.aborted && a.state !== "ready") discard(folder);
     else if (fs.existsSync(folder)) {
       a.minutes = Math.round((performance.now() - began) / 6000) / 10;
       save(store, a);
