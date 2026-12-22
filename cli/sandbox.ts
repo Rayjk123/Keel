@@ -1,5 +1,5 @@
 // Limits for the commands the model runs. On macOS the system sandbox enforces them; elsewhere every command is asked about instead.
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -55,7 +55,7 @@ export function real(file: string): string {
 export const within = (file: string, folder: string) => file === folder || file.startsWith(folder.endsWith("/") ? folder : folder + "/");
 
 // What Git keeps in its own folder and acts on. A worktree can be inside that folder, next to these.
-const GIT_FILES = ["HEAD", "commondir", "config(\\.worktree)?", "hooks", "index", "info", "logs", "modules", "objects", "packed-refs", "refs", "shallow", "worktrees"].map(anyCase).join("|");
+const GIT_FILES = ["HEAD", "commondir", "config(\\.worktree)?", "hooks", "index", "info", "logs", "modules", "objects", "packed-refs", "refs", "reftable", "shallow", "worktrees"].map(anyCase).join("|");
 
 // The project's secret files and nested repositories, to a fixed depth of work.
 const NAMES = new RegExp(`^(${SECRETS})$`);
@@ -90,18 +90,9 @@ export function canSandbox() {
 
 // Linked worktrees and projects inside a larger repository keep Git's files elsewhere.
 function gitFolders(root: string): string[] {
-  try {
-    return execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", "--show-toplevel"], {
-      cwd: root,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    })
-      .split("\n")
-      .filter(Boolean)
-      .map(real);
-  } catch {
-    return [];
-  }
+  // A bare repository has no top level, so Git ends with an error after naming the first two.
+  const r = spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", "--show-toplevel"], { cwd: root, encoding: "utf8" });
+  return (r.stdout ?? "").split("\n").filter((p) => path.isAbsolute(p)).map(real);
 }
 
 export function sandboxProfile(root: string, scratch: string, limits: Limits = {}): string {
@@ -128,7 +119,7 @@ export function sandboxProfile(root: string, scratch: string, limits: Limits = {
   const secret = [...PRIVATE.map(inHome), home()];
   // Moved elsewhere, the project would no longer be covered by the rules above. Its parent folders can be writable too.
   // Keel runs Git outside the sandbox, so its settings stay closed even where a write permission covers them.
-  const settings = [gitDir, commonDir].filter((d) => d && !within(d, root));
+  const settings = [gitDir, commonDir].filter(Boolean);
   const pinned = [root, scratch];
   for (const from of [root, ...settings])
     for (let dir = path.dirname(from); write.some((w) => within(dir, w)) && path.dirname(dir) !== dir; dir = path.dirname(dir)) pinned.push(dir);

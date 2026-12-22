@@ -165,6 +165,7 @@ function lock(store: Store) {
   const release = () => fs.rmSync(path.join(folder, own), { force: true });
   fs.writeFileSync(path.join(folder, own), "", { flag: "wx", mode: 0o600 });
   try {
+    let running = 0;
     for (const name of fs.readdirSync(folder)) {
       const pid = Number(/^(\d+)-/.exec(name)?.[1]);
       if (!pid || name === own) continue;
@@ -174,9 +175,10 @@ function lock(store: Store) {
       } catch (e) {
         alive = (e as NodeJS.ErrnoException).code === "EPERM";
       }
-      if (alive) throw Error(`the loop is already running here (process ${pid})`);
-      fs.rmSync(path.join(folder, name), { force: true });
+      if (alive) running = pid;
+      else fs.rmSync(path.join(folder, name), { force: true });
     }
+    if (running) throw Error(`the loop is already running here (process ${running})`);
   } catch (e) {
     release();
     throw e;
@@ -312,7 +314,7 @@ export async function improve(o: Options = {}): Promise<Attempt[]> {
       tried.add(task.id);
       say(`\n${task.id}: ${task.title}`);
       const a = await attempt(task, base, plan, root, store, past, o).catch((e) => {
-        if (o.signal?.aborted) say(`Stopped. ${task.id} stays on the list.`);
+        if (o.signal?.aborted) say(`Stopped. Nothing of this try at ${task.id} is kept.`);
         throw e;
       });
       done.push(a);
@@ -444,7 +446,7 @@ async function attempt(task: Task, base: string, plan: Plan, root: string, store
         const at = step.lastIndexOf(":"), name = step.slice(0, at);
         last.delete(name); // In the order of the last time each one ran.
         // What was found before a repair says nothing about the files after it, and the graph drops it too.
-        if (graph.nodes[name]?.type === "repair") last.clear();
+        if (graph.nodes[name]?.type === "repair" && step.endsWith(":changed")) last.clear();
         if (graph.nodes[name]?.type === "command") last.set(name, step.slice(at + 1));
       }
       const good = new Set([...last].filter(([, outcome]) => outcome === "pass").map(([name]) => name));

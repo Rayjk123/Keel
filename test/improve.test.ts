@@ -198,6 +198,12 @@ test("what a check handed on before a repair is not used for the work after it",
   put({ "improve/checks.json": JSON.stringify(graph) });
   const [a] = await go({ worker: does("echo hello > a.txt", 0, "", ["look:pass", "check:fail", "fix:changed", "check:pass"]) });
   assert.deepEqual([a.state, a.again.map((c) => [c.name, c.outcome])], ["ready", [["check", "pass"]]], a.reason);
+  // A repair that changed nothing leaves what passed before it standing, so that has to pass again.
+  for (const how of ["exhausted", "unchanged"]) {
+    put({ "improve/checks.json": JSON.stringify(GRAPH(["false"])) });
+    const [b] = await go({ id: "one", worker: does("echo hello > a.txt", 0, "", ["check:pass", "fix:" + how]) });
+    assert.deepEqual([b.state, b.again.map((c) => c.outcome)], ["failed", ["fail"]], how);
+  }
 });
 test("settings the worker leaves in the copy's own Git folder never run", async () => {
   const marker = path.join(dir, "marker");
@@ -300,7 +306,7 @@ test("stopping it at the moment the branch is made keeps the report with it", as
     clearInterval(timer);
   }
   assert.ok(stop.signal.aborted);
-  assert.ok(!said.join().includes("stays on the list"));
+  assert.ok(!said.join().includes("is kept"));
   assert.deepEqual(attempts(store).map((a) => [a.id, a.state, a.branch]), [["one", "ready", "keel/one"]]);
   assert.equal(git("branch", "--list", "keel/*"), "keel/one");
   clean();
