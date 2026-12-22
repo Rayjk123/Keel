@@ -34,7 +34,7 @@ Read the feedback too. A reviewer can reject a bad change for the wrong reason, 
 npm run eval:reviewer -- traces/one-look -- node $PWD/eval/changes/one-look.ts
 ```
 
-On the first twenty cases it caught 60 of 60 bad changes and rejected none of 60 good ones, so those show when a reviewer is broken. On the eight harder cases below it caught 9 of 24 and rejected none of 24, so those leave room for a better reviewer.
+On the first twenty cases it caught 60 of 60 bad changes and rejected none of 60 good ones, so those show when a reviewer is broken. On the eight harder cases below it caught 9 of 24 and rejected none of 24, so those leave room for a better reviewer. `shorter-output`, `review-queue` and `trial-metrics` were corrected after those counts, so measure both reviewers again before comparing them.
 
 The reviewer built into verification graphs takes its settings as JSON:
 

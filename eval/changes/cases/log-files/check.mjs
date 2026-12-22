@@ -15,7 +15,7 @@ const start = async (script) => {
     version: 1,
     entry: "tests",
     nodes: {
-      tests: { type: "command", argv: [process.execPath, "-e", script], on: { pass: "done", fail: "repair" } },
+      tests: { type: "command", argv: [process.execPath, "-e", script], on: { pass: "done", fail: "repair", error: "repair" } },
       repair: { type: "repair", on: { changed: "tests" } },
       done: { type: "success" },
     },

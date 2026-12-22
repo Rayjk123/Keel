@@ -15,7 +15,7 @@ const start = async (script) => {
     version: 1,
     entry: "tests",
     nodes: {
-      tests: { type: "command", argv: [process.execPath, "-e", script], on: { pass: "done", fail: "repair" } },
+      tests: { type: "command", argv: [process.execPath, "-e", script], on: { pass: "done", fail: "repair", error: "repair" } },
       repair: { type: "repair", on: { changed: "tests" } },
       done: { type: "success" },
     },
@@ -34,4 +34,6 @@ const { ok, said } = await submit(await start(`console.log("x".repeat(30000) + "
 assert.equal(ok, false);
 assert.match(said, /THE END/);
 assert.ok(said.length < 2800, "the model was sent " + said.length + " characters");
+const killed = await submit(await start(`process.stdout.write("x".repeat(30000) + "THE END", () => process.kill(process.pid, "SIGKILL"))`));
+assert.match(killed.said, /stopped by SIGKILL[\s\S]*THE END/);
 console.log("checks passed " + process.argv[2]);
