@@ -12,7 +12,7 @@ export function command(
   timeout: number,
   signal?: AbortSignal,
   input?: string,
-  extra: { env?: NodeJS.ProcessEnv; cwd?: string; onData?: () => void; onOutput?: (bytes: Buffer) => void } = {},
+  extra: { env?: NodeJS.ProcessEnv; cwd?: string; onData?: () => void; onOutput?: (bytes: Buffer) => void; grace?: number } = {},
 ): Promise<Output> {
   signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
@@ -31,7 +31,14 @@ export function command(
     let size = 0,
       error: NodeJS.ErrnoException | undefined;
     let release: NodeJS.Timeout | undefined;
+    let forced: NodeJS.Timeout | undefined;
+    // A program that starts others in groups of their own can ask for time to stop them.
     function kill() {
+      if (!extra.grace) return force();
+      child.kill("SIGTERM");
+      forced ??= setTimeout(force, extra.grace);
+    }
+    function force() {
       try {
         if (group && child.pid) process.kill(-child.pid, "SIGKILL");
         else child.kill("SIGKILL");
@@ -67,6 +74,7 @@ export function command(
     child.on("close", (status, why) => {
       clearTimeout(timer);
       clearTimeout(release);
+      clearTimeout(forced);
       signal?.removeEventListener("abort", kill);
       if (signal?.aborted) return reject(signal.reason);
       resolve({

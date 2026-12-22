@@ -12,7 +12,7 @@ export function mermaid(g: Graph) {
   const lines = ["flowchart TD", "  start([start]) --> " + id(g.entry)];
   for (const [name, n] of Object.entries(g.nodes)) {
     const [open, close] = n.type === "branch" ? ["{", "}"] : n.type === "command" ? ["[", "]"] : ["([", "])"];
-    const kind = n.type === "command" ? (n.private ? "private check" : n.advisory ? "advisory check" : "check") : n.type;
+    const kind = n.type === "command" ? (n.review ? "reviewer" : n.private ? "private check" : n.advisory ? "advisory check" : "check") : n.type;
     lines.push(`  ${id(name)}${open}"${name}<br/>${kind}"${close}`);
     if ("on" in n) for (const [outcome, to] of Object.entries(n.on)) lines.push(`  ${id(name)} -->|${outcome}| ${id(to)}`);
   }
@@ -27,6 +27,8 @@ async function main() {
   const graph = parseGraph(JSON.parse(readFileSync(file, "utf8")));
   console.log(mermaid(graph));
   if (!args.includes("--run")) return;
+  if (Object.values(graph.nodes).some((n) => n.type === "command" && n.review))
+    throw Error("--run can't be used on a graph with a reviewer, because there is no task or change to review here. Use it for a task with --graph instead");
   const controller = new AbortController();
   for (const s of ["SIGINT", "SIGTERM"]) process.once(s, () => controller.abort(new Halt("cancelled")));
   console.error("Running checks in " + process.cwd());

@@ -46,7 +46,7 @@ function draw(g, look = {}) {
   });
   const nodes = Object.entries(l.nodes).map(([name, n]) => {
     const node = g.nodes[name];
-    const kind = node.type === "command" ? [node.private && "private", node.advisory && "advisory", "check"].filter(Boolean).join(" ") : node.type;
+    const kind = node.type === "command" ? [node.private && "private", node.advisory && "advisory", node.review ? "reviewer" : "check"].filter(Boolean).join(" ") : node.type;
     const short = name.length > 22 ? name.slice(0, 21) + "…" : name;
     const box = svg("g", {
       class: `node ${node.type} ${look.node?.(name) ?? ""}`,
@@ -131,6 +131,7 @@ function remove(g, name) {
 }
 const starters = {
   command: () => ({ type: "command", argv: ["npm", "test"], on: {} }),
+  review: () => ({ type: "command", review: { model: "claude-sonnet-5-6", connection: "claude-code", effort: "medium" }, on: {} }),
   branch: () => ({ type: "branch", when: { changed: ["src/**"] }, on: {} }),
   repair: () => ({ type: "repair", on: {} }),
   success: () => ({ type: "success" }),
@@ -196,13 +197,29 @@ function step(name) {
       change((g) => rename(g, name, v));
     })),
   ];
+  if (n.review) {
+    const setting = (k, label, hint, props = {}) =>
+      field(label, input(n.review[k], (v) => set((x) => put(x.review, k, v === "" ? undefined : props.type === "number" ? Number(v) : v.trim())), props), hint);
+    const link = el("select", {}, ...[["claude-code", "Claude Code, on your subscription"], ["anthropic", "Claude API"], ["openai", "OpenAI-style server, such as Ollama"]].map(([k, v]) => el("option", { value: k, selected: (n.review.connection ?? "openai") === k }, v)));
+    link.onchange = () => set((x) => (x.review.connection = link.value));
+    out.push(
+      el("p", { className: "sub" }, "Another model gets a copy of the project and tries to break the change. Its reason for a rejection goes to the next repair."),
+      setting("model", "Model"),
+      field("How to reach it", link),
+      setting("baseUrl", "Server address", "Leave empty for the usual one"),
+      setting("apiKeyEnv", "Variable that holds its key", "Only for a service other than the run's own"),
+      setting("effort", "Effort", "For example low, medium or high"),
+      setting("steps", "Most replies", "12 if empty", { type: "number", min: 1 }),
+      setting("instructions", "Extra instructions for the reviewer", "", { rows: 3 }),
+    );
+  }
   if (n.type === "command")
     out.push(
-      n.argv?.some((a) => a.includes("\n"))
+      n.review ? "" : n.argv?.some((a) => a.includes("\n"))
         ? el("p", { className: "sub" }, "This command has an argument with several lines. Edit it as JSON below.")
         : field("Command, one argument on each line", input((n.argv ?? []).join("\n"), (v) => set((x) => (x.argv = v.replace(/\n+$/, "").split("\n"))), { rows: Math.max(3, (n.argv ?? []).length + 1) }), "It runs directly, without a shell."),
-      number("seconds", "Time limit in seconds", "300 if empty"),
-      field("Folder", input(n.cwd, (v) => set((x) => put(x, "cwd", v.trim())), { placeholder: "the project folder" })),
+      number("seconds", "Time limit in seconds", n.review ? "600 if empty. The graph's own limit also applies" : "300 if empty"),
+      n.review ? "" : field("Folder", input(n.cwd, (v) => set((x) => put(x, "cwd", v.trim())), { placeholder: "the project folder" })),
       tick("Required for success", graph.required?.includes(name), (on) =>
         change((g) => {
           const rest = (g.required ?? []).filter((x) => x !== name);
@@ -344,7 +361,7 @@ function replay(r) {
         const label = d.outcome === "pass" ? "passed" : d.outcome === "fail" ? "failed" : d.outcome === "timeout" ? "ran out of time" : d.outcome === "error" ? "could not run" : "ended with " + d.outcome;
         frame.tone = tone(d.outcome);
         frame.title = `${d.node} ${label}`;
-        frame.detail = [d.exit_code >= 0 && d.exit_code !== null && "exit code " + d.exit_code, d.ms != null && (d.ms / 1000).toFixed(1) + " s", d.retry && "trying again on the same files", d.changed_files && "this check changed files"].filter(Boolean).join(", ");
+        frame.detail = [d.exit_code >= 0 && d.exit_code !== null && "exit code " + d.exit_code, d.ms != null && (d.ms / 1000).toFixed(1) + " s", d.review && `${d.review.model}, ${plural(d.review.requests, "request")}, ${(d.review.input_tokens + d.review.output_tokens).toLocaleString()} tokens`, d.retry && "trying again on the same files", d.changed_files && "this check changed files"].filter(Boolean).join(", ");
         results = { ...results, [d.node]: { outcome: d.outcome, label } };
       } else if (kind === "branch") {
         frame.title = `${d.node}: ${d.outcome === "matched" ? "yes" : "no"}`;
@@ -462,7 +479,7 @@ function bar() {
       el("button", { className: "push", onclick: refresh }, "Refresh"));
   const choose = el("select", { ariaLabel: "Open a graph" }, el("option", { value: "" }, "Open…"), ...files.map((f, i) => el("option", { value: i }, (f.example ? "Example: " : "") + f.file)));
   choose.onchange = () => (choose.value !== "" && discard() ? reopen(files[choose.value]) : (choose.value = ""));
-  const kinds = el("select", { ariaLabel: "Add a step", disabled: !graph }, el("option", { value: "" }, "Add a step…"), ...Object.entries({ command: "Check: run a command", branch: "Branch: choose a path", repair: "Repair: back to the model", success: "Success", failure: "Failure" }).map(([k, v]) => el("option", { value: k }, v)));
+  const kinds = el("select", { ariaLabel: "Add a step", disabled: !graph }, el("option", { value: "" }, "Add a step…"), ...Object.entries({ command: "Check: run a command", review: "Reviewer: another model tries to break the change", branch: "Branch: choose a path", repair: "Repair: back to the model", success: "Success", failure: "Failure" }).map(([k, v]) => el("option", { value: k }, v)));
   kinds.onchange = () => kinds.value && add(kinds.value);
   const box = el("input", { id: "file", value: typed ?? file ?? "checks.json", ariaLabel: "File name", spellcheck: false });
   box.oninput = () => (typed = box.value);
@@ -568,7 +585,7 @@ function redraw() {
           el("h1", {}, f.title),
           f.detail && el("p", {}, f.detail),
           ...(f.changed?.length ? [el("h2", {}, "Files changed so far in this run"), el("pre", {}, f.changed.join("\n"))] : []),
-          ...(f.output ? [el("h2", {}, "What the check printed"), el("pre", {}, f.output)] : []),
+          ...(f.output ? [el("h2", {}, frames.graph.nodes[f.node]?.review ? "What the reviewer said" : "What the check printed"), el("pre", {}, f.output)] : []),
         ].filter(Boolean)
       : [el("p", {}, "This run has no steps.")]),
     ...(total

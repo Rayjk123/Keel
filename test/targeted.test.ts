@@ -388,7 +388,7 @@ test("the visible checks run without leaving a file the model could read", async
   assert.ok(node.type === "command");
   for (const [answer, status] of [["good", 0], ["bad", 1]] as const) {
     writeFileSync(join(work, "answer"), answer);
-    const r = await command(node.argv, 30_000, undefined, "", { env: process.env, cwd: work });
+    const r = await command(node.argv!, 30_000, undefined, "", { env: process.env, cwd: work });
     assert.equal(r.status, status, r.stderr);
     assert.match(r.stderr, /checks\/check\.py/);
     assert.doesNotMatch(r.stderr, /keel-\w{6}/);

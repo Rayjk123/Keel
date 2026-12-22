@@ -36,6 +36,14 @@ npm run eval:reviewer -- traces/one-look -- node $PWD/eval/changes/one-look.ts
 
 On the first twenty cases it caught 60 of 60 bad changes and rejected none of 60 good ones, so those show when a reviewer is broken. On the eight harder cases below it caught 9 of 24 and rejected none of 24, so those leave room for a better reviewer.
 
+The reviewer built into verification graphs takes its settings as JSON:
+
+```sh
+npm run eval:reviewer -- traces/graph-reviewer -- node $PWD/scripts/review.ts '{"model":"claude-sonnet-5-6","connection":"claude-code","effort":"medium"}'
+```
+
+One round with Sonnet at medium effort caught 13 of 13 bad changes and rejected 2 of 13 good ones. That covers the eight harder cases and the five older held ones. One rejection was a real side effect of the good `shorter-output`, which can cut off the reason a check broke. The other read "visible text" in `review-queue` more strictly than the case does. One round is too few to say how often it rejects good work.
+
 ## Can Keel improve Keel?
 
 `eval:self` gives the same requests to a worker, such as Keel with Sonnet, and grades the change it makes.

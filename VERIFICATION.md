@@ -42,7 +42,7 @@ A profile can turn it on instead, with a path relative to the profile or with th
 }
 ```
 
-There are [five examples](examples/verification/README.md) for different kinds of project.
+There are [six examples](examples/verification/README.md) for different kinds of project.
 
 ## See it in a browser
 
@@ -61,7 +61,7 @@ The page never runs a check. It reads traces from `traces/` in that folder, or f
 
 | Type | What it does | Edges |
 | --- | --- | --- |
-| `command` | Runs one program with fixed arguments | `pass` and `fail` are required. `timeout` follows `fail` unless it has its own edge. `error` stops the run unless it has an edge |
+| `command` | Runs one program with fixed arguments, or [a reviewer](#add-a-reviewer) | `pass` and `fail` are required. `timeout` follows `fail` unless it has its own edge. `error` stops the run unless it has an edge |
 | `branch` | Picks a way without running anything | `matched`, `unmatched` |
 | `repair` | Sends the failures to the model and waits for its next submission | `changed` is required. `unchanged` and `exhausted` stop the run unless they have edges |
 | `success` | Accepts the work if the evidence supports it | |
@@ -72,15 +72,16 @@ The page never runs a check. It reads traces from `traces/` in that folder, or f
 | Setting | Meaning |
 | --- | --- |
 | `argv` | The program and its arguments. There is no shell unless you name one |
+| `review` | Another model to review the change, instead of `argv` |
 | `cwd`, `env` | A folder inside the workspace, and extra environment variables |
-| `seconds` | Time limit for one try, 300 by default |
+| `seconds` | Time limit for one try, 300 by default and 600 for a reviewer |
 | `retry` | `{ "on": ["timeout"], "max": 1 }` runs the same check again before taking an edge. If it changed any files, it is not retried. A pass after a retry is recorded as flaky |
 | `exits` | Names for exit codes, such as `{ "5": "no_tests" }`. Each name needs an edge |
 | `result: "json"` | The program prints `{ "outcome", "state", "feedback" }`, all optional. List any extra outcome names in `outcomes`. It cannot report `pass` with a failing exit code |
 | `private` | The model never sees this check's name, output or result. A graph where its failure could lead to a repair is rejected, and it cannot set shared state |
 | `advisory` | A failure does not block success |
 
-Every command receives JSON on standard input with the `task`, the model's `answer`, the `changed` files, the `revision`, the number of `repairs` and the shared `state`. This is how to add a check that Keel does not know about: a review script, a browser test or a call to another model.
+Every command receives JSON on standard input with the `task`, the model's `answer`, the `changed` files, the `revision`, the number of `repairs` and the shared `state`. This is how to add a check that Keel does not know about: a script of your own or a browser test.
 
 Exit codes 126 and 127 mean a program could not run, so they count as `error`, not `fail`.
 
@@ -94,6 +95,41 @@ All the conditions in `when` must hold.
 | `failed` | The last result of any of these checks was not a pass |
 | `state` | The shared state has these values. A value lasts until its check runs again or a repair changes files |
 | `repairs` | At least this many repairs have been used |
+
+## Add a reviewer
+
+Tests can pass on a bad change. A reviewer is a second model that tries to break the change before Keel accepts it. Give a `command` node `review` instead of `argv`:
+
+```json
+"review": {
+  "type": "command",
+  "review": { "model": "claude-sonnet-5-6", "connection": "claude-code", "effort": "medium" },
+  "on": { "pass": "done", "fail": "repair" }
+}
+```
+
+Put it after your tests, so it only sees work that passes them. [model-review.json](examples/verification/model-review.json) is a full graph. In `graph:view`, choose **Reviewer** under **Add a step**.
+
+Edits that were there before the run started are not counted as part of the change. The reviewer gets the request, the author's answer, the diff and the changed files. It works in a temporary copy of the project, where it can write and run its own tests, and ends with a verdict. A rejection must name a case that goes wrong, and that goes to the author with the repair. The copy is then deleted.
+
+| Setting | Meaning |
+| --- | --- |
+| `model` | The reviewer's model. The only required setting |
+| `connection`, `baseUrl` | How to reach it, as in a profile. `openai` by default |
+| `apiKeyEnv` | The name of the environment variable that holds its key |
+| `effort`, `contextWindow` | As in a profile |
+| `steps` | Most replies before it must decide, 12 by default |
+| `instructions` | What this project wants reviewers to look for |
+
+- **No verdict is not a pass.** If the reviewer crashes, runs out of time or never decides, the check ends as `error` or `timeout`.
+- **Your files are safe on macOS.** Its commands run in Keel's sandbox, with no network beyond localhost and no way to change your project. Elsewhere it can only read files.
+- **Secrets stay behind.** Files that usually hold secrets, such as `.env` and private keys, are not copied, and neither is the Git history. The reviewer is told which files are missing. Everything else in the project may be sent to the reviewer's model.
+- **Keys don't cross services.** The reviewer uses the run's own `API_KEY` only when it talks to the same service. For another one, set `apiKeyEnv`.
+- **In a conversation** it judges everything no check has accepted yet, against all the requests that led to it.
+- **It costs time and tokens.** Raise `limits.seconds`, because reviews count against it. The run's token and cost limits don't include the reviewer. Its use is in the run's graph summary, under `reviews`.
+- **It needs a task.** `npm run graph -- --run` refuses a graph with a reviewer, because there is nothing to review.
+
+`npm run eval:reviewer` [scores a reviewer](eval/changes/README.md) on real changes, good and bad.
 
 ## What Keel guarantees
 
@@ -125,4 +161,4 @@ Set `limits.repairs` to 0 to stop at the first failure. The result, trace and su
 - **What counts as a change.** Keel looks at files under the folder it starts in. In a Git project it skips ignored files, so changing only an ignored file looks like no change. Outside Git, it reads every file except common dependency and cache folders.
 - **Checks that write files.** Output such as a coverage report makes earlier results out of date. Add it to `ignore` or `.gitignore`. Keel prints the names of files a check changed.
 - **Checks that start servers.** A check should stop what it starts. If something it left running still holds its output open, the check ends as `timeout`.
-- **Not built yet.** Running checks in parallel, and a built-in reviewer model.
+- **Not built yet.** Running checks in parallel.

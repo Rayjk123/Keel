@@ -1,4 +1,5 @@
 // The messages Keel keeps for a task, and the adapter shape that turns them into a model's wire format and back and runs its own loop.
+import type { Origin } from "./features/workspace.ts";
 import type { ConnectionName } from "./connections.ts";
 import type { CodingState } from "./features/coding.ts";
 import type { Features } from "./features/index.ts";
@@ -58,7 +59,7 @@ export type Conversation = {
   messages: Message[];
   files: Map<string, string>;
   coding?: CodingState;
-  unverified?: { hash: string; files: Map<string, string> }; // the files before the changes no check has accepted yet
+  unverified?: { hash: string; files: Map<string, string>; origin?: Origin; asked?: string[] }; // the files before the changes no check has accepted yet
   opened?: boolean; // whether the current request is in messages
   save?: () => void;
 };

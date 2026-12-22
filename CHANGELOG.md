@@ -5,6 +5,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ## [Unreleased]
 
 ### Added
+- A reviewer step for verification graphs: a second model gets a copy of the project and tries to break the change before Keel accepts it. See [Add a reviewer](https://github.com/Rayjk123/Keel/blob/main/VERIFICATION.md#add-a-reviewer).
 - `eval/targeted/evals/versions.json` runs the same tasks on two versions of Keel and says better, worse or no clear difference, along with the smallest gain it could have noticed.
 - [Self-improvement evals](https://github.com/Rayjk123/Keel/blob/main/eval/changes/README.md#can-keel-improve-keel): `npm run eval:self` gives a worker 28 real Keel tasks and grades its changes with checks it never sees.
 - [Reviewer evals](https://github.com/Rayjk123/Keel/blob/main/eval/changes/README.md): 28 Keel changes, each in a good and a bad version, eight of them with a bug that only shows outside the change. `npm run eval:reviewer` counts how many bad ones a reviewer catches and how many good ones it wrongly rejects.

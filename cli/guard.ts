@@ -4,9 +4,11 @@ import fs from "node:fs";
 import path from "node:path";
 import type { ToolCallPart } from "../messages.ts";
 import { parsePatch, type ToolDef } from "../tools.ts";
+import { isSecretFile } from "../features/workspace.ts";
 import { canSandbox, real, sandboxProfile, survey, within, type Limits } from "./sandbox.ts";
 import { home } from "./store.ts";
 
+export { isSecretFile };
 export type Permissions = Limits & {
   sandbox?: boolean; // false asks about every command instead
   allow?: string[]; // commands never asked about, exact or ending in " *"
@@ -20,9 +22,9 @@ export type Launch = { argv: string[]; env: NodeJS.ProcessEnv };
 
 const SECRET_NAME = /key|token|secret|passw|credential|auth(?!ors?(?:_|$))|cookie|private|_pat$|^pat$|dsn$|webhook|connection_?string/i;
 const SECRET_VALUE = /\b(?:sk-|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|AKIA|ASIA|AIza)[\w-]{8,}|-----BEGIN [^-]*PRIVATE KEY|:\/\/[^/\s:@]*:[^/\s@]+@/;
-const SECRET_FILE = /^(?:\.env(?:\..+)?|\.envrc|\.npmrc|\.pypirc|\.netrc|credentials(?:\.json)?|id_(?:rsa|dsa|ecdsa|ed25519)|.+\.(?:pem|key|p12|pfx|keystore|jks))$/i;
-const SAFE_ENV_FILE = /^\.env\.(?:example|sample|template|dist)$/i;
 
+// Keel's own settings. A project may give these names another meaning.
+export const KEEL_ENV = ["MODEL", "BASE_URL", "API_KEY", "EFFORT", "FEATURES", "MAX_STEPS", "CONTEXT_WINDOW", "TRACE", "TRACE_DIR", "USAGE_FILE", "KEEL_HOME"];
 export function commandEnv(from: NodeJS.ProcessEnv, pass: string[] = []): NodeJS.ProcessEnv {
   return Object.fromEntries(
     Object.entries(from).filter(
@@ -31,7 +33,6 @@ export function commandEnv(from: NodeJS.ProcessEnv, pass: string[] = []): NodeJS
   );
 }
 
-export const isSecretFile = (file: string) => SECRET_FILE.test(path.basename(file)) && !SAFE_ENV_FILE.test(path.basename(file));
 
 // The system's mktemp ignores TMPDIR, so limited commands get one that doesn't.
 const MKTEMP = `#!/bin/sh

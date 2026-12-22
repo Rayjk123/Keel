@@ -1,10 +1,11 @@
 // verification_graph: walk the project's own graph of checks when the model submits, and send failures back for repair.
 // verification-graph.ts decides every move. This file runs the commands and keeps the evidence.
-import { realpathSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Session } from "../reliability.ts";
 import { trace, redact } from "../observability.ts";
-import { command } from "../subprocess.ts";
+import { command, type Output } from "../subprocess.ts";
 import { clip } from "../tools.ts";
 import { Halt } from "../trajectory.ts";
 import type { Policy } from "./policies.ts";
@@ -22,9 +23,11 @@ import {
   type CommandNode,
   type Graph,
   type Result,
+  type Review,
+  type ReviewUsage,
   type State,
 } from "./verification-graph.ts";
-import { changedFiles, revisionOf, snapshot, type Snapshot } from "./workspace.ts";
+import { changedFiles, discard, isSecretFile, originOf, revisionOf, snapshot, type Origin, type Snapshot } from "./workspace.ts";
 
 export type Summary = {
   hash: string;
@@ -39,6 +42,7 @@ export type Summary = {
   ms: number;
   flaky: string[];
   path: string[];
+  reviews?: Omit<ReviewUsage, "model">;
 };
 export type VerifierState = {
   walk?: State;
@@ -47,11 +51,14 @@ export type VerifierState = {
   asked: number;
   traces: string[];
   broken?: string;
+  origin?: Origin;
 };
 type Look = { revision: string; changed: string[] };
 type Stop = "repair" | "private" | "end";
 
 const OUTPUT = 4000;
+const REVIEWER = path.join(import.meta.dirname, "../scripts/review.ts");
+const TIMED_OUT = 124; // How the reviewer says that it ran out of time.
 
 export class Verifier {
   graph: Graph;
@@ -63,6 +70,7 @@ export class Verifier {
   private started = false;
   private opened = ""; // The files when this message began.
   private broken?: string;
+  private origin?: Origin;
   private asked = 0; // Milliseconds spent in checks the model ran itself.
   private traces: string[] = [];
   private known = new Map();
@@ -98,6 +106,7 @@ export class Verifier {
       asked: this.asked,
       traces: this.traces,
       broken: this.broken,
+      origin: this.origin,
     };
   }
   restore() {
@@ -114,6 +123,7 @@ export class Verifier {
     this.summary = saved.summary;
     this.asked = saved.asked;
     this.traces = saved.traces;
+    this.origin = saved.origin;
     this.broken = saved.broken; // Without a first reading there is nothing to compare with.
     this.started = true;
   }
@@ -122,12 +132,21 @@ export class Verifier {
     if (this.started || this.run.tape?.replay) return;
     try {
       this.baseline = await this.files();
+      if (Object.values(this.graph.nodes).some((n) => n.type === "command" && n.review))
+        this.origin = await originOf(this.baseline.keys(), isSecretFile, this.run.signal).catch((e: Error) => {
+          this.run.check();
+          throw new Halt("verification_error", "could not read the files a reviewer compares with: " + e.message);
+        });
       const talk = this.run.options.conversation;
       if (talk) {
         this.opened = revisionOf(this.baseline);
         // Changes from a message that failed or was stopped still count as unchecked.
-        if (talk.unverified?.hash === this.hash) this.baseline = talk.unverified.files;
-        else talk.unverified = { hash: this.hash, files: this.baseline };
+        if (talk.unverified?.hash === this.hash) {
+          this.baseline = talk.unverified.files;
+          this.origin = talk.unverified.origin;
+          talk.unverified = { ...talk.unverified, asked: [...(talk.unverified.asked ?? []), this.run.task] };
+        }
+        else talk.unverified = { hash: this.hash, files: this.baseline, origin: this.origin, asked: [this.run.task] };
       }
     } catch (e) {
       // Nothing is enforced in these modes, so a folder Keel cannot read must not end the run.
@@ -197,19 +216,25 @@ export class Verifier {
       revision: before.revision,
       repairs: s.repairs,
       state: s.data,
+      ...(node.review ? { task: this.asks(), origin: this.origin } : {}),
     };
+    const limit = Math.max(1, Math.min((node.seconds ?? (node.review ? 600 : 300)) * 1000, left));
+    let usage: ReviewUsage | undefined;
+    const argv = node.argv ?? [];
     const guard = this.run.options.guard;
-    const refused = await guard?.checks([...Object.entries(node.env ?? {}).map(([k, v]) => k + "=" + v), ...node.argv], this.run.signal);
+    // A reviewer is Keel's own program. It puts limits on what its model runs, and needs the network to reach that model.
+    const refused = node.review ? undefined : await guard?.checks([...Object.entries(node.env ?? {}).map(([k, v]) => k + "=" + v), ...argv], this.run.signal);
     if (refused)
       return { outcome: "error", revision: before.revision, after: before.revision, changed: before.changed, exit: null, ms: 0, output: node.private ? "" : refused };
-    const run = guard?.launch(node.argv);
-    const r = await command(
-      run?.argv ?? node.argv,
-      Math.max(1, Math.min((node.seconds ?? 300) * 1000, left)),
-      this.run.signal,
-      JSON.stringify(input) + "\n",
-      { env: { ...(run?.env ?? process.env), ...node.env }, cwd: node.cwd },
-    );
+    let r: Output;
+    if (node.review) [r, usage] = await this.review(node.review, limit, JSON.stringify(input) + "\n");
+    else {
+      const run = guard?.launch(argv);
+      r = await command(run?.argv ?? argv, limit, this.run.signal, JSON.stringify(input) + "\n", {
+        env: { ...(run?.env ?? process.env), ...node.env },
+        cwd: node.cwd,
+      });
+    }
     const ms = Math.ceil(performance.now() - start);
     const now = await this.files();
     const after = this.look(now);
@@ -224,15 +249,17 @@ export class Verifier {
       ms,
       output: node.private ? "" : clip(output.trim(), OUTPUT),
       state,
+      usage,
     });
-    const text = [r.stdout, r.stderr].filter(Boolean).join("\n");
-    if (r.error?.code === "ETIMEDOUT") return report("timeout", text + "\n[stopped after " + ms + " ms]");
+    const text = node.review ? r.stderr.trim().slice(-1500) : [r.stdout, r.stderr].filter(Boolean).join("\n");
+    if (r.error?.code === "ETIMEDOUT" || (node.review && r.status === TIMED_OUT)) return report("timeout", text + "\n[stopped after " + ms + " ms]");
     if (r.error || r.signal) return report("error", (r.error?.message ?? "stopped by " + r.signal) + "\n" + text);
     const mapped = node.exits && Object.hasOwn(node.exits, r.status!) ? node.exits[r.status!] : undefined;
     // Shells use 126 and 127 for a program that could not run, which says nothing about the code.
     if (!mapped && (r.status === 126 || r.status === 127)) return report("error", text);
     const outcome = mapped ?? (r.status === 0 ? "pass" : "fail");
-    if (node.result !== "json") return report(outcome, text);
+    if (node.review && r.status !== 0) return report("error", text);
+    if (!node.review && node.result !== "json") return report(outcome, text);
     try {
       const v = JSON.parse(r.stdout);
       if (!v || typeof v !== "object" || Array.isArray(v)) throw Error("not an object");
@@ -255,6 +282,34 @@ export class Verifier {
       return report(said, v.feedback ?? "", state);
     } catch (e) {
       return report("error", "invalid JSON result: " + (e as Error).message + "\n" + text);
+    }
+  }
+
+  // In a conversation the change can come from earlier messages too, and "go on" says nothing by itself.
+  private asks() {
+    const asked = this.run.options.conversation?.unverified?.asked ?? [];
+    if (asked.length < 2) return this.run.task;
+    return "These requests came one after another, and the change below is for all of them:\n\n" + asked.slice(-20).map((t, i) => `${i + 1}. ${t}`).join("\n\n");
+  }
+  // The reviewer's temporary files go in a folder that is removed even if it had to be stopped.
+  private async review(review: Review, limit: number, input: string): Promise<[Output, ReviewUsage | undefined]> {
+    const folder = mkdtempSync(path.join(tmpdir(), "keel-reviewer-"));
+    const report = path.join(folder, "usage.json");
+    const env: NodeJS.ProcessEnv = { ...process.env, KEEL_REVIEW_FOLDER: folder, KEEL_REVIEW_USAGE: report };
+    const { connection = "openai", baseUrl } = review;
+    const key = review.apiKeyEnv && process.env[review.apiKeyEnv];
+    // Never send the key for one service to another.
+    if (connection !== (this.run.options.connection ?? "openai") || (baseUrl && baseUrl !== env.BASE_URL))
+      for (const k of ["API_KEY", "BASE_URL", "CONTEXT_WINDOW"]) delete env[k];
+    if (review.model !== env.MODEL) delete env.CONTEXT_WINDOW;
+    if (review.apiKeyEnv) env.API_KEY = key || undefined;
+    if (!env.API_KEY) delete env.API_KEY;
+    try {
+      const argv = [process.execPath, REVIEWER, JSON.stringify(review), String(limit / 1000)];
+      const r = await command(argv, limit + 10_000, this.run.signal, input, { env, grace: 5000 });
+      return [r, existsSync(report) ? JSON.parse(readFileSync(report, "utf8")) : undefined];
+    } finally {
+      discard(folder);
     }
   }
 
@@ -282,6 +337,10 @@ export class Verifier {
           this.summary.commands++;
           this.summary.ms += r.ms;
         }
+        if (r.usage) {
+          const sum = (this.summary.reviews ??= { requests: 0, input_tokens: 0, output_tokens: 0 });
+          for (const k of ["requests", "input_tokens", "output_tokens"] as const) sum[k] += r.usage[k];
+        }
         at = { revision: r.after, changed: r.changed };
         s = this.move(s, r.outcome, r);
       } else if (node.type === "branch") s = this.move(s, matches(node.when, s, at.changed) ? "matched" : "unmatched");
@@ -308,8 +367,8 @@ export class Verifier {
     if (this.drawn) return;
     this.drawn = true;
     const nodes = Object.entries(this.graph.nodes).map(([name, n]) => {
-      const { private: hidden, advisory } = n as Partial<CommandNode>;
-      return [name, { type: n.type, private: hidden, advisory, on: "on" in n ? n.on : undefined }];
+      const { private: hidden, advisory, review } = n as Partial<CommandNode>;
+      return [name, { type: n.type, private: hidden, advisory, review: review && { model: review.model }, on: "on" in n ? n.on : undefined }];
     });
     const { entry, limits, required } = this.graph;
     trace(this.run.usage)?.event("verification_graph.graph", {
@@ -332,6 +391,7 @@ export class Verifier {
       changed_files: r && r.revision !== r.after,
       exit_code: r?.exit,
       ms: r?.ms,
+      review: r?.usage,
       ...(rec.full && r?.output ? { output: redact(r.output) } : {}),
       ...(rec.full && files ? { changed: files.slice(0, 50).map(redact) } : {}),
     });

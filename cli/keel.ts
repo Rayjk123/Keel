@@ -10,7 +10,7 @@ import { textOf, type Message } from "../messages.ts";
 import { Chat, type Turn } from "./chat.ts";
 import { commit, plan } from "./commit.ts";
 import { loadConfig, loadSettings } from "./config.ts";
-import { Guard, readable, visible, type Answer, type Question } from "./guard.ts";
+import { Guard, KEEL_ENV, readable, visible, type Answer, type Question } from "./guard.ts";
 import { Input } from "./input.ts";
 import { asArgv, findTests, setUp, show, summary } from "./setup.ts";
 import { Snapshots } from "./snapshots.ts";
@@ -112,7 +112,6 @@ function clock(typing: () => boolean): Hook {
 }
 
 // What Keel reads for itself. A project may give these names another meaning.
-const KEEL_ENV = ["MODEL", "BASE_URL", "API_KEY", "EFFORT", "FEATURES", "MAX_STEPS", "CONTEXT_WINDOW", "TRACE", "TRACE_DIR", "USAGE_FILE", "KEEL_HOME"];
 
 async function approve(input: Input, q: Question, signal?: AbortSignal): Promise<Answer> {
   console.error(`\n${q.title}\n${q.detail.replace(/^/gm, "  ")}`);

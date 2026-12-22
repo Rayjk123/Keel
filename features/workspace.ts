@@ -63,6 +63,72 @@ async function git(args: string[], signal?: AbortSignal) {
   if (res.error || res.status !== 0) throw Error(res.error?.message ?? clip(res.stderr, 500));
   return res.stdout;
 }
+// Files that usually hold secrets, by name.
+const SECRET_FILE = /^(?:\.env(?:\..+)?|\.envrc|\.npmrc|\.pypirc|\.netrc|credentials(?:\.json)?|id_(?:rsa|dsa|ecdsa|ed25519)|.+\.(?:pem|key|p12|pfx|keystore|jks))$/i;
+const SAFE_ENV_FILE = /^\.env\.(?:example|sample|template|dist)$/i;
+export const isSecretFile = (file: string) => SECRET_FILE.test(path.basename(file)) && !SAFE_ENV_FILE.test(path.basename(file));
+// What a reviewer needs to tell the run's own changes from work that was there before: the commit, and the text of
+// every file that already differed from it. A null is a file that was already deleted.
+export type Origin = { commit?: string; before: Record<string, string | null>; large: string[] }; // large: not kept, for its size or its encoding
+const KEPT = 2_000_000; // Bytes of earlier work to keep in all.
+export async function originOf(files: Iterable<string>, secret: Secret, signal?: AbortSignal): Promise<Origin> {
+  const commit = inGit() ? (await git(["rev-parse", "--verify", "HEAD"], signal).catch(() => "")).trim() || undefined : undefined;
+  let names = [...files];
+  if (commit) {
+    const list = async (...args: string[]) => (await git([...args, "--", "."], signal)).split("\0").filter(Boolean);
+    // Files in a submodule, or in a folder Git ignores, are not in the commit either.
+    const held = new Set(await list("ls-tree", "-r", "-z", "--name-only", commit));
+    names = names.filter((f) => !held.has(f));
+    names.push(...(await list("diff", "--name-only", "--no-renames", "--no-ext-diff", "-z", "--relative", commit)));
+    names.push(...(await list("ls-files", "-z", "--others", "--exclude-standard")));
+  }
+  const origin: Origin = { commit, before: {}, large: [] };
+  const found: [string, number][] = [];
+  for (const f of new Set(names)) {
+    if (secret(f)) continue;
+    try {
+      const st = fs.lstatSync(f);
+      if (st.isFile()) found.push([f, st.size]);
+    } catch {
+      origin.before[f] = null;
+    }
+  }
+  // Smallest first, so that one data file does not push out the code.
+  let left = KEPT;
+  for (const [f, size] of found.sort((a, b) => a[1] - b[1])) {
+    signal?.throwIfAborted();
+    try {
+      const bytes = size <= left ? fs.readFileSync(f) : undefined;
+      const text = bytes?.toString();
+      if (text === undefined || text.includes("\0") || !Buffer.from(text).equals(bytes!)) origin.large.push(f);
+      else {
+        origin.before[f] = text;
+        left -= size;
+      }
+    } catch {
+      origin.large.push(f);
+    }
+  }
+  return origin;
+}
+// Deletes a temporary folder. Commands can leave read-only folders behind, and a leftover must not cost the result.
+export function discard(folder: string) {
+  const remove = () => fs.rmSync(folder, { recursive: true, force: true, maxRetries: 3 });
+  try {
+    remove();
+  } catch {
+    try {
+      for (const dirs = [folder]; dirs.length; ) {
+        const dir = dirs.pop()!;
+        fs.chmodSync(dir, 0o700);
+        for (const item of fs.readdirSync(dir, { withFileTypes: true })) if (item.isDirectory()) dirs.push(path.join(dir, item.name));
+      }
+      remove();
+    } catch (e) {
+      console.error("could not delete " + folder + ": " + (e as Error).message);
+    }
+  }
+}
 function inGit() {
   let root = process.cwd();
   while (!fs.existsSync(path.join(root, ".git")) && path.dirname(root) !== root) root = path.dirname(root);

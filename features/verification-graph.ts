@@ -1,6 +1,7 @@
 // The verification graph contract: parse it, reject unsafe shapes, and decide each move.
 // Nothing here runs a command, reads a file or talks to a model, so the same recorded results always take the same path.
 import { createHash } from "node:crypto";
+import type { ConnectionName } from "../connections.ts";
 
 type Scalar = string | number | boolean | null;
 type Edges = Record<string, string>;
@@ -10,9 +11,22 @@ export type When = {
   state?: Record<string, Scalar>;
   repairs?: number;
 };
+// Another model that tries to break the change. scripts/review.ts runs it.
+export type Review = {
+  model: string;
+  connection?: ConnectionName;
+  baseUrl?: string;
+  apiKeyEnv?: string; // The variable that holds the key
+  effort?: string;
+  contextWindow?: number;
+  steps?: number;
+  instructions?: string;
+};
+// A check is either a program or a reviewer.
 export type CommandNode = {
   type: "command";
-  argv: string[];
+  argv?: string[];
+  review?: Review;
   cwd?: string;
   env?: Record<string, string>;
   seconds?: number;
@@ -48,7 +62,9 @@ export type Result = {
   ms: number;
   output: string;
   state?: Record<string, Scalar>;
+  usage?: ReviewUsage;
 };
+export type ReviewUsage = { model: string; requests: number; input_tokens: number; output_tokens: number };
 export type End = { result: "passed" | "failed" | "error" | "limit"; reason: string };
 export type State = {
   node: string;
@@ -58,7 +74,7 @@ export type State = {
   attempt: number;
   ms: number;
   visits: Record<string, number>;
-  results: Record<string, Omit<Result, "changed" | "state"> & { round: number }>;
+  results: Record<string, Omit<Result, "changed" | "state" | "usage"> & { round: number }>;
   data: Record<string, Scalar>;
   from: Record<string, string>; // Which check set each value in data.
   path: string[];
@@ -119,6 +135,23 @@ export function edge(node: GraphNode, outcome: string) {
   return own(node.on, outcome) ?? (node.type === "command" && outcome === "timeout" ? node.on.fail : undefined);
 }
 
+const CONNECTIONS = ["openai", "anthropic", "claude-code"] satisfies ConnectionName[];
+export function parseReview(v: unknown, where: string): Review {
+  const r = object(v, ["model", "connection", "baseUrl", "apiKeyEnv", "effort", "contextWindow", "steps", "instructions"], where);
+  if (!("model" in r)) fail(where, "needs a model");
+  for (const k of ["model", "effort", "instructions"])
+    if (k in r && (typeof r[k] !== "string" || !r[k].trim() || r[k].length > 4000 || r[k].includes("\0"))) fail(where, k + " must be text");
+  if ("connection" in r && !CONNECTIONS.includes(r.connection as ConnectionName)) fail(where, "connection must be " + CONNECTIONS.join(", "));
+  if ("baseUrl" in r) {
+    const u = typeof r.baseUrl === "string" ? URL.parse(r.baseUrl) : null;
+    if (!u || !["http:", "https:"].includes(u.protocol) || u.username || u.password || u.search || u.hash) fail(where, "baseUrl must be a plain web address");
+    if (r.connection === "claude-code") fail(where, "connection claude-code takes no baseUrl");
+  }
+  if ("apiKeyEnv" in r && (typeof r.apiKeyEnv !== "string" || !/^[A-Za-z_]\w*$/.test(r.apiKeyEnv))) fail(where, "apiKeyEnv must name an environment variable");
+  if ("contextWindow" in r) whole(r.contextWindow, 1000, 10_000_000, where + ".contextWindow");
+  if ("steps" in r) whole(r.steps, 1, 100, where + ".steps");
+  return r as Review;
+}
 function parseNode(name: string, v: unknown): GraphNode {
   const type = (v as GraphNode | null)?.type;
   if (type === "success") object(v, ["type"], name);
@@ -143,10 +176,13 @@ function parseNode(name: string, v: unknown): GraphNode {
   } else if (type === "command") {
     const n = object(
       v,
-      ["type", "argv", "cwd", "env", "seconds", "retry", "exits", "result", "outcomes", "private", "advisory", "on"],
+      ["type", "argv", "review", "cwd", "env", "seconds", "retry", "exits", "result", "outcomes", "private", "advisory", "on"],
       name,
     );
-    if (!Array.isArray(n.argv) || !n.argv[0] || n.argv.some((x) => typeof x !== "string" || x.includes("\0")))
+    if ("review" in n) {
+      parseReview(n.review, name + ".review");
+      for (const k of ["argv", "cwd", "env", "exits", "result", "outcomes"]) if (k in n) fail(name, "a reviewer takes no " + k);
+    } else if (!Array.isArray(n.argv) || !n.argv[0] || n.argv.some((x) => typeof x !== "string" || x.includes("\0")))
       fail(name, "argv must list the program and its arguments");
     if (
       "cwd" in n &&
@@ -326,7 +362,7 @@ export function advance(g: Graph, old: State, outcome: string, result?: Result):
   let retry = false;
   if (node.type === "command") {
     if (!result) throw Error("a command needs a result");
-    const { changed: _, state, ...kept } = result;
+    const { changed: _, state, usage: __, ...kept } = result;
     s.ms += result.ms;
     s.results[name] = { ...kept, round: s.repairs };
     // Values from an earlier run of this check would otherwise outlive a run that failed to set them.
