@@ -7,7 +7,7 @@ type WireUsage = {
   prompt_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number };
 };
 type WireError = { message?: string; code?: unknown };
-export type WireReply = { choices?: { message: object; finish_reason?: string }[]; usage?: WireUsage | null; error?: WireError; notes?: Record<string, unknown> };
+export type WireReply = { choices?: { message: object; finish_reason?: string }[]; usage?: WireUsage | null; error?: WireError };
 type Delta = {
   content?: string | null;
   reasoning?: string | null;

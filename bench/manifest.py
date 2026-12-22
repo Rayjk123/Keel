@@ -38,7 +38,7 @@ def main() -> None:
         "started": datetime.now().astimezone().isoformat(timespec="seconds"),
         "model": model,
         "model_name": model.split("/", 1)[-1],
-        "harness": os.environ.get("HARNESS") or features.harness(chosen, features.profile_label()),
+        "harness": os.environ.get("HARNESS") or features.harness(chosen, features.profile_label(os.environ.get("KEEL_FEATURES", ""))),
         "features": chosen,
         "trace": os.environ.get("KEEL_TRACE") or settings.get("trace", "metrics"),
         "effort": os.environ.get("KEEL_EFFORT") or settings.get("effort", "default"),

@@ -4,52 +4,100 @@ import os
 import re
 import subprocess
 import sys
+import uuid
+from functools import cache
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 NAMES = re.findall(r"^  (\w+):", (ROOT / "features" / "index.ts").read_text().split("} as const")[0], re.M)
 
 
-CHECK = 'import { configure } from "./config.ts"; configure(["--config", process.argv[1]], {});'
+CACHE = ROOT / "bench" / ".cache" / "profiles"
+LOOPBACK = ("localhost", "127.0.0.1", "::1")
+
+CHECK = """
+import { writeSync } from "node:fs";
+import { configure } from "./config.ts";
+import { parseFeatures } from "./features/index.ts";
+import { newUsage } from "./model.ts";
+import { Session } from "./reliability.ts";
+const { features, options } = configure(["--config", process.argv[1]], JSON.parse(process.argv[2]));
+const chosen = parseFeatures(features);
+new Session(newUsage(), chosen, options, "check", "check");
+writeSync(1, JSON.stringify(chosen));
+process.exit(0);
+"""
+
+
+@cache
+def pin(value: str) -> Path:
+    path = Path(value)
+    path = (path if path.is_absolute() else ROOT / path).resolve()
+    if not path.is_file():
+        raise ValueError(f"KEEL_PROFILE: no file at {path}")
+    data = path.read_bytes()
+    pinned = CACHE / hashlib.sha256(data).hexdigest() / path.name
+    if not pinned.exists() or pinned.read_bytes() != data:
+        pinned.parent.mkdir(parents=True, exist_ok=True)
+        partial = pinned.with_name(f"{uuid.uuid4().hex}.partial")
+        partial.write_bytes(data)
+        partial.replace(pinned)
+    return pinned
 
 
 def profile_path() -> Path | None:
     value = os.environ.get("KEEL_PROFILE")
-    if not value:
-        return None
-    path = Path(value)
-    return (path if path.is_absolute() else ROOT / path).resolve()
+    return pin(value) if value else None
+
+
+@cache
+def resolve(path: Path, spec: str, overrides: tuple[tuple[str, str], ...]) -> dict[str, bool]:
+    env = json.dumps({"FEATURES": spec, **dict(overrides)})
+    try:
+        checked = subprocess.run(["node", "--input-type=module", "-e", CHECK, str(path), env], cwd=ROOT, capture_output=True, text=True, timeout=30)
+    except subprocess.TimeoutExpired as e:
+        raise ValueError("KEEL_PROFILE: checking the profile took too long") from e
+    except OSError as e:
+        raise ValueError(f"KEEL_PROFILE: node is needed to check the profile ({e})") from e
+    if checked.returncode:
+        lines = [l for l in checked.stderr.splitlines() if re.match(r"\w*Error: ", l)]
+        raise ValueError(f"KEEL_PROFILE: {lines[0] if lines else checked.stderr.strip()}")
+    return json.loads(checked.stdout)
 
 
 def profile() -> dict:
     path = profile_path()
     if path is None:
         return {}
-    if not path.is_file():
-        raise ValueError(f"KEEL_PROFILE: no file at {path}")
-    try:
-        checked = subprocess.run(["node", "--input-type=module", "-e", CHECK, str(path)], cwd=ROOT, capture_output=True, text=True, timeout=30)
-    except OSError as e:
-        raise ValueError(f"KEEL_PROFILE: node is needed to check the profile ({e})") from e
-    if checked.returncode:
-        lines = [l for l in checked.stderr.splitlines() if re.match(r"\w*Error: ", l)]
-        raise ValueError(f"KEEL_PROFILE: {lines[0] if lines else checked.stderr.strip()}")
+    parse(os.environ.get("KEEL_FEATURES", ""), {"profile": True})
     settings = json.loads(path.read_text())
     if settings.get("connection") == "claude-code":
         raise ValueError("KEEL_PROFILE: the claude-code connection uses your own sign-in on this machine, so it can't run in benchmark containers. Use the anthropic connection.")
     return settings
 
 
-def profile_label() -> str:
+def profile_label(spec: str = "") -> str:
     path = profile_path()
     if path is None:
         return ""
     name = re.sub(r"[^a-z0-9.]+", "-", path.stem.lower()).strip("-")
-    return f"profile-{name}-{hashlib.sha256(path.read_bytes()).hexdigest()[:8]}"
+    own, chosen = parse("", {"profile": True}), parse(spec, {"profile": True})
+    extra = [f"{'with' if chosen.get(n) else 'without'}-{n.replace('_', '-')}" for n in sorted({*own, *chosen} - {*NAMES}) if bool(own.get(n)) != bool(chosen.get(n))]
+    return "-".join([*extra, "profile", name, hashlib.sha256(path.read_bytes()).hexdigest()[:8]])
 
 
 def base_url(settings: dict, default: str) -> str | None:
-    return os.environ.get("KEEL_BASE_URL") or (None if settings.get("connection") == "anthropic" else default)
+    if os.environ.get("KEEL_BASE_URL"):
+        return os.environ["KEEL_BASE_URL"]
+    url = settings.get("baseUrl")
+    if not url:
+        return None if settings.get("connection") == "anthropic" else default
+    parts = urlsplit(url)
+    if parts.hostname not in LOOPBACK:
+        return url
+    port = f":{parts.port}" if parts.port else ""
+    return urlunsplit(parts._replace(netloc=f"host.docker.internal{port}"))
 
 
 def overrides(settings: dict) -> dict[str, str]:
@@ -63,10 +111,9 @@ def overrides(settings: dict) -> dict[str, str]:
 
 
 def parse(spec: str = "", settings: dict | None = None) -> dict[str, bool]:
+    if settings:
+        return dict(resolve(profile_path(), spec, tuple(overrides({}).items())))
     features = dict.fromkeys(NAMES, True)
-    for name, value in ((settings or {}).get("features") or {}).items():
-        if name in features:
-            features[name] = value.get("control") != "off" if isinstance(value, dict) else value
     for token in re.split(r"[\s,]+", spec.strip()):
         if not token:
             continue
@@ -90,12 +137,17 @@ def trial(features: dict[str, bool]) -> str:
 
 
 if __name__ == "__main__":
+    command, spec = sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else ""
     try:
+        os.environ["KEEL_FEATURES"] = spec or os.environ.get("KEEL_FEATURES", "")
         settings = profile()
-        if sys.argv[1] == "window":
+        if command == "pin":
+            print(profile_path() or "")
+        elif command == "window":
             print(settings.get("contextWindow", ""))
-            sys.exit()
-        chosen = parse(sys.argv[2] if len(sys.argv) > 2 else "", settings)
+        elif command == "harness":
+            print(harness(parse(spec, settings), profile_label(spec)))
+        else:
+            print(trial(parse(spec, settings)))
     except ValueError as e:
         sys.exit(str(e))
-    print(harness(chosen, profile_label()) if sys.argv[1] == "harness" else trial(chosen))

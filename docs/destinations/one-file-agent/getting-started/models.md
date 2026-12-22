@@ -58,7 +58,7 @@ claude auth login
 node agent.ts --config profiles/sonnet-claude-code.json "your task"
 ```
 
-This is for your own work on your own machine, and it counts toward your Claude plan's limits. Keel starts the `claude` command with its built-in tools, settings, hooks and memory turned off, and never reads your sign-in. It stops if Claude Code isn't signed in with a plan, so a run can't move to API billing.
+This is for your own work on your own machine, and it counts toward your Claude plan's limits. Keel starts the `claude` command with its built-in tools, settings, hooks and memory turned off, and never reads your sign-in. It checks before every reply that Claude Code is signed in with a plan, and stops if it isn't.
 
 Claude Code adds a line about its identity and a note about your environment. The conversation travels as one JSON message, and tool calls come back through a structured reply. Each trace names the connection and lists these additions, so you can keep its results apart from `anthropic` runs. Use `anthropic` to measure prompts and tool formats, and for benchmarks.
 

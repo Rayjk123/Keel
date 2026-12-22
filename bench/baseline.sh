@@ -8,14 +8,22 @@ MODELS="${MODELS:?list one or more models, e.g. ollama/qwen3-coder:30b}"
 WORKERS="${WORKERS:-2}"
 KEEL_FEATURES="${KEEL_FEATURES:-}"
 export KEEL_PROFILE="${PROFILE:-${KEEL_PROFILE:-}}"
-export KEEL_EFFORT="${EFFORT:-}"
+if [ -n "$KEEL_PROFILE" ]; then
+  export KEEL_EFFORT="${EFFORT:-${KEEL_EFFORT:-}}"
+  CONTEXT_WINDOW="${CONTEXT_WINDOW:-${KEEL_CONTEXT_WINDOW:-}}"
+else
+  export KEEL_EFFORT="${EFFORT:-}"
+fi
 MIN_FREE_GB="${MIN_FREE_GB:-15}"
 if [ -z "${BENCH_PYTHON:-}" ]; then
   if [ -x bench/.venv/bin/python ]; then BENCH_PYTHON=bench/.venv/bin/python; else BENCH_PYTHON=python3; fi
 fi
+if [ -n "$KEEL_PROFILE" ]; then
+  KEEL_PROFILE="$("$BENCH_PYTHON" bench/features.py pin "$KEEL_FEATURES")" || exit 1
+fi
 HARNESS="${HARNESS:-$("$BENCH_PYTHON" bench/features.py harness "$KEEL_FEATURES")}" || exit 1
 TRIAL="${TRIAL:-$("$BENCH_PYTHON" bench/features.py trial "$KEEL_FEATURES")}" || exit 1
-PROFILE_WINDOW="$("$BENCH_PYTHON" bench/features.py window)" || exit 1
+PROFILE_WINDOW="$("$BENCH_PYTHON" bench/features.py window "$KEEL_FEATURES")" || exit 1
 export WORKERS HARNESS KEEL_FEATURES TRIAL
 
 DOCKER_ROOT="$(docker info --format '{{.DockerRootDir}}' 2>/dev/null)"

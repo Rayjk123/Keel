@@ -25,10 +25,11 @@ export type Call = {
   maxOutputTokens?: number;
   signal: AbortSignal;
   alive: () => void;
+  note: (facts: Record<string, unknown>) => void;
 };
 export type Connection = {
   send(call: Call): Promise<Response>;
-  read(res: Response, alive: () => void): Promise<WireReply>;
+  read(res: Response, call: Call): Promise<WireReply>;
 };
 
 const openai: Connection = {
@@ -47,7 +48,7 @@ const openai: Connection = {
       }),
       signal,
     }),
-  read: readReply,
+  read: (res, { alive }) => readReply(res, alive),
 };
 
 export const connections = { openai, anthropic, "claude-code": claudeCode };

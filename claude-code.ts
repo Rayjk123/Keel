@@ -1,5 +1,9 @@
 // connection "claude-code": ask the signed-in claude command for each reply, with its own tools off, while Keel keeps the loop, prompt, tools and checks.
 import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { finishOf, overflowed, usageOf } from "./anthropic.ts";
 import type { Call, Connection, Wire } from "./connections.ts";
 import { readReply, type WireReply } from "./features/streaming.ts";
 import { command } from "./subprocess.ts";
@@ -13,16 +17,10 @@ type Result = {
   structured_output?: { text?: unknown; tool_calls?: unknown };
   stop_reason?: string | null;
   num_turns?: number;
-  usage?: {
-    input_tokens?: number;
-    output_tokens?: number;
-    cache_read_input_tokens?: number;
-    cache_creation_input_tokens?: number;
-  };
+  usage?: Parameters<typeof usageOf>[0];
 };
 
-const PLAN = ["claude.ai", "oauth_token"];
-const SIGN_IN = ["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"];
+const PASSED = /^(?:PATH|HOME|USER|LOGNAME|SHELL|TMPDIR|LANG|LC_\w+|TERM|CLAUDE_CONFIG_DIR|XDG_\w+|NODE_EXTRA_CA_CERTS|SSL_CERT_\w+|(?:https?|no)_proxy)$/i;
 const REPLY_TOOL = "StructuredOutput";
 const TIMEOUT_MS = 30 * 60_000;
 const ISOLATED = [
@@ -45,27 +43,30 @@ const TOOL_NOTE =
   "To reply without calling a tool, send an empty tool_calls list.";
 const HISTORY_NOTE = "This is the conversation so far, as JSON. Write the next assistant reply.\n\n";
 
-function planOnly(): NodeJS.ProcessEnv {
-  const blocked = /^(?:ANTHROPIC_|CLAUDE|API_KEY$)/;
-  const entries = Object.entries(process.env);
-  return Object.fromEntries(entries.filter(([name]) => SIGN_IN.includes(name) || !blocked.test(name)));
-}
+const childEnv = (): NodeJS.ProcessEnv =>
+  Object.fromEntries(
+    Object.keys(process.env)
+      .filter((name) => PASSED.test(name))
+      .map((name) => [name, process.env[name]]),
+  );
 
-let signedIn = false;
 async function checkSignIn(signal: AbortSignal) {
-  if (signedIn) return;
-  const out = await command(["claude", "auth", "status"], 30_000, signal, undefined, { env: planOnly() });
+  const out = await command(["claude", "auth", "status"], 30_000, signal, undefined, { env: childEnv() });
   if (out.error) throw new Halt("connection_error", "could not run claude: " + out.error.message);
-  let method: unknown;
+  let found: { loggedIn?: unknown; authMethod?: unknown; apiProvider?: unknown } = {};
   try {
-    method = JSON.parse(out.stdout).authMethod;
+    found = JSON.parse(out.stdout) ?? {};
   } catch {}
-  if (!PLAN.includes(String(method)))
+  if (
+    out.status !== 0 ||
+    found.loggedIn !== true ||
+    found.authMethod !== "claude.ai" ||
+    found.apiProvider !== "firstParty"
+  )
     throw new Halt(
       "connection_error",
-      `Claude Code is not signed in with a Claude plan (sign-in: ${method ?? "unknown"}). Run: claude auth login`,
+      `Claude Code is not signed in with a Claude plan (sign-in: ${found.authMethod ?? "unknown"}). Run: claude auth login`,
     );
-  signedIn = true;
 }
 
 const schemaFor = (tools: NonNullable<Wire["tools"]>) => ({
@@ -89,25 +90,34 @@ const schemaFor = (tools: NonNullable<Wire["tools"]>) => ({
   },
 });
 
-function toKeel(lines: Line[], structured: boolean): WireReply {
+function toKeel(lines: Line[], structured: boolean, note: Call["note"]): WireReply {
   const init = lines.find((l) => l.type === "system" && l.subtype === "init");
-  const result = lines.filter((l) => l.type === "result").at(-1) as Result | undefined;
-  if (!result) throw new Error("claude ended without a result");
-  const status = result.api_error_status;
+  const result = lines.filter((l) => l.type === "result").at(-1) as Result;
   if (result.is_error) {
     const text = String(result.result ?? "unknown error");
+    const status = result.api_error_status;
     if (status === 429 || /\b(?:usage|session|weekly) limit\b/i.test(text)) throw new Halt("rate_limit", text);
-    return { error: { code: status && status < 500 ? status : 400, message: text } };
+    return { error: { code: status || 400, message: text }, usage: usageOf(result.usage) };
   }
   const tools = (init?.tools ?? []) as string[];
   if (!init || tools.some((t) => t !== REPLY_TOOL) || (init.mcp_servers as unknown[] | undefined)?.length)
     throw new Halt("connection_error", "Claude Code loaded tools of its own: " + tools.join(", "));
+  note({
+    claude_code: init.claude_code_version,
+    key_source: init.apiKeySource,
+    history: "one JSON user message",
+    adds: ["agent identity line", "environment note", ...(structured ? ["structured reply tool"] : [])],
+    turns: result.num_turns,
+  });
+  if (result.stop_reason === "model_context_window_exceeded") return overflowed(result.usage);
   const reply = result.structured_output;
-  if (structured && result.stop_reason !== "refusal" && result.stop_reason !== "max_tokens" && !reply)
+  const sent = Array.isArray(reply?.tool_calls) ? reply.tool_calls : [];
+  const delivered = structured && reply && ["tool_use", "end_turn"].includes(result.stop_reason ?? "");
+  const finish = finishOf(delivered ? (sent.length ? "tool_use" : "end_turn") : result.stop_reason, sent.length);
+  if (structured && !reply && (finish === "stop" || finish === "tool_calls"))
     throw new Halt("invalid_reply", "claude returned no structured reply");
-  const calls = Array.isArray(reply?.tool_calls) ? reply.tool_calls : [];
+  const calls = finish === "tool_calls" ? sent : [];
   const text = structured ? String(reply?.text ?? "") : (result.result ?? "");
-  const u = result.usage;
   return {
     choices: [
       {
@@ -124,72 +134,62 @@ function toKeel(lines: Line[], structured: boolean): WireReply {
               }
             : {}),
         },
-        finish_reason:
-          result.stop_reason === "max_tokens"
-            ? "length"
-            : result.stop_reason === "refusal"
-              ? "refusal"
-              : calls.length
-                ? "tool_calls"
-                : "stop",
+        finish_reason: finish,
       },
     ],
-    usage:
-      u?.input_tokens === undefined
-        ? undefined
-        : {
-            prompt_tokens:
-              u.input_tokens + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0),
-            completion_tokens: u.output_tokens,
-            prompt_tokens_details: {
-              cached_tokens: u.cache_read_input_tokens ?? 0,
-              cache_write_tokens: u.cache_creation_input_tokens ?? 0,
-            },
-          },
-    notes: {
-      claude_code: init.claude_code_version,
-      history: "one JSON user message",
-      adds: ["agent identity line", "environment note", ...(structured ? ["structured reply tool"] : [])],
-      turns: result.num_turns,
-    },
+    usage: usageOf(result.usage),
   };
 }
 
+function linesOf(stdout: string): Line[] {
+  try {
+    return stdout
+      .split("\n")
+      .filter((l) => l.startsWith("{"))
+      .map((l) => JSON.parse(l) as Line);
+  } catch {
+    throw new Halt("invalid_reply", "claude sent output that isn't valid JSON");
+  }
+}
+
 export const claudeCode: Connection = {
-  async send({ wire, effort, signal, alive }: Call) {
+  async send({ wire, effort, signal, alive, note }: Call) {
+    delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
     await checkSignIn(signal);
     const tools = wire.tools?.length ? wire.tools : undefined;
     const system = wire.messages.flatMap((m) => (m.role === "system" && m.content ? [m.content] : []));
     const history = wire.messages
       .filter((m) => m.role !== "system")
       .map(({ reasoning, reasoning_details, ...m }) => m);
-    const out = await command(
-      [
-        "claude",
-        "-p",
-        "--model",
-        wire.model,
-        ...ISOLATED,
-        "--system-prompt",
-        [...system, ...(tools ? [TOOL_NOTE] : [])].join("\n\n"),
-        ...(effort ? ["--effort", effort] : []),
-        ...(tools ? ["--json-schema", JSON.stringify(schemaFor(tools))] : []),
-      ],
-      TIMEOUT_MS,
-      signal,
-      HISTORY_NOTE + JSON.stringify(history),
-      { env: planOnly(), onData: alive },
-    );
-    if (out.error) throw out.error;
-    const lines = out.stdout
-      .split("\n")
-      .filter((l) => l.startsWith("{"))
-      .map((l) => JSON.parse(l) as Line);
-    if (!lines.some((l) => l.type === "result"))
-      return Response.json({
-        error: { code: 400, message: "claude failed: " + (out.stderr || out.stdout).trim().slice(-500) },
-      });
-    return Response.json(toKeel(lines, !!tools));
+    const folder = mkdtempSync(join(tmpdir(), "keel-claude-"));
+    try {
+      const prompt = join(folder, "system.txt");
+      writeFileSync(prompt, [...system, ...(tools ? [TOOL_NOTE] : [])].join("\n\n"), { mode: 0o600 });
+      const out = await command(
+        [
+          "claude",
+          "-p",
+          "--model",
+          wire.model,
+          ...ISOLATED,
+          "--system-prompt-file",
+          prompt,
+          ...(effort ? ["--effort", effort] : []),
+          ...(tools ? ["--json-schema", JSON.stringify(schemaFor(tools))] : []),
+        ],
+        TIMEOUT_MS,
+        signal,
+        HISTORY_NOTE + JSON.stringify(history),
+        { env: childEnv(), onData: alive },
+      );
+      if (out.error) throw out.error;
+      const lines = linesOf(out.stdout);
+      if (lines.some((l) => l.type === "result")) return Response.json(toKeel(lines, !!tools, note));
+      const message = "claude failed: " + (out.stderr || out.stdout).trim().slice(-500);
+      return Response.json({ error: { code: 400, message } });
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
   },
-  read: readReply,
+  read: (res, { alive }) => readReply(res, alive),
 };

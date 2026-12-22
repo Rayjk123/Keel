@@ -129,17 +129,42 @@ export function toClaude(wire: Wire) {
   };
 }
 
-function toKeel(reply: Reply): WireReply {
-  if (reply.stop_reason === "model_context_window_exceeded")
-    return { error: { code: 400, message: "prompt is too long: the reply ran out of context window" } };
-  const finish = FINISH[reply.stop_reason ?? ""];
-  if (!finish || !Array.isArray(reply.content))
-    throw new Halt("invalid_reply", `unexpected stop reason ${reply.stop_reason}`);
-  const blocks = reply.content.filter((b) => b.type !== "text" || b.text);
-  const calls = blocks.filter((b) => b.type === "tool_use");
-  const text = blocks.flatMap((b) => (b.type === "text" ? [b.text as string] : [])).join("");
-  const u = reply.usage;
+export function usageOf(u?: Usage): WireReply["usage"] {
+  if (u?.input_tokens === undefined) return undefined;
+  const read = u.cache_read_input_tokens ?? 0;
+  const written = u.cache_creation_input_tokens ?? 0;
+  return {
+    prompt_tokens: u.input_tokens + read + written,
+    completion_tokens: u.output_tokens,
+    prompt_tokens_details: { cached_tokens: read, cache_write_tokens: written },
+  };
+}
+
+export function finishOf(reason: string | null | undefined, calls: number): string {
+  const finish = Object.hasOwn(FINISH, reason ?? "") ? FINISH[reason!] : undefined;
+  if (!finish) throw new Halt("invalid_reply", `unexpected stop reason ${reason}`);
+  if (finish === "tool_calls" && !calls) throw new Halt("invalid_reply", "a tool reply without a tool call");
+  if (finish === "stop" && calls) throw new Halt("invalid_reply", "a tool call in a finished reply");
+  return finish;
+}
+
+export const overflowed = (usage?: Usage): WireReply => ({
+  error: { code: 400, message: "prompt is too long: the reply ran out of context window" },
+  usage: usageOf(usage),
+});
+
+function toKeel(reply: Reply, note: Call["note"]): WireReply {
   const dropped = reply.input_transformations?.length ?? 0;
+  if (dropped) note({ reasoning_blocks_dropped: dropped });
+  const refusal = reply.stop_details?.category;
+  if (refusal && /^[\w-]{1,40}$/.test(refusal)) note({ refusal });
+  if (reply.stop_reason === "model_context_window_exceeded") return overflowed(reply.usage);
+  if (!Array.isArray(reply.content)) throw new Halt("invalid_reply");
+  const blocks = reply.content.filter((b) => b.type !== "text" || b.text);
+  const used = blocks.filter((b) => b.type === "tool_use");
+  const finish = finishOf(reply.stop_reason, used.length);
+  const calls = finish === "tool_calls" ? used : [];
+  const text = blocks.flatMap((b) => (b.type === "text" ? [b.text as string] : [])).join("");
   return {
     choices: [
       {
@@ -171,26 +196,7 @@ function toKeel(reply: Reply): WireReply {
         finish_reason: finish,
       },
     ],
-    usage:
-      u?.input_tokens === undefined
-        ? undefined
-        : {
-            prompt_tokens:
-              u.input_tokens + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0),
-            completion_tokens: u.output_tokens,
-            prompt_tokens_details: {
-              cached_tokens: u.cache_read_input_tokens ?? 0,
-              cache_write_tokens: u.cache_creation_input_tokens ?? 0,
-            },
-          },
-    ...(dropped || reply.stop_details?.category
-      ? {
-          notes: {
-            ...(dropped ? { reasoning_blocks_dropped: dropped } : {}),
-            ...(reply.stop_details?.category ? { refusal: reply.stop_details.category } : {}),
-          },
-        }
-      : {}),
+    usage: usageOf(reply.usage),
   };
 }
 
@@ -198,9 +204,10 @@ const failed = (error: Failure = {}): WireReply => ({
   error: { code: STATUS[error.type ?? ""] ?? 500, message: `${error.type}: ${error.message}` },
 });
 
-async function readStream(res: Response, alive: () => void): Promise<WireReply> {
+async function readStream(res: Response, { alive, note }: Call): Promise<WireReply> {
   const reply: Reply = { content: [] };
   const json = new Map<number, string>();
+  const open = new Set<number>();
   let failure: Failure | undefined;
   let done = false;
   const take = (line: string) => {
@@ -212,14 +219,18 @@ async function readStream(res: Response, alive: () => void): Promise<WireReply> 
       reply.usage = { ...event.message?.usage };
       reply.input_transformations = event.message?.input_transformations ?? reply.input_transformations;
     } else if (event.type === "content_block_start" && event.content_block) {
-      reply.content[index] = { ...event.content_block };
+      if (index !== reply.content.length || index > 1023) throw new Error("the stream sent blocks out of order");
+      reply.content.push({ ...event.content_block });
+      open.add(index);
     } else if (event.type === "content_block_delta" && event.delta) {
       const block = reply.content[index];
-      if (!block) throw new Error("the stream sent part of a block it never started");
+      if (!open.has(index)) throw new Error("the stream sent part of a block that isn't open");
       const [field, from] = APPENDED[event.delta.type ?? ""] ?? [];
       if (field) block[field] = String(block[field] ?? "") + String(event.delta[from!] ?? "");
       if (event.delta.type === "input_json_delta")
         json.set(index, (json.get(index) ?? "") + String(event.delta.partial_json ?? ""));
+    } else if (event.type === "content_block_stop") {
+      open.delete(index);
     } else if (event.type === "message_delta") {
       reply.stop_reason = (event.delta?.stop_reason as string | undefined) ?? reply.stop_reason;
       reply.stop_details = (event.delta?.stop_details as Reply["stop_details"]) ?? reply.stop_details;
@@ -238,10 +249,9 @@ async function readStream(res: Response, alive: () => void): Promise<WireReply> 
   }
   take(buffer + decoder.decode());
   if (failure) return failed(failure);
-  if (!done || !reply.stop_reason) throw new Error("the stream ended before the reply was finished");
+  if (!done || !reply.stop_reason || open.size) throw new Error("the stream ended before the reply was finished");
   for (const [index, raw] of json) if (raw) reply.content[index].input = raw;
-  reply.content = reply.content.filter(Boolean);
-  return toKeel(reply);
+  return toKeel(reply, note);
 }
 
 export const anthropic: Connection = {
@@ -265,9 +275,9 @@ export const anthropic: Connection = {
       }),
       signal,
     }),
-  async read(res, alive) {
-    if (res.headers.get("content-type")?.includes("text/event-stream")) return readStream(res, alive);
+  async read(res, call) {
+    if (res.headers.get("content-type")?.includes("text/event-stream")) return readStream(res, call);
     const body = (await res.json()) as Reply & { type?: string; error?: Failure };
-    return body.type === "error" ? failed(body.error) : toKeel(body);
+    return body.type === "error" ? failed(body.error) : toKeel(body, call.note);
   },
 };

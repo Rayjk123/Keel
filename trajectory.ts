@@ -47,6 +47,7 @@ type Fixture = {
     | "systemPrompt"
     | "textReplies"
     | "connection"
+    | "maxOutputTokens"
     | "coding"
   >;
   windows?: number[];
@@ -91,6 +92,7 @@ export class Tape {
             systemPrompt: opts.systemPrompt,
             textReplies: opts.textReplies,
             connection: opts.connection,
+            maxOutputTokens: opts.maxOutputTokens,
             resourceFeedback: opts.resourceFeedback,
           },
           windows: [],

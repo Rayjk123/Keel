@@ -94,6 +94,8 @@ export class Session {
         tools,
         systemPrompt,
         textReplies,
+        connection,
+        maxOutputTokens,
         resourceFeedback,
         completionPolicy,
       } = this.tape.data.controls ?? {};
@@ -117,6 +119,8 @@ export class Session {
         tools: o.tools ?? tools,
         systemPrompt: o.systemPrompt ?? systemPrompt,
         textReplies: o.textReplies ?? textReplies,
+        connection: o.connection ?? connection,
+        maxOutputTokens: o.maxOutputTokens ?? maxOutputTokens,
         resourceFeedback: o.resourceFeedback ?? resourceFeedback,
       };
     }
@@ -150,14 +154,15 @@ export class Session {
       ...(c.systemPrompt && c.systemPrompt !== "default" ? { systemPrompt: c.systemPrompt } : {}),
       ...(c.tools?.native === "bash" ? { native: "bash" } : {}),
       ...(c.textReplies && c.textReplies !== "strict" ? { textReplies: c.textReplies } : {}),
+      ...(c.connection && c.connection !== "openai" ? { connection: c.connection } : {}),
+      ...(c.maxOutputTokens ? { maxOutputTokens: c.maxOutputTokens } : {}),
     });
     const chosen = modelSettings(o);
     if (
       this.tape?.replay &&
       JSON.stringify(chosen) !== JSON.stringify(modelSettings(this.tape.data.controls))
     )
-      throw new Halt("replay_mismatch", "prompt, tool set or reply rules changed");
-    const connected = o.connection && o.connection !== "openai" ? { connection: o.connection } : {};
+      throw new Halt("replay_mismatch", "prompt, tool set, reply rules or connection changed");
     const extensions = { activation: o.activation, recovery: o.recovery };
     if (this.tape?.replay) {
       const c = this.tape.data.controls;
@@ -204,7 +209,7 @@ export class Session {
           ...(this.completion === defaultPolicy ? [] : [this.completion]),
           ...(this.coding.enabled ? [this.coding.identity] : []),
           ...(this.control.enabled ? [this.control.settings] : []),
-          ...(Object.keys({ ...chosen, ...connected }).length ? [{ ...chosen, ...connected }] : []),
+          ...(Object.keys(chosen).length ? [chosen] : []),
         ]),
       )
       .digest("hex");

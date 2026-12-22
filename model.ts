@@ -143,6 +143,8 @@ export async function chat(
       actions: run.control.actions,
     });
   let retryAfter: string | null = null;
+  const note = (facts: Record<string, unknown>) =>
+    rec?.event("connection.reply", { connection: adapter.connection, ...facts });
   let last = "";
   for (let attempt = 0; attempt <= RETRIES; attempt++) {
     run?.before("request");
@@ -202,25 +204,26 @@ export async function chat(
     let reply: WireReply | undefined;
     try {
       alive();
-      const res = run?.tape?.replay
-        ? run.tape.response(purpose)
-        : await connection.send({
-            wire,
-            features,
-            effort,
-            maxOutputTokens: adapter.maxOutputTokens,
-            alive,
-            signal: run?.signal ? AbortSignal.any([idle.signal, run.signal]) : idle.signal,
-          });
+      const onData = () => {
+        if (span && firstChunk === undefined)
+          firstChunk = Math.round((performance.now() - span.start) * 100) / 100;
+        alive();
+      };
+      const call = {
+        wire,
+        features,
+        effort,
+        maxOutputTokens: adapter.maxOutputTokens,
+        alive: onData,
+        note,
+        signal: run?.signal ? AbortSignal.any([idle.signal, run.signal]) : idle.signal,
+      };
+      const res = run?.tape?.replay ? run.tape.response(purpose) : await connection.send(call);
       if (span) headers = Math.round((performance.now() - span.start) * 100) / 100;
       status = res.status;
       retryAfter = res.headers.get("retry-after");
       if (res.ok)
-        reply = await (run?.tape?.replay ? readReply : connection.read)(res, () => {
-          if (span && firstChunk === undefined)
-            firstChunk = Math.round((performance.now() - span.start) * 100) / 100;
-          alive();
-        });
+        reply = await (run?.tape?.replay ? readReply(res, onData) : connection.read(res, call));
       else last = `${res.status} ${(await res.text()).slice(0, 2000)}`;
     } catch (e) {
       if (e instanceof Halt) {
@@ -250,7 +253,6 @@ export async function chat(
         throw new Halt("invalid_reply");
       }
       run?.tape?.record(purpose, reply);
-      if (reply.notes) rec?.event("connection.reply", { connection: adapter.connection, ...reply.notes });
       if (purpose === "summary") {
         usage.summary_requests = (usage.summary_requests ?? 0) + 1;
         usage.summary_input_tokens = (usage.summary_input_tokens ?? 0) + (reply.usage?.prompt_tokens ?? 0);
@@ -298,6 +300,10 @@ export async function chat(
       return message;
     }
     if (reply?.error) {
+      if (adapter.connection && adapter.connection !== "openai" && reply.usage) {
+        count(usage, reply.usage, 0);
+        run?.account(reply.usage.prompt_tokens, reply.usage.completion_tokens);
+      }
       status = Number(reply.error.code) || 500;
       last = `${status} ${JSON.stringify({ error: reply.error }).slice(0, 2000)}`;
     }

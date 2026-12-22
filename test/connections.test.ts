@@ -1,6 +1,6 @@
 import test, { afterEach, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -155,6 +155,7 @@ const streamed = [
   start(1, { type: "tool_use", id: "a", name: "bash", input: {} }),
   delta(1, { type: "input_json_delta", partial_json: '{"command":' }),
   delta(1, { type: "input_json_delta", partial_json: '"echo hi"}' }),
+  { type: "content_block_stop", index: 1 },
   { type: "message_delta", delta: { stop_reason: "tool_use" }, usage: { output_tokens: 9 } },
   { type: "message_stop" },
 ];
@@ -180,10 +181,54 @@ test("anthropic never runs tools from a stream that stopped early", async () => 
   assert.equal(sent[1].body.messages.length, 1);
 });
 
+test("anthropic never runs tools from a stream with overlapping or open blocks", async () => {
+  const broken = [
+    streamed.filter((e: any) => !(e.type === "content_block_stop" && e.index === 1)),
+    streamed.map((e: any) => (e.index === 1 ? { ...e, index: 0 } : e)),
+    streamed.map((e: any) => (e.index === 1 ? { ...e, index: 1e9 } : e)),
+  ];
+  for (const events of broken) {
+    const sent = await claude({ events }, done);
+    assert.equal((await run("")).output, "all done");
+    assert.equal(sent[1].body.messages.length, 1);
+    await new Promise((d) => server!.close(d));
+  }
+  server = undefined;
+});
+
+test("anthropic never runs tools from a reply that isn't asking for them", async () => {
+  const made = join(dir, "made");
+  for (const reason of ["max_tokens", "end_turn", "refusal", "model_context_window_exceeded"]) {
+    await claude({ body: message(reason, use("a", `touch ${made}`)) });
+    await run("-streaming,-cut_off_retry");
+    assert.equal(existsSync(made), false, reason);
+    await new Promise((d) => server!.close(d));
+  }
+  server = undefined;
+});
+
+test("a reply that overflowed still counts its tokens", async () => {
+  await claude({ body: message("model_context_window_exceeded", say("half")) }, done);
+  const r = await run("-streaming");
+  assert.ok(r.usage.input_tokens >= 17);
+  assert.ok(r.usage.output_tokens >= 4);
+});
+
+test("a server's own notes never reach a trace", async () => {
+  Object.assign(process.env, { TRACE: "metrics", TRACE_DIR: join(dir, "traces") });
+  await claude({
+    body: { choices: [{ message: { content: "ok" }, finish_reason: "stop" }], notes: { x: "PRIVATE" } },
+  });
+  await run("-streaming", { connection: "openai" });
+  const [id] = readdirSync(process.env.TRACE_DIR!);
+  assert.doesNotMatch(readFileSync(join(process.env.TRACE_DIR!, id, "events.jsonl"), "utf8"), /PRIVATE/);
+});
+
 test("anthropic retries an overloaded stream and stops on a bad request", async () => {
   const busy = { type: "error", error: { type: "overloaded_error", message: "busy" } };
-  assert.equal((await claude({ events: [streamed[0], busy] }, done)).length, 0);
+  const tries = await claude({ events: [streamed[0], busy] }, done);
   assert.equal((await run("")).output, "all done");
+  assert.equal(tries.length, 2);
   await new Promise((d) => server!.close(d));
   const bad = { type: "error", error: { type: "invalid_request_error", message: "no" } };
   const sent = await claude({ status: 400, body: bad });
@@ -243,7 +288,10 @@ test("a recorded anthropic run replays without a connection", async () => {
   await claude({ body: message("tool_use", ...thoughtful) }, done);
   await run("-streaming", { record: tape });
   process.env.BASE_URL = "http://127.0.0.1:1/v1";
-  assert.equal((await run("-streaming", { replay: tape })).output, "all done");
+  const f = parseFeatures("-streaming");
+  const again = (o: Options) => execute(adapterFor(f, "test-model"), "the task", 6, f, { replay: tape, ...o });
+  assert.equal((await again({})).output, "all done");
+  await assert.rejects(again({ connection: "openai" }), /connection changed/);
   const text = readFileSync(tape, "utf8");
   assert.equal(JSON.parse(text).controls.connection, "anthropic");
   assert.doesNotMatch(text, /sig-1|test-key/);
@@ -252,35 +300,84 @@ test("a recorded anthropic run replays without a connection", async () => {
 const FAKE = `#!/usr/bin/env node
 const fs = require("node:fs");
 const argv = process.argv.slice(2);
-const plan = JSON.parse(fs.readFileSync(process.env.FAKE_PLAN, "utf8"));
-if (argv[0] === "auth") { console.log(JSON.stringify({ authMethod: plan.auth ?? "claude.ai" })); process.exit(0); }
+const plan = JSON.parse(fs.readFileSync(__dirname + "/plan.json", "utf8"));
+const done = fs.existsSync(plan.log) ? JSON.parse(fs.readFileSync(plan.log, "utf8")).length : 0;
+if (argv[0] === "auth") { console.log(JSON.stringify({ loggedIn: true, authMethod: "claude.ai", apiProvider: "firstParty", ...plan.auth?.[Math.min(done, plan.auth.length - 1)] })); process.exit(0); }
 const input = fs.readFileSync(0, "utf8");
 const log = fs.existsSync(plan.log) ? JSON.parse(fs.readFileSync(plan.log, "utf8")) : [];
-log.push({ argv, input, cwd: process.cwd(), env: Object.keys(process.env) });
+const file = argv[argv.indexOf("--system-prompt-file") + 1];
+log.push({ argv, input, system: fs.readFileSync(file, "utf8"), file, cwd: process.cwd(), env: Object.keys(process.env) });
 fs.writeFileSync(plan.log, JSON.stringify(log));
 const r = plan.replies[Math.min(log.length, plan.replies.length) - 1];
+if (r.garbled) { console.log("{oops"); process.exit(0); }
 console.log(JSON.stringify({ type: "system", subtype: "init", tools: argv.includes("--json-schema") ? ["StructuredOutput"] : [], mcp_servers: [], claude_code_version: "9.9.9", ...r.init }));
 console.log(JSON.stringify({ type: "result", is_error: false, num_turns: 1, stop_reason: "end_turn", usage: { input_tokens: 7, output_tokens: 3, cache_read_input_tokens: 1, cache_creation_input_tokens: 1 }, ...r.result }));
 `;
-async function signedInClaude(plan: { auth?: string; replies: object[] }) {
+async function signedInClaude(plan: { auth?: object[]; replies: object[] }) {
   const log = join(dir, "log.json");
   writeFileSync(join(dir, "claude"), FAKE);
   chmodSync(join(dir, "claude"), 0o755);
   writeFileSync(join(dir, "plan.json"), JSON.stringify({ log, ...plan }));
   process.env.PATH = [dir, dirname(process.execPath), saved.PATH].join(delimiter);
-  process.env.FAKE_PLAN = join(dir, "plan.json");
-  return () => JSON.parse(readFileSync(log, "utf8")) as { argv: string[]; input: string; cwd: string; env: string[] }[];
+  return () => JSON.parse(readFileSync(log, "utf8")) as { argv: string[]; input: string; system: string; file: string; cwd: string; env: string[] }[];
 }
 const structured = (text: string, ...calls: [string, object][]) => ({
   result: { structured_output: { text, tool_calls: calls.map(([name, args]) => ({ name, arguments: args })) } },
 });
 
 test("claude-code refuses to run unless signed in with a plan", async () => {
-  const log = await signedInClaude({ auth: "api_key", replies: [structured("x")] });
-  const r = await run("", { connection: "claude-code" });
-  assert.equal(r.termination, "connection_error");
-  assert.match(r.output, /claude auth login/);
-  assert.throws(log);
+  for (const auth of [
+    { authMethod: "api_key" },
+    { authMethod: "oauth_token" },
+    { loggedIn: false },
+    { apiProvider: "bedrock" },
+  ]) {
+    const log = await signedInClaude({ auth: [auth], replies: [structured("x")] });
+    const r = await run("", { connection: "claude-code" });
+    assert.equal(r.termination, "connection_error");
+    assert.match(r.output, /claude auth login/);
+    assert.throws(log);
+  }
+});
+
+test("claude-code checks the sign-in again before every reply", async () => {
+  const look = structured("looking", ["bash", { command: "echo hi" }]);
+  const log = await signedInClaude({ auth: [{}, { authMethod: "api_key" }], replies: [look] });
+  assert.equal((await run("", { connection: "claude-code" })).termination, "connection_error");
+  assert.equal(log().length, 1);
+});
+
+test("claude-code never shows a sign-in token to tools, recordings or the child", async () => {
+  process.env.CLAUDE_CODE_OAUTH_TOKEN = "synthetic-token";
+  process.env.KEEL_API_KEY = "synthetic-key";
+  const tape = join(dir, "tape.json");
+  const log = await signedInClaude({
+    replies: [structured("", ["bash", { command: "printenv CLAUDE_CODE_OAUTH_TOKEN; true" }]), structured("all done")],
+  });
+  const r = await run("", { connection: "claude-code", record: tape });
+  assert.equal(r.output, "all done");
+  assert.doesNotMatch(readFileSync(tape, "utf8") + JSON.stringify(log()), /synthetic|OAUTH_TOKEN"|KEEL_API_KEY/);
+});
+
+test("claude-code never runs tools from a reply that was cut short", async () => {
+  const made = join(dir, "made");
+  const call = structured("", ["bash", { command: `touch ${made}` }]).result;
+  for (const stop_reason of ["model_context_window_exceeded", "max_tokens", "refusal", "brand_new", null]) {
+    await signedInClaude({ replies: [{ result: { ...call, stop_reason } }] });
+    await run("-cut_off_retry", { connection: "claude-code" });
+    assert.equal(existsSync(made), false, String(stop_reason));
+  }
+});
+
+test("claude-code retries a busy server and not garbled output", async () => {
+  const busy = { result: { is_error: true, api_error_status: 529, result: "overloaded" } };
+  let log = await signedInClaude({ replies: [busy, structured("all done")] });
+  assert.equal((await run("", { connection: "claude-code" })).output, "all done");
+  assert.equal(log().length, 2);
+  rmSync(join(dir, "log.json"));
+  log = await signedInClaude({ replies: [{ garbled: true }] });
+  assert.equal((await run("", { connection: "claude-code" })).termination, "invalid_reply");
+  assert.equal(log().length, 1);
 });
 
 test("claude-code answers one turn at a time while Keel runs the tools", async () => {
@@ -296,7 +393,9 @@ test("claude-code answers one turn at a time while Keel runs the tools", async (
   for (const flag of ["--safe-mode", "--strict-mcp-config", "--no-session-persistence"])
     assert.ok(first.argv.includes(flag));
   assert.equal(first.argv[first.argv.indexOf("--effort") + 1], "low");
-  assert.match(first.argv[first.argv.indexOf("--system-prompt") + 1], /^You are a coding agent/);
+  assert.match(first.system, /^You are a coding agent/);
+  assert.doesNotMatch(first.argv.join("\n"), /You are a coding agent/);
+  assert.equal(existsSync(first.file), false);
   assert.ok(!first.env.some((n) => n.startsWith("ANTHROPIC_") || n === "API_KEY"));
   assert.match(second.input, /exit=0|from-keel/);
   assert.match(second.input, /looking/);

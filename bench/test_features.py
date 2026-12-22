@@ -68,11 +68,48 @@ class Profiles(unittest.TestCase):
         self.assertTrue(chosen["streaming"])
         self.assertFalse(chosen["cut_off_retry"])
         self.assertFalse(chosen["context_management"])
-        self.assertNotIn("planning", chosen)
+        self.assertTrue(chosen["planning"])
+        self.assertFalse(features.parse("-planning", features.profile())["planning"])
+
+    def test_labels_differ_when_a_profile_feature_is_overridden(self) -> None:
+        self.use({"features": {"planning": True}})
+        self.assertNotIn("planning", features.profile_label())
+        self.assertRegex(features.profile_label("-planning"), "^without-planning-profile-")
+
+    def test_settings_that_clash_are_rejected_before_anything_runs(self) -> None:
+        self.use({"tools": {"native": "bash"}}, KEEL_FEATURES="-native_tools")
+        with self.assertRaisesRegex(ValueError, "tools.native requires native_tools"):
+            features.profile()
+
+    def test_a_profile_with_a_time_limit_is_checked_at_once(self) -> None:
+        self.use({"limits": {"milliseconds": 900000}})
+        with mock.patch.object(features.subprocess, "run", side_effect=lambda *a, real=features.subprocess.run, **k: real(*a, **{**k, "timeout": 10})):
+            self.assertEqual(features.profile()["limits"], {"milliseconds": 900000})
+
+    def test_the_profile_is_pinned_when_the_run_starts(self) -> None:
+        self.use({"effort": "low"})
+        source = Path(os.environ["KEEL_PROFILE"])
+        label, pinned = features.profile_label(), features.profile_path()
+        source.write_text('{"effort": "high"}')
+        self.assertEqual(features.profile(), {"effort": "low"})
+        self.assertEqual(features.profile_label(), label)
+        os.environ["KEEL_PROFILE"] = str(pinned)
+        self.assertEqual(features.profile_label(), label)
+
+    def test_a_profile_address_is_used_from_inside_the_container(self) -> None:
+        for url, seen in [
+            ("https://models.example/v1", "https://models.example/v1"),
+            ("http://127.0.0.1:11434/v1", "http://host.docker.internal:11434/v1"),
+            ("http://localhost/v1", "http://host.docker.internal/v1"),
+        ]:
+            self.assertEqual(features.base_url({"baseUrl": url}, "local"), seen)
 
     def test_label_names_the_profile_and_its_contents(self) -> None:
         self.use({"effort": "low"})
-        self.assertRegex(features.profile_label(), r"^profile-my-model-[0-9a-f]{8}$")
+        first = features.profile_label()
+        self.assertRegex(first, r"^profile-my-model-[0-9a-f]{8}$")
+        self.use({"effort": "high"})
+        self.assertNotEqual(features.profile_label(), first)
 
     def test_a_bad_profile_is_rejected_before_anything_runs(self) -> None:
         self.use({"efort": "low"})

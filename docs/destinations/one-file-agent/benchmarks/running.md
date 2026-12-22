@@ -23,7 +23,7 @@ To benchmark a model with everything it's tuned for, pass its profile:
 PROFILE=profiles/qwen.json MODELS=ollama/qwen3-coder:30b bench/baseline.sh
 ```
 
-The profile's features, limits, prompt, tools and checks all apply inside each container. `MODELS`, `KEEL_BASE_URL` and any `KEEL_` setting you give still win. The run is named after the profile and a short hash of its contents, and the manifest records both. For `harbor run` or `bench/swebench_lite.py` on their own, set `KEEL_PROFILE` instead.
+The profile's features, limits, prompt, tools and checks all apply inside each container. `MODELS`, `KEEL_BASE_URL` and any `KEEL_` setting you give still win. Keel checks the profile first and keeps a copy for the whole run, so later edits only affect the next one. A `baseUrl` on `localhost` reaches your machine from inside the container. The run is named after the profile and a short hash of its contents, and the manifest records both. For `harbor run` or `bench/swebench_lite.py` on their own, set `KEEL_PROFILE` instead.
 
 Each model gets its own folder, `runs/<trial>/<run>/`, with a `manifest.json` that records the commit, the machine and the exact tasks, next to the results for every benchmark. That makes models easy to compare side by side. The trial is `native-tools` by default and `text-and-bash` with `KEEL_FEATURES=-native_tools`; set `TRIAL` to start a new one. Set `EFFORT`, for example `EFFORT=max`, to run at a given reasoning effort: the manifest and the scoreboard record it, and the folder gets an `-<effort>` suffix unless you set `RUN`.
 
