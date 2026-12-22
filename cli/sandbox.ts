@@ -90,9 +90,12 @@ export function canSandbox() {
 
 // Linked worktrees and projects inside a larger repository keep Git's files elsewhere.
 function gitFolders(root: string): string[] {
-  // A bare repository has no top level, so Git ends with an error after naming the first two.
-  const r = spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", "--show-toplevel"], { cwd: root, encoding: "utf8" });
-  return (r.stdout ?? "").split("\n").filter((p) => path.isAbsolute(p)).map(real);
+  // One question at a time, because a folder's name can hold a line break. A bare repository has no top level.
+  return ["--git-dir", "--git-common-dir", "--show-toplevel"]
+    .map((what) => spawnSync("git", ["rev-parse", "--path-format=absolute", what], { cwd: root, encoding: "utf8" }))
+    .map((r) => (r.status === 0 ? r.stdout.replace(/\n$/, "") : ""))
+    .filter((p) => path.isAbsolute(p))
+    .map(real);
 }
 
 export function sandboxProfile(root: string, scratch: string, limits: Limits = {}): string {

@@ -253,6 +253,8 @@ test("a command can't get at the Git settings by moving folders, or through a pe
     fs.mkdirSync(path.join(bare, "other"));
     fs.mkdirSync(path.join(bare, "reftable"));
     fs.writeFileSync(path.join(bare, "reftable/tables.list"), "x");
+    const broken = path.join(base, "app\ncopy.git");
+    git(base, "clone", "-q", "--bare", main, broken);
     const apart = path.join(base, "apart"), kept = path.join(apart, "deep/metadata");
     fs.mkdirSync(path.dirname(kept), { recursive: true });
     git(apart, "init", "-q", "--separate-git-dir", kept);
@@ -263,6 +265,7 @@ test("a command can't get at the Git settings by moving folders, or through a pe
       [path.join(base, "w/tree"), [w], main, [main, w]],
       [path.join(bare, "tree"), [bare], bare, [bare, path.join(bare, "hooks"), path.join(bare, "worktrees/tree"), path.join(bare, "reftable/tables.list")]],
       [apart, [], kept, [kept, path.dirname(kept), apart]],
+      [broken, [], broken, [broken]],
       [bare, [], bare, [bare, path.join(bare, "hooks")]],
     ] as const) {
       const guard = new Guard(root, { write: [...write] }, process.env, scratch);
@@ -274,7 +277,7 @@ test("a command can't get at the Git settings by moving folders, or through a pe
       const free = sh(`mkdir free && mv free "$TMPDIR/free" && rmdir "$TMPDIR/free"`);
       assert.equal(free.status, 0, free.stderr);
       if (held === bare) assert.equal(sh(`echo x > "${bare}/other/f" && echo x > f`).status, 0);
-      const config = path.join(held, held === bare || held === kept ? "config" : ".git/config"), before = fs.readFileSync(config, "utf8");
+      const config = path.join(held, [bare, broken, kept].includes(held) ? "config" : ".git/config"), before = fs.readFileSync(config, "utf8");
       for (const s of [`echo X >> '${config}'`, `ln '${config}' "$TMPDIR/link"`, ...moves.map((m) => `cd /; mv '${m}' "$TMPDIR/x"`)]) {
         const r = sh(s);
         assert.equal(r.status, 1, s + r.stderr);

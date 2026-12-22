@@ -488,7 +488,7 @@ const ending = (a: Attempt) =>
   a.state === "ready"
     ? `Ready for you on branch ${a.branch}. Look at it with: npm run improve -- show ${name(a)}`
     : a.state === "blocked"
-      ? `Stopped, because it could not work: ${a.reason}\nThe task stays on the list.`
+      ? `Stopped, because it could not work: ${a.reason}\nTo try it again: npm run improve -- run ${a.id}`
       : `Not handed over: ${a.reason}\nSee what happened with: npm run improve -- show ${name(a)}`;
 const status = (a: Attempt) =>
   a.decision ? (a.decision.accepted ? "accepted" : "rejected") : { ready: "ready for you", failed: "did not pass", blocked: "could not run" }[a.state];
