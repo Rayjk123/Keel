@@ -92,7 +92,10 @@ const schemaFor = (tools: NonNullable<Wire["tools"]>) => ({
 });
 
 function toKeel(lines: Line[], result: Result, structured: boolean, note: Call["note"]): WireReply {
-  const init = lines.find((l) => l.type === "system" && l.subtype === "init");
+  const inits = lines.filter((l) => l.type === "system" && l.subtype === "init");
+  if (inits.some((l) => !PLAN_SOURCES.includes(l.apiKeySource)))
+    throw new Halt("connection_error", "Claude Code used an API key instead of your plan. Run: claude auth login");
+  const [init] = inits;
   if (result.is_error) {
     const text = String(result.result ?? "unknown error");
     const status = result.api_error_status;
@@ -100,10 +103,8 @@ function toKeel(lines: Line[], result: Result, structured: boolean, note: Call["
     return { error: { code: status || 400, message: text }, usage: usageOf(result.usage) };
   }
   const tools = (init?.tools ?? []) as string[];
-  if (!init || tools.some((t) => t !== REPLY_TOOL) || (init.mcp_servers as unknown[] | undefined)?.length)
+  if (inits.length !== 1 || tools.some((t) => t !== REPLY_TOOL) || (init.mcp_servers as unknown[] | undefined)?.length)
     throw new Halt("connection_error", "Claude Code loaded tools of its own: " + tools.join(", "));
-  if (!PLAN_SOURCES.includes(init.apiKeySource))
-    throw new Halt("connection_error", "Claude Code used an API key instead of your plan. Run: claude auth login");
   const version = String(init.claude_code_version);
   note({
     claude_code: /^\d+(?:\.\d+){1,3}$/.test(version) ? version : "unknown",
@@ -189,8 +190,8 @@ export const claudeCode: Connection = {
       const [result] = results;
       if (results.length === 1 && (out.status === 0 || result.is_error))
         return Response.json(withUsage(result.usage, () => toKeel(lines, result, !!tools, note)));
-      const message = "claude failed: " + (out.stderr || out.stdout).trim().slice(-500);
-      return Response.json({ error: { code: 400, message } });
+      const message = `claude failed (${out.signal ?? "exit code " + out.status}) ${out.stderr.trim().slice(-500)}`;
+      return Response.json({ error: { code: 400, message }, usage: usageOf(result?.usage) });
     } finally {
       rmSync(folder, { recursive: true, force: true });
     }

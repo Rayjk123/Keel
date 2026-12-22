@@ -40,12 +40,13 @@ def pin(value: str) -> Path:
     pinned = CACHE / hashlib.sha256(data).hexdigest() / path.name
     if not pinned.exists() or pinned.read_bytes() != data:
         pinned.parent.mkdir(parents=True, exist_ok=True)
-        pinned.parent.chmod(0o700)
         partial = pinned.with_name(f"{uuid.uuid4().hex}.partial")
         partial.touch(mode=0o600)
         partial.write_bytes(data)
-        partial.chmod(path.stat().st_mode & 0o777)
         partial.replace(pinned)
+    if pinned != path:
+        pinned.parent.chmod(0o700)
+        pinned.chmod(path.stat().st_mode & 0o777)
     return pinned
 
 
@@ -91,8 +92,8 @@ def profile_label(spec: str = "") -> str:
     extra = [f"{'with' if chosen.get(n) else 'without'}-{n.replace('_', '-')}" for n in sorted({*own, *chosen} - {*NAMES}) if bool(own.get(n)) != bool(chosen.get(n))]
     extra += [f"{word}-{os.environ[key]}" for word, key in (("steps", "KEEL_MAX_STEPS"), ("window", "KEEL_CONTEXT_WINDOW")) if os.environ.get(key)]
     if os.environ.get("KEEL_BASE_URL"):
-        extra.append("server-" + hashlib.sha256(os.environ["KEEL_BASE_URL"].encode()).hexdigest()[:6])
-    return "-".join([*extra, "profile", name, hashlib.sha256(path.read_bytes()).hexdigest()[:8]])
+        extra.append("server-" + hashlib.sha256(os.environ["KEEL_BASE_URL"].encode()).hexdigest()[:12])
+    return "-".join([*extra, "profile", name, hashlib.sha256(path.read_bytes()).hexdigest()[:16]])
 
 
 def base_url(settings: dict, default: str) -> str | None:

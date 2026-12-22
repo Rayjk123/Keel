@@ -1,4 +1,5 @@
 import { setTimeout as waitFor } from "node:timers/promises";
+import { flattened } from "./anthropic.ts";
 import { session } from "./reliability.ts";
 import { Halt } from "./trajectory.ts";
 import { trace, redact } from "./observability.ts";
@@ -110,6 +111,9 @@ function count(usage: Usage, u: WireReply["usage"], sentChars: number) {
   saveUsage(usage);
 }
 
+const OVERFLOW =
+  /context[_ ](?:length|window)[_ ]exceeded|maximum context length|exceeds?.{0,30}context (?:size|length|window)|(?:input|prompt) (?:is )?too long/i;
+
 export async function chat(
   adapter: Adapter,
   messages: Message[],
@@ -127,17 +131,19 @@ export async function chat(
     injected.push([feature, bytes]),
   );
   const rec = trace(usage);
+  const route = session(usage)?.options.connection ?? adapter.connection ?? "openai";
+  const claude = route !== "openai";
   if (rec) {
+    const unsent = route === "claude-code" || (route === "anthropic" && flattened(wire));
     const reasoning = messages.flatMap((m) => m.parts).filter((p) => p.type === "reasoning");
     const bytes = reasoning.reduce((n, r) => n + Buffer.byteLength(JSON.stringify(r)), 0);
     rec.event("reasoning.replay", {
       enabled: features.reasoning_replay,
       available_bytes: bytes,
-      replayed_bytes: features.reasoning_replay ? bytes : 0,
+      replayed_bytes: features.reasoning_replay && !unsent ? bytes : 0,
     });
   }
   const run = session(usage);
-  const claude = (run?.options.connection ?? adapter.connection ?? "openai") !== "openai";
   if (purpose === "agent" && run?.control.enabled)
     rec?.event("capability.advertised", {
       tools: run.control.schemas().map((t) => t.name),
@@ -203,6 +209,7 @@ export async function chat(
     };
     let status = 0;
     let reply: WireReply | undefined;
+    let spent: WireReply["usage"];
     try {
       alive();
       const onData = () => {
@@ -228,7 +235,9 @@ export async function chat(
       else last = `${res.status} ${(await res.text()).slice(0, 2000)}`;
     } catch (e) {
       if (e instanceof Halt) {
+        spent = e.usage;
         if (e.usage) count(usage, e.usage, 0);
+        if (claude && !run?.signal?.aborted) run?.tape?.halted(e.reason, e.usage);
         if (span) rec!.end(span, { error: true, purpose, category: e.reason });
         throw e;
       }
@@ -237,12 +246,13 @@ export async function chat(
       last = `${err.name}: ${err.message}${err.cause instanceof Error ? ` (${err.cause.name}: ${err.cause.message})` : ""}`;
     } finally {
       clearTimeout(timer);
+      spent ??= reply?.usage;
       run?.lifecycle.emit("after_model", owner, purpose, {
         ms: performance.now() - began,
         requests: 1,
-        input: reply?.usage?.prompt_tokens ?? 0,
-        output: reply?.usage?.completion_tokens ?? 0,
-        missing: reply?.usage?.prompt_tokens == null || reply.usage.completion_tokens == null ? 1 : 0,
+        input: spent?.prompt_tokens ?? 0,
+        output: spent?.completion_tokens ?? 0,
+        missing: spent?.prompt_tokens == null || spent.completion_tokens == null ? 1 : 0,
       });
     }
     if (status >= 200 && status < 300 && !reply) {
@@ -327,14 +337,14 @@ export async function chat(
               : "response",
       });
     run?.check();
-    run?.tape?.fault(status, claude && reply?.error ? { error: reply.error, usage: reply.usage } : undefined);
+    const overflow = OVERFLOW.test(last);
+    const failure = { code: status, message: overflow ? "prompt is too long" : "recorded failure" };
+    run?.tape?.fault(status, claude ? { error: failure, usage: reply?.usage } : undefined);
     console.error(`model request failed (${last.slice(0, 200)}), attempt ${attempt + 1} of ${RETRIES + 1}`);
     if (
       features.context_management &&
       status &&
-      /context[_ ](?:length|window)[_ ]exceeded|maximum context length|exceeds?.{0,30}context (?:size|length|window)|(?:input|prompt) (?:is )?too long/i.test(
-        last,
-      )
+      overflow
     ) {
       throw new ContextOverflow(last);
     }

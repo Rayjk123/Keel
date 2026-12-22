@@ -266,6 +266,7 @@ export async function begin(usage: Usage, task: string, model: string, features:
           : (prompt ?? "default"),
       native_tool_set: session(usage)?.options.tools?.native ?? "all",
       text_replies: session(usage)?.options.textReplies ?? "strict",
+      max_output_tokens: session(usage)?.options.maxOutputTokens,
       activation: session(usage)?.options.activation,
       recovery: session(usage)?.options.recovery,
       completionPolicy: session(usage)?.completion,

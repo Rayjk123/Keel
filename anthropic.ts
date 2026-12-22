@@ -14,7 +14,6 @@ type Usage = {
 type Reply = {
   content: Block[];
   stop_reason?: string | null;
-  stop_details?: { category?: string | null } | null;
   usage?: Usage;
   input_transformations?: { type?: string }[];
 };
@@ -92,8 +91,11 @@ function asText(m: WireMessage): Block[] {
   return text.length ? [{ type: "text", text: text.join("\n") }] : [];
 }
 
+export const flattened = (wire: Wire) =>
+  !wire.tools?.length && wire.messages.some((m) => !!m.tool_calls?.length);
+
 export function toClaude(wire: Wire) {
-  const plain = !wire.tools?.length && wire.messages.some((m) => m.tool_calls?.length);
+  const plain = flattened(wire);
   const system = wire.messages.flatMap((m) => (m.role === "system" && m.content ? [m.content] : []));
   const messages: Turn[] = [];
   for (const m of wire.messages) {
@@ -163,10 +165,8 @@ export function withUsage<T>(usage: Usage | undefined, read: () => T): T {
 }
 
 function toKeel(reply: Reply, note: Call["note"]): WireReply {
-  const dropped = reply.input_transformations?.length ?? 0;
+  const dropped = Array.isArray(reply.input_transformations) ? reply.input_transformations.length : 0;
   if (dropped) note({ reasoning_blocks_dropped: dropped });
-  const refusal = reply.stop_details?.category;
-  if (refusal && /^[\w-]{1,40}$/.test(refusal)) note({ refusal });
   if (reply.stop_reason === "model_context_window_exceeded") return overflowed(reply.usage);
   if (!Array.isArray(reply.content)) throw new Halt("invalid_reply");
   const blocks = reply.content.filter((b) => b.type !== "text" || b.text);
@@ -231,7 +231,7 @@ async function readStream(res: Response, { alive, note }: Call): Promise<WireRep
       reply.usage = { ...event.message?.usage };
       reply.input_transformations = event.message?.input_transformations ?? reply.input_transformations;
     } else if (event.type === "content_block_start" && event.content_block) {
-      if (reply.stop_reason || index !== reply.content.length || index > 1023) throw new Error("the stream sent blocks out of order");
+      if (reply.stop_reason != null || index !== reply.content.length || index > 1023) throw new Error("the stream sent blocks out of order");
       reply.content.push({ ...event.content_block });
       open.add(index);
     } else if (event.type === "content_block_delta" && event.delta) {
@@ -244,11 +244,10 @@ async function readStream(res: Response, { alive, note }: Call): Promise<WireRep
     } else if (event.type === "content_block_stop") {
       if (!open.delete(index)) throw new Error("the stream closed a block that isn't open");
     } else if (event.type === "message_delta") {
-      const reason = event.delta?.stop_reason as string | undefined;
-      if (reason && reply.stop_reason && reason !== reply.stop_reason)
+      const reason = (event.delta?.stop_reason ?? undefined) as string | undefined;
+      if (reason !== undefined && reason !== (reply.stop_reason ?? reason))
         throw new Error("the stream gave two stop reasons");
-      reply.stop_reason = reason ?? reply.stop_reason;
-      reply.stop_details = (event.delta?.stop_details as Reply["stop_details"]) ?? reply.stop_details;
+      reply.stop_reason ??= reason;
       reply.usage = { ...reply.usage, ...event.usage };
     } else if (event.type === "error") failure = event.error ?? {};
     done = event.type === "message_stop" || !!failure;
@@ -273,6 +272,7 @@ export const anthropic: Connection = {
   send: ({ wire, features, effort, maxOutputTokens, signal }: Call) =>
     fetch(`${process.env.BASE_URL ?? "https://api.anthropic.com/v1"}/messages`, {
       method: "POST",
+      redirect: "error",
       headers: {
         "Content-Type": "application/json",
         "x-api-key": process.env.API_KEY ?? "none",

@@ -28,6 +28,7 @@ type Entry =
       status?: number;
       retryAfter?: string;
       reply?: WireReply;
+      halt?: string;
       fault?: "disconnect" | "broken_stream" | "malformed" | "timeout";
     }
   | { kind: "tool"; name: string; args: unknown; output: string; error?: boolean; submitted?: boolean };
@@ -127,7 +128,9 @@ export class Tape {
   response(purpose: string): Response {
     const e = this.next();
     if (e.kind === "fault") {
-      if (e.reply) return Response.json(e.reply);
+      if (e.halt)
+        throw Object.assign(new Halt(e.halt), { usage: e.reply?.usage });
+      if (e.reply) return Response.json(e.reply, { headers: { "retry-after": "0" } });
       if (e.fault === "disconnect") throw new TypeError("injected disconnect");
       if (e.fault === "timeout") throw new DOMException("injected timeout", "TimeoutError");
       if (e.fault === "broken_stream")
@@ -158,6 +161,9 @@ export class Tape {
         ? { kind: "fault", status, ...(reply ? { reply } : {}) }
         : { kind: "fault", fault: "disconnect" },
     );
+  }
+  halted(halt: string, usage: WireReply["usage"]) {
+    this.add({ kind: "fault", halt, reply: { usage } });
   }
   async tool(call: ToolCallPart, execute: () => Promise<Part>): Promise<Part> {
     if (this.replay) {

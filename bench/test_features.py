@@ -78,7 +78,7 @@ class Profiles(unittest.TestCase):
 
     def test_labels_name_overridden_limits(self) -> None:
         self.use({"effort": "low"}, KEEL_MAX_STEPS="20", KEEL_CONTEXT_WINDOW="8192", KEEL_BASE_URL="http://h/v1")
-        self.assertRegex(features.profile_label(), r"^steps-20-window-8192-server-[0-9a-f]{6}-profile-")
+        self.assertRegex(features.profile_label(), r"^steps-20-window-8192-server-[0-9a-f]{12}-profile-")
 
     def test_an_override_can_fix_a_clash(self) -> None:
         self.use({"features": {"native_tools": False}, "tools": {"native": "bash"}}, KEEL_FEATURES="+native_tools")
@@ -121,7 +121,7 @@ class Profiles(unittest.TestCase):
     def test_label_names_the_profile_and_its_contents(self) -> None:
         self.use({"effort": "low"})
         first = features.profile_label()
-        self.assertRegex(first, r"^profile-my-model-[0-9a-f]{8}$")
+        self.assertRegex(first, r"^profile-my-model-[0-9a-f]{16}$")
         self.use({"effort": "high"})
         self.assertNotEqual(features.profile_label(), first)
 

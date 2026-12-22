@@ -68,6 +68,8 @@ def main() -> None:
     target = ROOT / "runs" / manifest["trial"] / run
     target.mkdir(parents=True, exist_ok=True)
     (target / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    if path:
+        (target / "manifest.json").chmod(path.stat().st_mode & 0o777)
 
 
 if __name__ == "__main__":
