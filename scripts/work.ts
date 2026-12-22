@@ -1,5 +1,5 @@
 // One task, start to finish, with nobody there: a model changes the project in this folder until the profile's checks pass.
-// `keel improve` starts it for each task, and `npm run eval:self` can grade it.
+// The loop in improve/ starts it for each task, anything else that hands out work can do the same, and `npm run eval:self` can grade it.
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";

@@ -1,4 +1,5 @@
-// `keel improve`: take a task from the project's list, do it in a separate copy, check it, and hand over a branch with proof.
+// The self-improvement loop, a script on top of Keel: take a task from the project's list, do it in a separate copy, check it, and hand over a branch with proof.
+// Keel itself only ever does one task, through scripts/work.ts. The list, the branches and your decisions are handled here.
 // It never merges, pushes or touches the files you have open. Whether a change is kept is always your decision.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -6,30 +7,31 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
+import { pathToFileURL } from "node:url";
 import { profile, type Profile } from "../config.ts";
 import { parseGraph, type CommandNode, type Graph } from "../features/verification-graph.ts";
 import { discard } from "../features/workspace.ts";
 import { filesNow, PLEASE_RETRY, type Work } from "../scripts/work.ts";
 import { command } from "../subprocess.ts";
 import { Halt } from "../trajectory.ts";
-import { isSecretFile, KEEL_ENV, readable, TrackingGuard, visible, type Permissions } from "./guard.ts";
-import { canSandbox } from "./sandbox.ts";
-import { steps } from "./setup.ts";
-import { Store, writePrivate } from "./store.ts";
+import { isSecretFile, KEEL_ENV, readable, TrackingGuard, visible, type Permissions } from "../cli/guard.ts";
+import { canSandbox } from "../cli/sandbox.ts";
+import { steps } from "../cli/setup.ts";
+import { Store, writePrivate } from "../cli/store.ts";
 
-export const USAGE = `usage: keel improve [list | run [ID] | show ID | accept ID | reject ID "why"]
+export const USAGE = `usage: npm run improve -- [list | run [ID] | show ID | accept ID | reject ID "why"]
 
-  keel improve             do the next task on the list
-  keel improve run ID      do this task, also when it was tried before
-      --count N            do up to N tasks, one after another
-      --from REF           start from this commit or branch instead of the current one
-      --profile FILE       use another profile than improve/profile.json
-      --yes                don't ask before running the checks for the first time
-  keel improve list        every task, and how many changes you accepted
-  keel improve show ID     what was changed and what checked it (--diff for the whole change)
-  keel improve accept ID   say that you want this change. You merge it yourself
-  keel improve reject ID   say that you don't, and why`;
-export const COMMANDS = ["list", "run", "show", "accept", "reject"];
+  (nothing)     do the next task on the list
+  run ID        do this task, also when it was tried before
+    --count N   do up to N tasks, one after another
+    --from REF  start from this commit or branch instead of the current one
+    --profile F use another profile than improve/profile.json
+    --yes       don't ask before running the checks for the first time
+  list          every task, and how many changes you accepted
+  show ID       what was changed and what checked it (--diff for the whole change)
+  accept ID     say that you want this change. You merge it yourself
+  reject ID     say that you don't, and why`;
+const COMMANDS = ["list", "run", "show", "accept", "reject"];
 
 export type Task = { id: string; title: string; task: string };
 type Plan = { tasks: Task[]; copy: string[]; profile: Profile & { verificationGraph: Graph }; hash: string };
@@ -170,7 +172,7 @@ function lock(store: Store) {
       } catch (e) {
         alive = (e as NodeJS.ErrnoException).code === "EPERM";
       }
-      if (alive) throw Error(`keel improve is already running here (process ${pid})`);
+      if (alive) throw Error(`the loop is already running here (process ${pid})`);
       fs.rmSync(file, { force: true });
     }
   }
@@ -312,7 +314,7 @@ export async function improve(o: Options = {}): Promise<Attempt[]> {
       // Whatever stopped this one would stop the next one too.
       if (a.state === "blocked") break;
     }
-    if (!done.length) say("Nothing left to do. Add tasks to improve/tasks.json, or do one again with: keel improve run ID");
+    if (!done.length) say("Nothing left to do. Add tasks to improve/tasks.json, or do one again with: npm run improve -- run ID");
     return done;
   } finally {
     release();
@@ -463,10 +465,10 @@ function bring(root: string, dir: string, copy: string[]) {
 const name = (a: Attempt) => a.id + (a.number > 1 ? `-${a.number}` : "");
 const ending = (a: Attempt) =>
   a.state === "ready"
-    ? `Ready for you on branch ${a.branch}. Look at it with: keel improve show ${name(a)}`
+    ? `Ready for you on branch ${a.branch}. Look at it with: npm run improve -- show ${name(a)}`
     : a.state === "blocked"
       ? `Stopped, because it could not work: ${a.reason}\nThe task stays on the list.`
-      : `Not handed over: ${a.reason}\nSee what happened with: keel improve show ${name(a)}`;
+      : `Not handed over: ${a.reason}\nSee what happened with: npm run improve -- show ${name(a)}`;
 const status = (a: Attempt) =>
   a.decision ? (a.decision.accepted ? "accepted" : "rejected") : { ready: "ready for you", failed: "did not pass", blocked: "could not run" }[a.state];
 const quote = (text: string) => text.trim().replace(/^/gm, "> ");
@@ -533,7 +535,7 @@ export async function decide(cwd: string, id: string, accepted: boolean, reason:
   return a;
 }
 
-export async function main(argv: string[]) {
+async function main(argv: string[]) {
   const words: string[] = [];
   const o: Options = {};
   let yes = false, diff = false;
@@ -557,9 +559,9 @@ export async function main(argv: string[]) {
   }
   const [what = "run", id, ...rest] = words;
   if (!COMMANDS.includes(what) || (rest.length && what !== "reject") || (id && what === "list")) throw Error(USAGE);
-  if (what !== "run" && (yes || o.from || o.profile || o.count)) throw Error("those options go with keel improve run");
-  if (diff && what !== "show") throw Error("--diff goes with keel improve show");
-  if (!id && ["show", "accept", "reject"].includes(what)) throw Error(`keel improve ${what} needs the name of a task`);
+  if (what !== "run" && (yes || o.from || o.profile || o.count)) throw Error("those options go with run");
+  if (diff && what !== "show") throw Error("--diff goes with show");
+  if (!id && ["show", "accept", "reject"].includes(what)) throw Error(`${what} needs the name of a task`);
   const { root, store } = await open(process.cwd());
   if (what === "list") return console.log(visible(overview(readTasks(path.join(root, "improve/tasks.json")).tasks, attempts(store))));
   if (what === "show") {
@@ -571,14 +573,14 @@ export async function main(argv: string[]) {
   }
   if (what === "accept" || what === "reject") {
     const reason = rest.join(" ").trim();
-    if (what === "reject" && !reason) throw Error('say why, so the next try can do better: keel improve reject ID "why"');
+    if (what === "reject" && !reason) throw Error('say why, so the next try can do better: npm run improve -- reject ID "why"');
     const a = await decide(process.cwd(), id, what === "accept", reason);
     if (what === "accept") console.log(`Noted. Nothing is merged yet. To merge it into the branch you are on:\n\n  git merge ${a.branch}`);
-    else console.log(`Noted. The branch ${a.branch} is still there. To try again with your reason: keel improve run ${a.id}`);
+    else console.log(`Noted. The branch ${a.branch} is still there. To try again with your reason: npm run improve -- run ${a.id}`);
     return;
   }
   if (id && o.count) throw Error("use a task or --count, not both");
-  if (!canSandbox()) throw Error("keel improve needs the macOS sandbox. Nobody is there to approve commands, so it won't run them without limits");
+  if (!canSandbox()) throw Error("this needs the macOS sandbox. Nobody is there to approve commands, so it won't run them without limits");
   // Your Mac would otherwise fall asleep halfway.
   spawn("/usr/bin/caffeinate", ["-i", "-w", String(process.pid)], { stdio: "ignore" }).on("error", () => {}).unref();
   if (!o.from) {
@@ -604,7 +606,7 @@ export async function main(argv: string[]) {
       async agree(text) {
         console.error(text);
         if (yes) return true;
-        if (!process.stdin.isTTY) throw Error("agree to this first: run keel improve in a terminal, or add --yes");
+        if (!process.stdin.isTTY) throw Error("agree to this first: start it in a terminal, or add --yes");
         const ask = createInterface({ input: process.stdin, output: process.stderr });
         try {
           return /^y(es)?$/i.test((await ask.question("Start? [y/n] ", { signal: stop.signal })).trim());
@@ -618,4 +620,12 @@ export async function main(argv: string[]) {
     if (!stop.signal.aborted) throw e;
     process.exitCode = 130;
   }
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {
+  // npm starts scripts in Keel's folder. The tasks belong to the folder the person is in.
+  if (process.env.npm_lifecycle_event === "improve" && process.env.INIT_CWD) process.chdir(process.env.INIT_CWD);
+  main(process.argv.slice(2)).catch((e) => {
+    console.error((e as Error).message);
+    process.exitCode = 2;
+  });
 }

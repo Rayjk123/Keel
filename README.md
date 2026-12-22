@@ -68,7 +68,7 @@ Keel works in the folder you run it from, so try it in a scratch directory first
 
 ### Let Keel work through a list
 
-`keel improve` takes the next task from a list, does it in a separate copy, runs your checks and a reviewer, and hands you a branch with proof. You decide what gets merged. See [Let Keel work through a list](improve/README.md).
+`npm run improve` takes the next task from a list, does it in a separate copy, runs your checks and a reviewer, and hands you a branch with proof. You decide what gets merged. See [Let Keel work through a list](improve/README.md).
 
 ### Coding features
 

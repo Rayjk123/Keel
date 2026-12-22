@@ -7,14 +7,14 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { attempts, checksIn, decide, improve, next, overview, readPlan, readTasks, type Attempt, type Options } from "../cli/improve.ts";
+import { attempts, checksIn, decide, improve, next, overview, readPlan, readTasks, type Attempt, type Options } from "../improve/loop.ts";
 import { canSandbox } from "../cli/sandbox.ts";
 import { Store } from "../cli/store.ts";
 import { work } from "../scripts/work.ts";
 import { Halt } from "../trajectory.ts";
 
 const start = process.cwd(), saved = { ...process.env }, quiet = console.error;
-const KEEL = path.join(import.meta.dirname, "../cli/keel.ts");
+const LOOP = path.join(import.meta.dirname, "../improve/loop.ts");
 let dir: string, root: string, store: Store;
 const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-C", root, ...args], { encoding: "utf8" }).trim();
 const put = (files: Record<string, string>, at = root) => {
@@ -302,22 +302,22 @@ test("Keel's own list can be started", () => {
   assert.equal(plan.tasks.length, 10);
   assert.ok(plan.profile.verificationGraph.required.includes("review"));
 });
-test("keel improve shows, accepts and rejects, and leaves other sentences to the conversation", async () => {
+test("the command shows, accepts and rejects", async () => {
   await go({ count: 2, worker: does("echo hello > a.txt") });
-  const keel = (...args: string[]) => {
-    const r = spawnSync(process.execPath, [KEEL, "improve", ...args], { cwd: root, encoding: "utf8", env: process.env });
+  const loop = (...args: string[]) => {
+    const r = spawnSync(process.execPath, [LOOP, ...args], { cwd: root, encoding: "utf8", env: process.env });
     return r.stdout + r.stderr;
   };
-  assert.match(keel("list"), /one +ready for you +Say hello/);
-  assert.match(keel("show", "one", "--diff"), /# Say hello[\s\S]*\+hello/);
-  assert.match(keel("reject", "one"), /say why/);
-  assert.match(keel("accept", "one"), /Nothing is merged yet[\s\S]*git merge keel\/one/);
+  assert.match(loop("list"), /one +ready for you +Say hello/);
+  assert.match(loop("show", "one", "--diff"), /# Say hello[\s\S]*\+hello/);
+  assert.match(loop("reject", "one"), /say why/);
+  assert.match(loop("accept", "one"), /Nothing is merged yet[\s\S]*git merge keel\/one/);
   assert.equal(git("show", "main:a.txt"), "old");
-  assert.match(keel("reject", "two", "not", "bye"), /Noted/);
+  assert.match(loop("reject", "two", "not", "bye"), /Noted/);
   assert.equal(attempts(store).find((a) => a.id === "two")!.decision!.reason, "not bye");
-  assert.match(keel("show", "nope"), /nothing has been done/);
-  assert.match(keel("--help"), /usage: keel improve/);
-  assert.match(keel("list", "--count", "2"), /go with keel improve run/);
+  assert.match(loop("show", "nope"), /nothing has been done/);
+  assert.match(loop("--help"), /usage: npm run improve/);
+  assert.match(loop("list", "--count", "2"), /go with run/);
 });
 
 // The real worker, with a scripted model.

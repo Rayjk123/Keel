@@ -1,25 +1,25 @@
 # Let Keel work through a list
 
-`keel improve` takes the next task from [tasks.json](tasks.json), does it in a separate copy of the project, and checks it. If every check passes, you get a branch and a report. Merging is always up to you.
+`npm run improve` takes the next task from [tasks.json](tasks.json), does it in a separate copy of the project, and checks it. If every check passes, you get a branch and a report. Merging is always up to you.
 
 You need macOS, Node 22.18 or later, and a signed-in Claude Code (`claude auth login`). From the Keel folder:
 
 ```sh
 npm install
-node cli/keel.ts improve
+npm run improve
 ```
 
-If you ran `npm link`, `keel improve` does the same. The first time, it shows you the model and the checks, and asks before it starts. It asks again whenever they change.
+The first time, it shows you the model and the checks, and asks before it starts. It asks again whenever they change.
 
 | Command | What it does |
 |---|---|
-| `keel improve` | Do the next task |
-| `keel improve run --count 3` | Do up to three, one after another |
-| `keel improve run ID` | Do this task, also if it was tried before |
-| `keel improve list` | Show every task, and how many changes you accepted |
-| `keel improve show ID` | Show what changed and what checked it. `--diff` adds the whole change |
-| `keel improve accept ID` | Record that you want it, and print the merge command |
-| `keel improve reject ID "why"` | Record that you don't. The next try at this task is told why |
+| `npm run improve` | Do the next task |
+| `npm run improve -- run --count 3` | Do up to three, one after another |
+| `npm run improve -- run ID` | Do this task, also if it was tried before |
+| `npm run improve -- list` | Show every task, and how many changes you accepted |
+| `npm run improve -- show ID` | Show what changed and what checked it. `--diff` adds the whole change |
+| `npm run improve -- accept ID` | Record that you want it, and print the merge command |
+| `npm run improve -- reject ID "why"` | Record that you don't. The next try at this task is told why |
 
 It starts from the commit you are on. Use `--from origin/main` for another one.
 
@@ -54,6 +54,22 @@ Make an `improve` folder with these files:
 - `profile.json`: a [Keel profile](../RELIABILITY.md) that names the checks in `verificationGraph`.
 - The checks: a [verification graph](../VERIFICATION.md).
 
+Then, in that project:
+
+```sh
+npm --prefix ~/path/to/Keel run improve
+```
+
 Write a task the way you would for someone new: what is wrong now, what should happen, and what must stay the same.
 
 `npm run eval:self` can [grade this worker](../eval/changes/README.md#can-keel-improve-keel) on tasks with hidden checks.
+
+## Hand out tasks another way
+
+[loop.ts](loop.ts) is a script on top of Keel. It owns the list, the branches and your decisions, and Keel knows nothing about them. [scripts/work.ts](../scripts/work.ts) does one task in the folder it is started in, and is all another program needs:
+
+```sh
+echo '{"task": "..."}' | node ~/path/to/Keel/scripts/work.ts PROFILE.json RESULT.json
+```
+
+It exits with 0 when every check passed, 1 when the work is not good enough, and 75 when it could not work and should be tried later. Start it in a copy, because it changes the files there.

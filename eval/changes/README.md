@@ -62,7 +62,7 @@ Use `--against OLDER_OUTPUT` to compare two workers or two versions of Keel. `--
 
 With Sonnet it got 6 of 6 tasks right in one try each. So with a strong model these tasks show when a change makes Keel worse, and there is little room to show that it got better.
 
-The worker behind [`keel improve`](../../improve/README.md) takes the same input, so it can be graded too. It repairs its work until Keel's checks and the reviewer accept it:
+The worker behind [`npm run improve`](../../improve/README.md) takes the same input, so it can be graded too. It repairs its work until Keel's checks and the reviewer accept it:
 
 ```sh
 npm run eval:self -- traces/improve-worker --seconds 7200 -- node $PWD/scripts/work.ts $PWD/improve/profile.json
