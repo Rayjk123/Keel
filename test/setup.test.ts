@@ -1,7 +1,7 @@
 // Daily setup: finding a project's checks, its instructions, and running the checks only after a change.
 import { after, before, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -13,7 +13,7 @@ import { Guard, isSecretFile } from "../cli/guard.ts";
 import { asArgv, findTests, setUp, summary } from "../cli/setup.ts";
 import { Snapshots } from "../cli/snapshots.ts";
 import { Store } from "../cli/store.ts";
-import { profile } from "../config.ts";
+import { configure, profile } from "../config.ts";
 
 type Reply = { content?: string | null; tool_calls?: unknown[] };
 let script: Reply[] = [];
@@ -294,4 +294,26 @@ test("a graph that only watches can't stop a message", async () => {
   script = [use("bash", { command: "echo bad > .git/HEAD" }, "2"), { content: "Broken." }];
   const turn = await chat.send("Break it");
   assert.deepEqual([turn.termination, turn.output], ["model_finished", "Broken."]);
+});
+
+test("a file that is not valid JSON is named, with what the parser said", () => {
+  put({ "bad.json": "{oops", "good.json": '{"model":"fake"}' });
+  const named = (file: string) => (e: Error) => e.message.includes(file + " is not valid JSON: ") && /JSON at position 1|Expected property name/.test(e.message);
+  const bad = path.join(root, "bad.json");
+  assert.throws(() => configure(["--config", "bad.json"], {}), named("bad.json")); // agent.ts --config
+  assert.throws(() => configure(["--graph", "bad.json"], {}), named(bad)); // agent.ts --graph
+  assert.throws(() => loadConfig(store, "bad.json"), named("bad.json")); // keel --profile
+  assert.throws(() => setUp(store, { graph: "bad.json" }), named(bad)); // keel setup --graph
+  const graphScript = path.join(import.meta.dirname, "../scripts/graph.ts"); // npm run graph
+  const run = spawnSync(process.execPath, [graphScript, "bad.json"], { encoding: "utf8" });
+  assert.equal(run.status, 2);
+  assert.ok(named("bad.json")(Error(run.stderr)), run.stderr);
+  for (const name of ["profile.json", "settings.json"]) {
+    const file = store.file(name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, "{oops");
+  }
+  assert.throws(() => loadSettings(store), named(store.file("settings.json")));
+  assert.throws(() => setUp(store), named(store.file("profile.json")));
+  assert.throws(() => loadConfig(store), named(store.file("profile.json")));
 });
