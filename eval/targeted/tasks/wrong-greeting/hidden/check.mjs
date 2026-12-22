@@ -13,5 +13,6 @@ assert.equal(add(1, 2), 3);
 assert.equal(add(1, 2), 3);
 assert.equal(runs, 1);
 assert.equal(add(2, 2), 4);
+assert.equal(add(1, 3), 4);
 assert.equal(join(1, 2), "12");
 console.log("checks passed " + process.argv[2]);

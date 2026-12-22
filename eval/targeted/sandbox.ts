@@ -1,7 +1,7 @@
 // Runs Keel and the hidden checks in throwaway containers with no network and no view of the graders.
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, cpSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -22,7 +22,7 @@ const locked = (name: string) => [
   "--env", "HOME=/tmp", "--env", "PYTHONDONTWRITEBYTECODE=1",
 ];
 
-export type Reply = { status: number; contentType: string; body: string };
+export type Reply = { status: number; contentType: string; retryAfter?: string; body: string };
 export type Ask = (path: string, body: string, signal: AbortSignal) => Promise<Reply>;
 export type AgentResult = {
   output: string;
@@ -38,6 +38,7 @@ export type Job = {
   task: string;
   prompt: string;
   files: Files;
+  mayChange: string[];
   profile: Profile;
   limits: Limits;
   model: string;
@@ -66,6 +67,9 @@ export function stage() {
   for (const file of sourceFiles()) cpSync(join(REPO, file), join(dir, file));
   cpSync(join(HERE, "inside.ts"), join(dir, "eval/targeted/inside.ts"));
   cpSync(join(REPO, "package.json"), join(dir, "package.json"));
+  chmodSync(dir, 0o755);
+  for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true }))
+    chmodSync(join(entry.parentPath, entry.name), entry.isDirectory() ? 0o755 : 0o644);
   return { dir, remove: () => rmSync(dir, { recursive: true, force: true }) };
 }
 

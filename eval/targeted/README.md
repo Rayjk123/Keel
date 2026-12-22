@@ -34,13 +34,21 @@ Name the models on the command line and add `--live`.
 npm run eval:targeted -- eval/targeted/evals/probe.json traces/probe --live --model ollama/gpt-oss:20b
 ```
 
-Local models run one at a time, and only when Ollama has nothing else loaded. Hosted models also need `--hosted`, `EVAL_BASE_URL`, `prices` and `maxSpendUsd` in the eval file. The runner stops before a request that could pass the cap. Add `--resume` to continue a stopped run.
+Local models run one at a time, and only when Ollama has nothing else loaded. Hosted models also need `--hosted`, `EVAL_BASE_URL`, `prices` and `maxSpendUsd` in the eval file. The runner saves the highest possible cost of each request before sending it, and stops when the next one could pass the cap. Add `--resume` to continue a stopped run.
 
 ## Read a verdict
 
 A task counts once, however many times it was repeated. The verdict asks whether the difference between two setups holds across tasks, and allows for how many comparisons were made. A comparison with missing runs is marked incomplete.
 
 Only comparisons listed in `compare` before the run get a verdict. A full sweep of two settings with two values each also reports whether they help more together than apart. A `pairs` run looks for breakage and gives no verdict.
+
+Lost runs, such as a provider outage, are listed apart and tried again with `--resume`. A model that overflows its context window or writes a broken tool call has failed the task.
+
+## What it does not measure
+
+- Replies are never streamed, so setups that differ in streaming can only be in a `pairs` run. The same goes for switching off Keel's own limits.
+- `format.json` compares the formats as Keel ships them. A bash block keeps the end of output over 10,000 characters, and the native tool keeps the start and the end. The tasks are small enough that a sensible command stays under that.
+- The checks load the model's code, so they catch honest mistakes and not code written to cheat the grader. Read the saved files before trusting a surprising result.
 
 ## Add an eval
 

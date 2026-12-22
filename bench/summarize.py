@@ -65,7 +65,7 @@ METRICS = ["steps", "input_tokens", "output_tokens", "cache_read_tokens", "cache
 
 def agent_reason(log: Path) -> str | None:
     try:
-        lines = [line for line in log.read_text(errors="replace").splitlines() if line.strip() and not line.startswith("| ")]
+        lines = [line for line in log.read_text(errors="replace").splitlines() if line.strip() and not line.startswith("rejected reply | ")]
     except OSError:
         return None
     last = lines[-1] if lines else ""

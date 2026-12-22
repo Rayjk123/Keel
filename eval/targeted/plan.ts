@@ -85,9 +85,26 @@ export function resolveProfile(p: Profile): { features: Features; options: Optio
   new Session(newUsage(), features, c.options, "preflight", "scripted");
   return { features, options: c.options };
 }
+function effective(p: Profile) {
+  const { features, options } = resolveProfile(p);
+  const native = features.native_tools;
+  const prompt = options.systemPrompt ?? "default";
+  return [
+    features,
+    {
+      ...options,
+      completionPolicy: options.completionPolicy ?? (native ? "summary" : "none"),
+      resourceFeedback: options.resourceFeedback ?? false,
+      systemPrompt: native && prompt === "shared" ? "default" : prompt,
+      textReplies: options.textReplies ?? "strict",
+      tools: { native: options.tools?.native ?? "all", exposure: options.tools?.exposure ?? "all" },
+    },
+  ];
+}
 function build(base: Profile, changes: [string, unknown][]): Profile {
   const raw = structuredClone(base) as Record<string, unknown>;
-  for (const [path, value] of changes) if (value !== null) set(raw, path, value);
+  for (const [path, value] of changes) set(raw, path, value);
+  for (const key of ["features", "tools"]) if (raw[key] && !Object.keys(raw[key]).length) delete raw[key];
   const p = profile(raw);
   resolveProfile(p);
   return p;
@@ -120,7 +137,19 @@ export function coverPairs(sizes: number[], valid: (row: number[]) => boolean, s
     );
     const put = (row: number[], k: number, level: number) => row.map((x, at) => (at === k ? level : x));
     const total = free.length ? sizes.reduce((n, size, k) => (k === i || k === j ? n : n * size), 1) : 1;
-    let row = [pinned, ...free.map(([k, level]) => put(pinned, k, level))].find(valid);
+    const near = function* () {
+      yield pinned;
+      for (const [k, level] of free) yield put(pinned, k, level);
+      for (const known of rows) yield put(put(known, i, a), j, b);
+      for (const [k, level] of free)
+        for (const [m, other] of free) if (m > k) yield put(put(pinned, k, level), m, other);
+    };
+    let row: number[] | undefined;
+    for (const tried of near())
+      if (valid(tried)) {
+        row = tried;
+        break;
+      }
     if (!row && total <= 4096)
       for (let n = 0; n < total && !row; n++) {
         let rest = n;
@@ -198,8 +227,6 @@ export function makePlan(input: unknown, tasks: string[], models?: string[]): Pl
     const make = (row: number[]) => build(base, axes.map((a, i) => [a.path, a.values[row[i]]]));
     let rows: number[][];
     if (coverage === "pairs") {
-      for (const axis of axes)
-        for (const value of axis.values) if (value !== null) profile(rawOnly(base, axis.path, value));
       const covered = coverPairs(
         axes.map((a) => a.values.length),
         (row) => {
@@ -213,6 +240,12 @@ export function makePlan(input: unknown, tasks: string[], models?: string[]): Pl
         seed,
       );
       rows = covered.rows;
+      axes.forEach((axis, i) =>
+        axis.values.forEach((value, level) => {
+          if (!rows.some((row) => row[i] === level))
+            throw Error(`No working setup has ${axis.path}=${JSON.stringify(value)}`);
+        }),
+      );
       for (const [i, a, j, b] of covered.impossible)
         impossible.push(
           `${axes[i].path}=${JSON.stringify(axes[i].values[a])} with ${axes[j].path}=${JSON.stringify(axes[j].values[b])}`,
@@ -226,11 +259,15 @@ export function makePlan(input: unknown, tasks: string[], models?: string[]): Pl
   if (!setups.length) throw Error("No setups");
   const seen = new Map<string, string>();
   for (const s of setups) {
-    const { features, options } = resolveProfile(s.profile);
-    const key = canonical([features, options]);
-    if (seen.has(key)) throw Error(`${s.name} and ${seen.get(key)} are the same setup`);
+    const key = canonical(effective(s.profile));
+    if (coverage === "full" && seen.has(key)) throw Error(`${s.name} and ${seen.get(key)} are the same setup`);
     seen.set(key, s.name);
   }
+
+  const fixed = ["streaming", "execution_budgets"] as const;
+  for (const name of fixed)
+    if (coverage === "full" && new Set(setups.map((s) => resolveProfile(s.profile).features[name])).size > 1)
+      throw Error(`Setups that differ in ${name} cannot be compared here: replies are never streamed and limits must be the same`);
 
   const names = setups.map((s) => s.name);
   const compare = (input.compare ?? []) as [string, string][];
@@ -294,9 +331,4 @@ export function makePlan(input: unknown, tasks: string[], models?: string[]): Pl
     prices,
     maxSpendUsd,
   };
-}
-function rawOnly(base: Profile, path: string, value: unknown) {
-  const raw = structuredClone(base) as Record<string, unknown>;
-  set(raw, path, value);
-  return raw;
 }

@@ -8,8 +8,10 @@ export type Exchange = {
   status: number;
   reply?: { message: unknown; finish?: string; usage?: unknown };
   error?: string;
+  fault?: "provider" | "cap" | "model" | "cancelled";
   ms: number;
 };
+export class CapReached extends Error {}
 type Settings = { maxReplyTokens: number; temperature?: number };
 type Wire = {
   model: string;
@@ -51,20 +53,25 @@ export function scripted(name: string, task: Task): Ask {
 export class Spending {
   spent = 0;
   cap: number;
-  constructor(cap: number, spent = 0) {
+  save: (spent: number) => void;
+  constructor(cap: number, spent = 0, save: (spent: number) => void = () => {}) {
+    if (![cap, spent].every((n) => Number.isFinite(n) && n >= 0)) throw Error("The saved spending is not a valid amount");
     this.cap = cap;
     this.spent = spent;
+    this.save = save;
   }
   reserve(price: Price, bytes: number, output: number) {
-    const most = (bytes * price.input + output * price.output) / 1e6;
+    const most = ((bytes + 2000) * price.input + output * price.output) / 1e6;
     if (this.spent + most > this.cap)
-      throw Error(`Spending cap: $${this.spent.toFixed(4)} used, and the next request could cost $${most.toFixed(4)} of the $${this.cap} cap`);
+      throw new CapReached(`Spending cap: $${this.spent.toFixed(4)} used, and the next request could cost $${most.toFixed(4)} of the $${this.cap} cap`);
     this.spent += most;
-    return (usage?: { prompt_tokens?: number; completion_tokens?: number }) => {
-      if (usage?.prompt_tokens === undefined || usage.completion_tokens === undefined) return most;
+    this.save(this.spent);
+    return (usage?: { prompt_tokens?: unknown; completion_tokens?: unknown }) => {
+      const count = (x: unknown): x is number => Number.isSafeInteger(x) && Number(x) >= 0;
+      if (!count(usage?.prompt_tokens) || !count(usage.completion_tokens)) return;
       const real = (usage.prompt_tokens * price.input + usage.completion_tokens * price.output) / 1e6;
       this.spent += real - most;
-      return real;
+      this.save(this.spent);
     };
   }
 }
@@ -92,8 +99,18 @@ export function live(endpoint: string, key: string | undefined, settings: Settin
       usage = JSON.parse(text).usage;
     } catch {}
     settle?.(usage);
-    return { status: res.status, contentType: res.headers.get("content-type") ?? "application/json", body: text };
+    return {
+      status: res.status,
+      contentType: res.headers.get("content-type") ?? "application/json",
+      retryAfter: res.headers.get("retry-after") ?? undefined,
+      body: text,
+    };
   };
+}
+
+export function faultOf(status: number, body: string): Exchange["fault"] {
+  const limit = /context.{0,20}(length|window|size)|maximum context|too many tokens|prompt is too long|pars\w* tool call/i;
+  return limit.test(body) && (status === 400 || status === 413 || status === 500) ? "model" : "provider";
 }
 
 export function recording(ask: Ask, exchanges: Exchange[]): Ask {
@@ -121,9 +138,11 @@ export function recording(ask: Ask, exchanges: Exchange[]): Ask {
       } catch {
         entry.error = reply.body.slice(0, 4000);
       }
+      if (entry.error !== undefined) entry.fault = faultOf(reply.status, reply.body);
       return reply;
     } catch (e) {
       entry.error = String(e);
+      entry.fault = e instanceof CapReached ? "cap" : signal.aborted ? "cancelled" : "provider";
       throw e;
     } finally {
       entry.ms = Math.round(performance.now() - started);

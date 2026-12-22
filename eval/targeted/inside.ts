@@ -1,13 +1,13 @@
 // Runs inside the container: one Keel run on one task, with every model request passed out over stdout.
 import { createInterface } from "node:readline";
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { execute } from "../../agent.ts";
 import { configure } from "../../config.ts";
 import { adapterFor } from "../../features/native-tools.ts";
 import { parseFeatures } from "../../features/index.ts";
 
-type Answer = { type: "response"; id: number; status: number; contentType: string; body: string; error?: string };
+type Answer = { type: "response"; id: number; status: number; contentType: string; retryAfter?: string; body: string; error?: string };
 const WORK = "/work";
 const TRACE = "/tmp/trace";
 const send = (message: object) => process.stdout.write(JSON.stringify(message) + "\n");
@@ -37,28 +37,44 @@ globalThis.fetch = (url, init) =>
     waiting.set(id, (answer) => {
       signal?.removeEventListener("abort", cancel);
       if (answer.error) reject(Error(answer.error));
-      else resolve(new Response(answer.body, { status: answer.status, headers: { "content-type": answer.contentType } }));
+      else resolve(new Response(answer.body, { status: answer.status, headers: { "content-type": answer.contentType, ...(answer.retryAfter ? { "retry-after": answer.retryAfter } : {}) } }));
     });
     send({ type: "request", id, path: new URL(String(url)).pathname, body: String(init?.body) });
   });
 
-function collect(root: string, limit: number) {
+function collect(root: string, limit: number, first: string[] = []) {
   const files: Record<string, string> = {};
   const skipped: string[] = [];
   let bytes = 0;
+  const keep = (path: string, name: string, needed = false) => {
+    let body;
+    try {
+      body = readFileSync(path);
+    } catch {
+      return skipped.push(name);
+    }
+    if (!needed && (bytes += body.length) > limit) skipped.push(name);
+    else files[name] = body.toString("base64");
+  };
+  for (const name of first) {
+    const found = lstatSync(join(root, name), { throwIfNoEntry: false });
+    if (found?.isFile() && found.size <= limit) keep(join(root, name), name, true);
+  }
   const walk = (dir: string) => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return skipped.push(dir.slice(root.length + 1));
+    }
+    for (const entry of entries) {
       const path = join(dir, entry.name);
       const name = path.slice(root.length + 1);
+      if (name in files) continue;
       if (["__pycache__", "node_modules", ".git"].includes(entry.name)) continue;
       if (entry.isDirectory()) walk(path);
       else if (!entry.isFile()) skipped.push(name);
-      else {
-        const body = readFileSync(path);
-        bytes += body.length;
-        if (bytes > limit) skipped.push(name);
-        else files[name] = body.toString("base64");
-      }
+      else keep(path, name);
     }
   };
   walk(root);
@@ -89,7 +105,7 @@ const result = await execute(adapter, job.prompt, job.limits.requests, features,
   ...settings.options,
   limits: job.limits,
 });
-const work = collect(WORK, 4_000_000);
+const work = collect(WORK, 4_000_000, [...new Set<string>([...Object.keys(job.files), ...job.mayChange])]);
 await new Promise<void>((done) =>
   process.stdout.write(
     JSON.stringify({ type: "result", ...result, ...work, trace: collect(TRACE, 8_000_000).files }) + "\n",

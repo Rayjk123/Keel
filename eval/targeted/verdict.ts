@@ -72,7 +72,7 @@ export function holm(ps: number[]) {
 
 export function verdicts(rows: Row[], plan: Pick<Plan, "compare" | "interaction" | "schedule">): Verdict[] {
   const tasks = [...new Set(plan.schedule.map((s) => s.task))];
-  const planned = Math.max(...plan.schedule.map((s) => s.round));
+  const planned = plan.schedule.reduce((n, s) => Math.max(n, s.round), 0);
   const results: Verdict[] = [];
   for (const model of new Set(plan.schedule.map((s) => s.model))) {
     const cell = (setup: string, task: string) =>
@@ -110,10 +110,11 @@ export function verdicts(rows: Row[], plan: Pick<Plan, "compare" | "interaction"
     });
     results.push(...found);
   }
-  const ready = results.filter((r) => Number.isFinite(r.p));
-  holm(ready.map((r) => r.p)).forEach((p, i) => {
-    ready[i].adjusted = p;
-    ready[i].result = p > 0.05 ? "no clear difference" : ready[i].lift > 0 ? "better" : "worse";
+  holm(results.map((r) => (Number.isFinite(r.p) ? r.p : 1))).forEach((p, i) => {
+    const r = results[i];
+    if (!Number.isFinite(r.p)) return;
+    r.adjusted = p;
+    r.result = p > 0.05 ? "no clear difference" : r.lift > 0 ? "better" : "worse";
   });
   return results;
 }

@@ -17,10 +17,10 @@ assert near(convert(0, "K", "F"), -459.67)
 assert near(convert(0, "K", "K"), 0)
 assert near(convert(100, "C", "F"), 212)
 assert near(convert(-273.15, "C", "K"), 0)
-for value, unit in [(-1, "K"), (-274, "C"), (-460, "F")]:
+for value, unit in [(-1, "K"), (-0.01, "K"), (-274, "C"), (-273.16, "C"), (-460, "F"), (-459.69, "F")]:
     for target in "CFK":
         raises(ValueError, convert, value, unit, target)
 raises(ValueError, convert, 1, "X", "C")
 assert show(0, "C") == "0.0 C = 32.0 F = 273.15 K", show(0, "C")
-assert show(300, "K") == "26.9 C = 80.3 F = 300.00 K", show(300, "K")
+assert show(300.35, "K") == "27.2 C = 81.0 F = 300.35 K", show(300.35, "K")
 print("checks passed " + sys.argv[1])

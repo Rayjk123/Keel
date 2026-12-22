@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { registry } from "../features/registry.ts";
 import { rejectedReply, rejection } from "../text-mode.ts";
-import { live, recording, scripted, Spending, type Exchange } from "../eval/targeted/models.ts";
+import { lock } from "../eval/targeted/run.ts";
+import { faultOf, live, recording, scripted, Spending, type Exchange } from "../eval/targeted/models.ts";
 import { coverPairs, makePlan } from "../eval/targeted/plan.ts";
 import { changes, loadTask, selectTasks, taskNames } from "../eval/targeted/tasks.ts";
 import { holm, interval, signFlip, verdicts, type Row } from "../eval/targeted/verdict.ts";
@@ -34,10 +35,14 @@ test("a rejected text reply records why", () => {
 });
 
 test("every line of a saved reply is marked, and long replies are cut", () => {
-  const reply = "stopped: request timed out\r\nTraceback\rError: x\n" + "y".repeat(9000);
+  const reply = "stopped: request timed out\r\nTraceback\rError: x\u2028TimeoutError\x85a\n" + "y".repeat(9000);
   const saved = rejectedReply(reply, rejection(reply));
-  assert.ok(saved.split(/\r\n|\r|\n/).every((line) => line.startsWith("| ")));
-  assert.ok(saved.length < 4200 && saved.endsWith("| [cut]"));
+  const lines = saved.split(/\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/);
+  assert.equal(lines.length, 8);
+  assert.ok(lines.every((line) => line.startsWith("rejected reply | ")));
+  assert.ok(saved.length < 4400 && saved.endsWith("| [cut]"));
+  const secret = 'API_KEY="abc123" and sk-abcdefghijkl';
+  assert.doesNotMatch(rejectedReply(secret, rejection(secret)), /abc/);
 });
 
 test("a plan runs every setup on every task in a repeatable shuffled order", () => {
@@ -49,10 +54,16 @@ test("a plan runs every setup on every task in a repeatable shuffled order", () 
 });
 
 test("a plan refuses mistakes before anything runs", () => {
-  const sweep = { "features.streaming": [true, false], "features.adaptive_retry": [true, false] };
+  const sweep = { "features.loop_detection": [true, false], "features.adaptive_retry": [true, false] };
   const cases: [object, RegExp][] = [
     [{ typo: 1 }, /Unknown eval settings/],
     [{ setups: { one: {}, two: {} } }, /same setup/],
+    [{ setups: { one: {}, two: { "tools.native": "all" } } }, /same setup/],
+    [{ setups: { one: {}, two: { systemPrompt: "shared" } } }, /same setup/],
+    [{ base: { completionPolicy: "none" }, setups: { one: { completionPolicy: null }, two: { completionPolicy: "summary" } } }, /same setup/],
+    [{ setups: { one: {}, two: { "features.streaming": false } } }, /cannot be compared/],
+    [{ setups: { one: {}, two: { "features.execution_budgets": false } } }, /cannot be compared/],
+    [{ setups: undefined, sweep: { ...sweep, systemPrompt: ["shared", "typo"] }, coverage: "pairs" }, /No working setup has systemPrompt/],
     [{ setups: { one: { "features.nope": true } } }, /not a registered setting/],
     [{ compare: [["one", "three"]] }, /compare must list/],
     [{ compare: [["one", "two"], ["two", "one"]] }, /same pair twice/],
@@ -94,6 +105,31 @@ test("the breakage sweep covers every registered setting", () => {
     .map((r) => r.path)
     .filter((path) => !(path in skipped) && !swept.some((s) => s === path || s.startsWith(path + ".")));
   assert.deepEqual(missing, [], "add new settings to eval/targeted/evals/pairs.json");
+});
+
+test("pairs that only work after two other changes are still covered", () => {
+  const { tasks: _, ...rest } = read("pairs.json");
+  const p = makePlan(rest, ["a"]);
+  assert.ok(p.setups.some((s) => s.profile.activation && s.profile.completionPolicy === "self_review"));
+  assert.deepEqual(p.impossible, [
+    'activation=["planning"] with features.native_tools=false',
+    'activation=["planning"] with features.planning=false',
+    'completionPolicy="none" with features.self_review=true',
+    'completionPolicy="summary" with features.self_review=true',
+    'completionPolicy="preserve_format" with features.self_review=true',
+    'completionPolicy="self_review" with features.self_review=false',
+    'features.native_tools=false with tools.exposure="progressive"',
+    'features.native_tools=false with tools.native="bash"',
+  ]);
+  const linked = plan({
+    setups: undefined,
+    coverage: "pairs",
+    sweep: {
+      "features.context_management.control": ["harness", "hybrid"],
+      "features.context_management.strategy": ["truncate", "summarize"],
+    },
+  });
+  assert.equal(linked.setups.length, 4);
 });
 
 test("every saved eval file makes a plan", () => {
@@ -139,12 +175,20 @@ test("verdicts report better, worse and incomplete", () => {
   assert.equal(verdicts(better, { compare: [["a", "b"]], schedule })[0].result, "better");
   assert.equal(verdicts(better, { compare: [["b", "a"]], schedule })[0].result, "worse");
   assert.equal(verdicts(better.slice(1), { compare: [["a", "b"]], schedule })[0].result, "incomplete");
+  const three = names.flatMap((task) => ["a", "b", "c"].map((setup) => ({ model: "m", task, round: 1, setup })));
+  const compare: [string, string][] = [["a", "b"], ["a", "c"]];
+  const rows = three.map((s) => row(s.task, s.setup, s.setup === "b" && s.task < "t6"));
+  const whole = verdicts(rows, { compare, schedule: three });
+  const part = verdicts(rows.slice(0, -1), { compare, schedule: three });
+  assert.equal(whole[0].adjusted, 0.0625);
+  assert.equal(part[0].adjusted, 0.0625);
+  assert.equal(part[1].result, "incomplete");
   better[0].valid = false;
   assert.equal(verdicts(better, { compare: [["a", "b"]], schedule })[0].result, "incomplete");
 });
 
 test("a two by two sweep reports the extra effect of both together", () => {
-  const p = plan({ setups: undefined, sweep: { "features.streaming": [true, false], "features.adaptive_retry": [true, false] } }, names);
+  const p = plan({ setups: undefined, sweep: { "features.loop_detection": [true, false], "features.adaptive_retry": [true, false] } }, names);
   const last = p.setups[3].name;
   const rows = p.schedule.map((s) => row(s.task, s.setup, s.setup === last, { model: s.model }));
   const [v] = verdicts(rows, p);
@@ -155,17 +199,51 @@ test("a two by two sweep reports the extra effect of both together", () => {
 
 test("the spending cap stops a request before it is sent", async (t) => {
   let sent = 0;
+  let savedWhenSent = 0;
   const original = globalThis.fetch;
-  globalThis.fetch = async () => (sent++, new Response(JSON.stringify({ usage: { prompt_tokens: 100, completion_tokens: 10 } })));
+  globalThis.fetch = async () => (sent++, (savedWhenSent = saved.length), new Response(JSON.stringify({ usage: { prompt_tokens: 100, completion_tokens: 10 } })));
   t.after(() => (globalThis.fetch = original));
-  const spending = new Spending(0.02);
+  const saved: number[] = [];
+  const spending = new Spending(0.05, 0, (usd) => saved.push(usd));
   const ask = live("http://x.test/v1", "k", { maxReplyTokens: 1000 }, { price: { input: 1, output: 10 }, spending });
   const body = JSON.stringify({ model: "m", messages: [] });
   await ask("/v1/chat/completions", body, new AbortController().signal);
   assert.ok(Math.abs(spending.spent - 0.0002) < 1e-9);
-  spending.spent = 0.015;
+  assert.equal(savedWhenSent, 1);
+  assert.equal(saved.at(-1), spending.spent);
+  spending.spent = 0.045;
   await assert.rejects(ask("/v1/chat/completions", body, new AbortController().signal), /Spending cap/);
   assert.equal(sent, 1);
+});
+
+test("odd usage numbers keep the full reservation", () => {
+  for (const bad of [null, "x", NaN, -5, 1.5, undefined]) {
+    const spending = new Spending(10);
+    const settle = spending.reserve({ input: 1, output: 1 }, 1e6, 1e6);
+    settle({ prompt_tokens: bad, completion_tokens: 1 });
+    assert.ok(spending.spent > 2, String(bad));
+  }
+  assert.throws(() => new Spending(1, NaN), /valid amount/);
+  assert.throws(() => new Spending(1, null as never), /valid amount/);
+});
+
+test("model faults count, and provider faults do not", () => {
+  assert.equal(faultOf(400, "This model's maximum context length is 8192 tokens"), "model");
+  assert.equal(faultOf(500, "error parsing tool call: raw='{'"), "model");
+  assert.equal(faultOf(503, "overloaded"), "provider");
+  assert.equal(faultOf(429, "rate limit"), "provider");
+  assert.equal(faultOf(200, "not json"), "provider");
+});
+
+test("two runs cannot share an output folder", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "keel-lock-"));
+  t.after(() => rmSync(root, { recursive: true }));
+  const path = join(root, "running");
+  const release = lock(path);
+  assert.throws(() => lock(path), /already going/);
+  release();
+  writeFileSync(path, "99999999");
+  assert.throws(() => lock(path), /crashed/);
 });
 
 test("a request that fails after it was sent keeps its full reserved cost", async (t) => {

@@ -40,9 +40,13 @@ class AgentReason(Case):
         self.assertEqual(self.reason("$ ls\nstopped: step limit reached\n"), "step-limit")
 
     def test_rejected_replies_never_change_the_reason(self) -> None:
-        saved = "| rejected reply: no_block (0 bash, 0 other)\n| Error: 500 cyber_policy\n| stopped: step limit reached\n"
+        saved = "".join(
+            f"rejected reply | {line}\n"
+            for line in ["no_block (0 bash, 0 other)", "Error: 500 cyber_policy", "stopped: step limit reached"]
+        )
         self.assertEqual(self.reason(saved + "stopped: no command in 3 consecutive replies\n"), "no-command")
         self.assertEqual(self.reason("Error: 500 internal\n" + saved + CRASH), "model-error")
+        self.assertEqual(self.reason("| [cause]: HeadersTimeoutError\n" + CRASH), "request-timeout")
 
     def test_crashes(self) -> None:
         self.assertEqual(self.reason("Error: 500 cyber_policy\n" + CRASH), "refused")

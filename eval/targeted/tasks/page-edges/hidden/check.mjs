@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 const { paginate } = await import("/work/paginate.mjs");
 const list = [1, 2, 3, 4, 5, 6, 7];
 assert.deepEqual(paginate(list, 1, 3), { items: [1, 2, 3], page: 1, pages: 3 });
+assert.deepEqual(paginate(list, 2, 3), { items: [4, 5, 6], page: 2, pages: 3 });
 assert.deepEqual(paginate(list, 3, 3), { items: [7], page: 3, pages: 3 });
 assert.deepEqual(paginate(list, 9, 3), { items: [7], page: 3, pages: 3 });
 assert.deepEqual(paginate(list, 0, 3), { items: [1, 2, 3], page: 1, pages: 3 });
@@ -9,5 +10,5 @@ assert.deepEqual(paginate(list, -4, 3), { items: [1, 2, 3], page: 1, pages: 3 })
 assert.deepEqual(paginate([1, 2, 3, 4], 2, 2), { items: [3, 4], page: 2, pages: 2 });
 assert.deepEqual(paginate([], 1, 5), { items: [], page: 1, pages: 1 });
 assert.deepEqual(paginate([], 3, 5), { items: [], page: 1, pages: 1 });
-assert.equal(list.length, 7);
+assert.deepEqual(list, [1, 2, 3, 4, 5, 6, 7]);
 console.log("checks passed " + process.argv[2]);

@@ -63,12 +63,13 @@ export function rejection(content: string, replies: TextReplies = "strict"): Rej
 const MAX_REJECTED_CHARS = 4_000;
 
 export function rejectedReply(content: string, facts: Rejection): string {
-  const shown = content.length > MAX_REJECTED_CHARS ? content.slice(0, MAX_REJECTED_CHARS) + "\n[cut]" : content;
+  const safe = redact(content);
+  const shown = safe.length > MAX_REJECTED_CHARS ? safe.slice(0, MAX_REJECTED_CHARS) + "\n[cut]" : safe;
   return [
-    `rejected reply: ${facts.reason} (${facts.bash_blocks} bash, ${facts.other_blocks} other)`,
-    ...shown.split(/\r\n|\r|\n/),
+    `${facts.reason} (${facts.bash_blocks} bash, ${facts.other_blocks} other)`,
+    ...shown.split(/\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/),
   ]
-    .map((line) => "| " + line)
+    .map((line) => "rejected reply | " + line)
     .join("\n");
 }
 

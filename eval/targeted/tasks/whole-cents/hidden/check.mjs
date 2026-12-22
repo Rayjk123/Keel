@@ -7,6 +7,8 @@ assert.equal(createOrder("b", [{ price: 4.35, quantity: 100 }]).totalCents, 4350
 assert.equal(createOrder("c", [{ price: 19.99, quantity: 3 }, { price: 1.15, quantity: 1 }]).totalCents, 6112);
 assert.equal(createOrder("d", []).totalCents, 0);
 assert.equal(summary([a, createOrder("b", [{ price: 4.35, quantity: 100 }])]), "2 orders, $435.30");
+const two = createOrder("f", [{ price: 1.1, quantity: 1 }, { price: 2.2, quantity: 1 }]);
+assert.equal(summary([two]), "1 orders, $3.30");
 assert.equal(summary([]), "0 orders, $0.00");
 assert.equal(summary([createOrder("e", [{ price: 0.05, quantity: 1 }])]), "1 orders, $0.05");
 console.log("checks passed " + process.argv[2]);

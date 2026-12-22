@@ -1,5 +1,5 @@
 // Command line for the targeted evals: check the tasks, plan a run, run it, and write one report.
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
@@ -61,14 +61,15 @@ function events(trace: Record<string, string>) {
     .map((l) => JSON.parse(l) as { name: string; data: Record<string, unknown> });
 }
 
-export function report(plan: Plan, rows: Result[]) {
+export function report(plan: Plan, rows: Result[], extra: { lost?: Result[]; spent?: number } = {}) {
+  const lost = extra.lost ?? [];
   const pct = (x: number) => `${x > 0 ? "+" : ""}${Math.round(x * 100)}`;
   const models = [...new Set(plan.schedule.map((s) => s.model))];
   const tasks = [...new Set(plan.schedule.map((s) => s.task))].sort();
   const md = [
     "# " + plan.name,
     "",
-    `${rows.length} of ${plan.schedule.length} runs finished. ${rows.filter((r) => !r.valid).length} were lost to provider or harness failures and are not graded.`,
+    `${rows.length} of ${plan.schedule.length} runs finished. ${lost.length} attempts were lost to provider or harness failures and are not graded.`,
     "",
   ];
   const all = verdicts(rows, plan);
@@ -107,7 +108,7 @@ export function report(plan: Plan, rows: Result[]) {
     }
   if (plan.axes.length)
     md.push("", "Setup names give the position of each value, in this order:", "", ...plan.axes.map((a) => `- ${a.path}: ${a.values.map((v) => JSON.stringify(v)).join(", ")}`));
-  if (plan.impossible.length) md.push("", "Pairs that Keel refused, with every other setting at its first value or one step away:", "", ...plan.impossible.map((x) => "- " + x));
+  if (plan.impossible.length) md.push("", "Pairs with no working setup, after changing up to two other settings:", "", ...plan.impossible.map((x) => "- " + x));
   md.push("", "## Tasks", "", "A task is useful for a model when it passes some runs and fails others.", "", "| Task | " + models.join(" | ") + " |", "|---|" + models.map(() => "---:|").join(""));
   for (const task of tasks)
     md.push(
@@ -125,9 +126,28 @@ export function report(plan: Plan, rows: Result[]) {
     md.push("", "## Runs that did not pass", "");
     for (const r of bad.slice(0, 200)) md.push(`- ${r.n} · ${r.model} · ${r.setup} · ${r.task} · ${r.failed.join(", ")}`);
   }
-  const spent = rows.reduce((n, r) => n + r.spent, 0);
-  if (spent) md.push("", `Estimated spend: $${spent.toFixed(4)}`);
+  if (lost.length) {
+    md.push("", "## Lost attempts", "");
+    for (const r of lost) md.push(`- ${r.n} · ${r.model} · ${r.setup} · ${r.task} · ${r.failed.join(", ")}`);
+  }
+  if (extra.spent) md.push("", `Spent, counting unanswered requests at their full reserved cost: $${extra.spent.toFixed(4)}`);
   return md.join("\n") + "\n";
+}
+
+export function lock(path: string) {
+  try {
+    writeFileSync(path, String(process.pid), { flag: "wx" });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+    let alive = true;
+    try {
+      process.kill(Number(readFileSync(path, "utf8")), 0);
+    } catch (e) {
+      alive = (e as NodeJS.ErrnoException).code !== "ESRCH";
+    }
+    throw Error(alive ? "This run is already going in another process" : `The last run crashed. Delete ${path}, then pass --resume`);
+  }
+  return () => rmSync(path, { force: true });
 }
 
 export type RunOptions = {
@@ -157,57 +177,72 @@ export async function run(o: RunOptions) {
   const image = await buildImage();
   const contract = digest({
     input,
-    models,
+    plan,
     tasks,
     digests,
     image,
+    endpoint: paid.length ? endpoint : undefined,
     keel: sourceDigest(),
-    runner: ["run", "plan", "tasks", "sandbox", "models"].map((f) => readFileSync(join(HERE, f + ".ts"), "utf8")),
+    runner: ["run", "plan", "tasks", "sandbox", "models", "verdict", "../design"].map((f) => readFileSync(join(HERE, f + ".ts"), "utf8")),
   });
   const out = resolve(o.out);
   const ledger = join(out, "results.jsonl");
+  const lostFile = join(out, "lost.jsonl");
+  const load = (path: string) =>
+    existsSync(path) ? readFileSync(path, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Result) : [];
   let rows: Result[] = [];
   if (existsSync(out)) {
     if (!o.resume) throw Error("The output folder exists. Pass --resume to continue it");
     if (JSON.parse(readFileSync(join(out, "protocol.json"), "utf8")).contract !== contract)
       throw Error("The eval, tasks, models, runner or Keel changed since this run started");
-    if (existsSync(ledger))
-      rows = readFileSync(ledger, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Result);
+    rows = load(ledger);
+    for (const r of rows) {
+      const s = plan.schedule[r.n];
+      if (!s || s.model !== r.model || s.task !== r.task || s.round !== r.round || s.setup !== r.setup)
+        throw Error("The ledger does not match the schedule");
+    }
     if (new Set(rows.map((r) => r.n)).size !== rows.length) throw Error("The ledger lists a run twice");
   } else {
     mkdirSync(out, { recursive: true, mode: 0o700 });
     writeFileSync(join(out, "protocol.json"), JSON.stringify({ contract, digests, image, endpoint: paid.length ? endpoint : undefined, input, plan, started: new Date().toISOString() }, null, 2) + "\n");
   }
+  const release = lock(join(out, "running"));
   const spendFile = join(out, "spend.json");
-  const spending = new Spending(plan.maxSpendUsd, existsSync(spendFile) ? JSON.parse(readFileSync(spendFile, "utf8")).usd : 0);
-  const keel = stage();
+  const saveSpend = (usd: number) => {
+    writeFileSync(spendFile + ".new", JSON.stringify({ usd }) + "\n", { flush: true });
+    renameSync(spendFile + ".new", spendFile);
+  };
+  const lostRows = load(lostFile);
+  let spending: Spending;
+  let keel: ReturnType<typeof stage>;
+  try {
+    spending = new Spending(plan.maxSpendUsd, existsSync(spendFile) ? JSON.parse(readFileSync(spendFile, "utf8")).usd : 0, saveSpend);
+    keel = stage();
+  } catch (e) {
+    release();
+    throw e;
+  }
   const byName = new Map(tasks.map((t) => [t.id, t]));
   const setups = new Map(plan.setups.map((s) => [s.name, s]));
   const finished = new Set(rows.map((r) => r.n));
   const todo = plan.schedule.map((trial, n) => ({ ...trial, n })).filter(({ n }) => !finished.has(n));
   const workers = local.length || paid.length ? 1 : (o.workers ?? 4);
   let lost = 0;
+  let stopped: string | undefined;
   try {
     await inBatches(todo, workers, async (trial) => {
-      if (o.signal?.aborted || lost >= 3) return;
+      if (o.signal?.aborted || stopped) return;
       const task = byName.get(trial.task)!;
       const [provider] = trial.model.split("/", 1);
       const model = trial.model.slice(provider.length + 1);
       const exchanges: Exchange[] = [];
       const before = spending.spent;
-      const persist = (ask: Ask): Ask => async (...args) => {
-        try {
-          return await ask(...args);
-        } finally {
-          writeFileSync(spendFile, JSON.stringify({ usd: spending.spent }) + "\n");
-        }
-      };
       const ask: Ask =
         provider === "scripted"
           ? scripted(model, task)
           : provider === "ollama"
             ? live(OLLAMA + "/v1", undefined, plan)
-            : persist(live(endpoint!, process.env.EVAL_API_KEY, plan, { price: plan.prices[trial.model], spending }));
+            : live(endpoint!, process.env.EVAL_API_KEY, plan, { price: plan.prices[trial.model], spending });
       const started = performance.now();
       const { result, log, error } = await runAgent(
         keel.dir,
@@ -215,6 +250,7 @@ export async function run(o: RunOptions) {
           task: task.id,
           prompt: task.prompt,
           files: task.files,
+          mayChange: task.mayChange,
           profile: setups.get(trial.setup)!.profile,
           limits: plan.limits,
           model,
@@ -230,12 +266,21 @@ export async function run(o: RunOptions) {
       const { damaged, extra } = result ? changes(task, result.files) : { damaged: [], extra: [] };
       const graded = result ? await grade(task, result.files) : undefined;
       const seen = result ? events(result.trace) : [];
-      const classification = !result || graded?.broken ? "harness" : result.classification;
+      const fault = result?.termination === "model_finished" ? undefined : exchanges.at(-1)?.fault;
+      const classification =
+        !result || graded?.broken
+          ? "harness"
+          : fault === "provider" || fault === "cap"
+            ? "provider"
+            : fault === "model" && result.classification === "provider"
+              ? "protocol"
+              : result.classification;
       const valid = !["harness", "provider", "cancelled", "unknown"].includes(classification);
       const failed = [
         ...(error ? [error] : []),
         ...(graded?.broken ? ["the grader broke: " + graded.broken] : []),
         ...(graded && !graded.passed && !graded.broken ? ["hidden checks"] : []),
+        ...(fault === "provider" || fault === "cap" ? [exchanges.at(-1)!.error!.slice(0, 300).replaceAll("\n", " ")] : []),
         ...damaged.map((p) => "changed " + p),
         ...(result && result.termination !== "model_finished" ? [result.termination] : []),
       ];
@@ -262,7 +307,8 @@ export async function run(o: RunOptions) {
         spent: spending.spent - before,
         ms,
       };
-      const dir = join(out, "runs", String(trial.n));
+      const tries = lostRows.filter((r) => r.n === trial.n).length;
+      const dir = join(out, "runs", trial.n + (tries ? "-retry-" + tries : ""));
       mkdirSync(dir, { recursive: true, mode: 0o700 });
       writeFileSync(join(dir, "exchanges.jsonl"), exchanges.map((e) => JSON.stringify(e) + "\n").join(""));
       writeFileSync(join(dir, "keel.txt"), log + (result ? result.output + "\n" : ""));
@@ -274,18 +320,21 @@ export async function run(o: RunOptions) {
           mkdirSync(dirname(to), { recursive: true });
           writeFileSync(to, Buffer.from(body, "base64"));
         }
-      rows.push(row);
-      appendFileSync(valid ? ledger : join(out, "lost.jsonl"), JSON.stringify(row) + "\n");
+      (valid ? rows : lostRows).push(row);
+      appendFileSync(valid ? ledger : lostFile, JSON.stringify(row) + "\n");
       lost = valid ? 0 : lost + 1;
+      if (exchanges.some((e) => e.fault === "cap")) stopped = "the next request could pass the spending cap";
+      else if (lost >= 3) stopped = "three runs in a row were lost";
     });
   } finally {
     keel.remove();
+    release();
   }
   rows.sort((a, b) => a.n - b.n);
-  const md = report(plan, rows);
+  const md = report(plan, rows, { lost: lostRows, spent: spending.spent });
   writeFileSync(join(out, "report.md"), md);
   writeFileSync(join(out, "verdicts.json"), JSON.stringify(verdicts(rows, plan), null, 2) + "\n");
-  return { plan, rows, md, stopped: lost >= 3 ? "three runs in a row were lost" : undefined };
+  return { plan, rows, md, stopped };
 }
 
 async function main() {
@@ -319,7 +368,7 @@ async function main() {
     const plan = makePlan(rest, selectTasks(tasks, !!values.held).map((t) => t.id), values.model);
     console.log(`${plan.setups.length} setups, ${plan.schedule.length} runs`);
     for (const s of plan.setups) console.log(s.name, JSON.stringify(s.profile));
-    if (plan.impossible.length) console.log("Keel refused these pairs:\n" + plan.impossible.join("\n"));
+    if (plan.impossible.length) console.log("No working setup has these pairs:\n" + plan.impossible.join("\n"));
     return;
   }
   const controller = new AbortController();
@@ -330,7 +379,7 @@ async function main() {
   const incomplete = done.rows.length < done.plan.schedule.length;
   if (done.stopped) console.error("Stopped: " + done.stopped + ". Fix the cause, then pass --resume");
   const solving = done.rows.filter((r) => r.model === "scripted/solve");
-  if (incomplete || done.rows.some((r) => !r.valid) || solving.some((r) => !r.passed)) process.exitCode = 1;
+  if (incomplete || solving.some((r) => !r.passed)) process.exitCode = 1;
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
   main().catch((e) => {
