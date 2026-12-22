@@ -131,13 +131,16 @@ export function toClaude(wire: Wire) {
   };
 }
 
+const tokens = (n: unknown) => (Number.isSafeInteger(n) && (n as number) >= 0 ? (n as number) : undefined);
+
 export function usageOf(u?: Usage): WireReply["usage"] {
-  if (u?.input_tokens === undefined) return undefined;
-  const read = u.cache_read_input_tokens ?? 0;
-  const written = u.cache_creation_input_tokens ?? 0;
+  const input = tokens(u?.input_tokens);
+  if (input === undefined) return undefined;
+  const read = tokens(u?.cache_read_input_tokens) ?? 0;
+  const written = tokens(u?.cache_creation_input_tokens) ?? 0;
   return {
-    prompt_tokens: u.input_tokens + read + written,
-    completion_tokens: u.output_tokens,
+    prompt_tokens: input + read + written,
+    completion_tokens: tokens(u?.output_tokens),
     prompt_tokens_details: { cached_tokens: read, cache_write_tokens: written },
   };
 }
@@ -229,6 +232,7 @@ async function readStream(res: Response, { alive, note }: Call): Promise<WireRep
       if (started) throw new Error("the stream started twice");
       started = true;
       reply.usage = { ...event.message?.usage };
+      reply.stop_reason = event.message?.stop_reason;
       reply.input_transformations = event.message?.input_transformations ?? reply.input_transformations;
     } else if (event.type === "content_block_start" && event.content_block) {
       if (reply.stop_reason != null || index !== reply.content.length || index > 1023) throw new Error("the stream sent blocks out of order");

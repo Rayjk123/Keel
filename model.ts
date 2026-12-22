@@ -314,10 +314,7 @@ export async function chat(
       return message;
     }
     if (reply?.error) {
-      if (claude && reply.usage) {
-        count(usage, reply.usage, 0);
-        run?.account(reply.usage.prompt_tokens, reply.usage.completion_tokens);
-      }
+      if (claude && reply.usage) count(usage, reply.usage, 0);
       status = Number(reply.error.code) || 500;
       last = `${status} ${JSON.stringify({ error: reply.error }).slice(0, 2000)}`;
     }
@@ -340,6 +337,7 @@ export async function chat(
     const overflow = OVERFLOW.test(last);
     const failure = { code: status, message: overflow ? "prompt is too long" : "recorded failure" };
     run?.tape?.fault(status, claude ? { error: failure, usage: reply?.usage } : undefined);
+    if (claude && reply?.usage) run?.account(reply.usage.prompt_tokens, reply.usage.completion_tokens);
     console.error(`model request failed (${last.slice(0, 200)}), attempt ${attempt + 1} of ${RETRIES + 1}`);
     if (
       features.context_management &&

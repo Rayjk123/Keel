@@ -189,6 +189,10 @@ test("anthropic never runs tools from a stream with overlapping or open blocks",
     streamed.map((e: any) => (e.index === 1 ? { ...e, index: 1e9 } : e)),
     [...streamed.slice(0, -2), { type: "message_delta", delta: { stop_reason: "refusal" } }, ...streamed.slice(-2)],
     [streamed[0], ...streamed],
+    ...["refusal", "max_tokens"].map((stop_reason) => [
+      { type: "message_start", message: { content: [], usage, stop_reason } },
+      ...streamed.slice(1),
+    ]),
     [...streamed.slice(0, -2), ...["refusal", ""].map(stopped), ...streamed.slice(-2)],
     [...streamed.slice(0, -2), ...["max_tokens", "", null].map(stopped), ...streamed.slice(-2)],
     [...streamed.slice(0, 6), { type: "content_block_stop", index: 0 }, ...streamed.slice(6)],
@@ -249,7 +253,12 @@ test("anthropic retries an overloaded stream and stops on a bad request", async 
 
 test("a refusal stops the run as a failure", async () => {
   Object.assign(process.env, { TRACE: "metrics", TRACE_DIR: join(dir, "traces") });
-  await claude({ body: { ...message("refusal", say("I can't")), stop_details: { category: "PRIVATE" } } });
+  await claude({ body: {
+      ...message("refusal", say("I can't")),
+      stop_details: { category: "PRIVATE" },
+      usage: { ...usage, cache_read_input_tokens: "PRIVATE" },
+    },
+  });
   const r = await run("-streaming");
   assert.equal(r.termination, "refused");
   const [id] = readdirSync(process.env.TRACE_DIR!);
@@ -324,7 +333,7 @@ log.push({ argv, input, system: fs.readFileSync(file, "utf8"), file, cwd: proces
 fs.writeFileSync(plan.log, JSON.stringify(log));
 const r = plan.replies[Math.min(log.length, plan.replies.length) - 1];
 if (r.garbled) { console.log("{oops"); process.exit(0); }
-console.log(JSON.stringify({ type: "system", subtype: "init", tools: argv.includes("--json-schema") ? ["StructuredOutput"] : [], mcp_servers: [], claude_code_version: "9.9.9", apiKeySource: "none", ...r.init }));
+console.log((r.pad ?? "") + JSON.stringify({ type: "system", subtype: "init", tools: argv.includes("--json-schema") ? ["StructuredOutput"] : [], mcp_servers: [], claude_code_version: "9.9.9", apiKeySource: "none", ...r.init }));
 console.log(JSON.stringify({ type: "result", is_error: false, num_turns: 1, stop_reason: "end_turn", usage: { input_tokens: 7, output_tokens: 3, cache_read_input_tokens: 1, cache_creation_input_tokens: 1 }, ...r.result }));
 process.exitCode = r.exit ?? 0;
 `;
@@ -384,11 +393,13 @@ test("claude-code stops if the reply was billed to a key", async () => {
 
 test("claude-code never retries once a key was used, even when the reply failed", async () => {
   const busy = { is_error: true, api_error_status: 503, result: "busy" };
-  const log = await signedInClaude({
-    replies: [{ result: busy, exit: 1, init: { apiKeySource: "ANTHROPIC_API_KEY" } }],
-  });
-  assert.equal((await run("", { connection: "claude-code" })).termination, "connection_error");
-  assert.equal(log().length, 1);
+  const key = { apiKeySource: "ANTHROPIC_API_KEY" };
+  for (const reply of [{ init: key }, { init: key, pad: " " }, { init: { tools: ["Bash"] } }, { init: { type: "x" } }]) {
+    const log = await signedInClaude({ replies: [{ result: busy, exit: 1, ...reply }] });
+    assert.equal((await run("", { connection: "claude-code" })).termination, "connection_error");
+    assert.equal(log().length, 1);
+    rmSync(join(dir, "log.json"));
+  }
 });
 
 test("claude-code never acts on or records output from a process that failed", async () => {
@@ -415,9 +426,21 @@ test("failed runs replay with the same ending and token counts", async () => {
   const error = { type: "invalid_request_error", message: "prompt is too long: 9 tokens" };
   await claude({ status: 400, body: { type: "error", error } });
   await check({}, "context_exhausted");
+  await new Promise((d) => server!.close(d));
   const limit = { is_error: true, api_error_status: 429, result: "session limit" };
   await signedInClaude({ replies: [{ result: limit }] });
   await check({ connection: "claude-code" }, "rate_limit");
+  const limits = { tokens: 5 };
+  const full = message("model_context_window_exceeded", say("half"));
+  await claude({ body: full });
+  const tape = join(dir, "budget.json");
+  const on = parseFeatures("-streaming,+execution_budgets");
+  const go = (o: Options) =>
+    execute(adapterFor(on, "test-model"), "the task", 6, on, { limits, completionPolicy: "none", ...o });
+  const live = await go({ connection: "anthropic", record: tape });
+  const again = await go({ replay: tape });
+  assert.equal(live.termination, "token_limit");
+  assert.deepEqual([again.termination, again.usage.input_tokens], ["token_limit", live.usage.input_tokens]);
 });
 
 test("anthropic keeps the key from following a redirect", async () => {

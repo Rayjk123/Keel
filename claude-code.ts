@@ -93,18 +93,19 @@ const schemaFor = (tools: NonNullable<Wire["tools"]>) => ({
 
 function toKeel(lines: Line[], result: Result, structured: boolean, note: Call["note"]): WireReply {
   const inits = lines.filter((l) => l.type === "system" && l.subtype === "init");
-  if (inits.some((l) => !PLAN_SOURCES.includes(l.apiKeySource)))
+  if (inits.length !== 1) throw new Halt("connection_error", "Claude Code didn't say how it was signed in");
+  if (!PLAN_SOURCES.includes(inits[0].apiKeySource))
     throw new Halt("connection_error", "Claude Code used an API key instead of your plan. Run: claude auth login");
   const [init] = inits;
+  const tools = (init.tools ?? []) as string[];
+  if (tools.some((t) => t !== REPLY_TOOL) || (init.mcp_servers as unknown[] | undefined)?.length)
+    throw new Halt("connection_error", "Claude Code loaded tools of its own: " + tools.join(", "));
   if (result.is_error) {
     const text = String(result.result ?? "unknown error");
     const status = result.api_error_status;
     if (status === 429 || /\b(?:usage|session|weekly) limit\b/i.test(text)) throw new Halt("rate_limit", text);
     return { error: { code: status || 400, message: text }, usage: usageOf(result.usage) };
   }
-  const tools = (init?.tools ?? []) as string[];
-  if (inits.length !== 1 || tools.some((t) => t !== REPLY_TOOL) || (init.mcp_servers as unknown[] | undefined)?.length)
-    throw new Halt("connection_error", "Claude Code loaded tools of its own: " + tools.join(", "));
   const version = String(init.claude_code_version);
   note({
     claude_code: /^\d+(?:\.\d+){1,3}$/.test(version) ? version : "unknown",
@@ -148,7 +149,7 @@ function linesOf(stdout: string): Line[] {
   try {
     return stdout
       .split("\n")
-      .filter((l) => l.startsWith("{"))
+      .filter((l) => l.trimStart().startsWith("{"))
       .map((l) => JSON.parse(l) as Line);
   } catch {
     throw new Halt("invalid_reply", "claude sent output that isn't valid JSON");
