@@ -10,6 +10,7 @@ import { textOf, type Message } from "../messages.ts";
 import { Chat, type Turn } from "./chat.ts";
 import { commit, plan } from "./commit.ts";
 import { loadConfig, loadSettings } from "./config.ts";
+import { COMMANDS, main as improve } from "./improve.ts";
 import { Guard, KEEL_ENV, readable, visible, type Answer, type Question } from "./guard.ts";
 import { Input } from "./input.ts";
 import { asArgv, findTests, setUp, show, summary } from "./setup.ts";
@@ -29,7 +30,8 @@ const USAGE = `usage: keel [options] ["first message"]
   keel setup            look at this project again and turn on what daily work needs
       --test "COMMAND"  use this command to check changes
       --graph FILE      use this verification graph instead
-  keel sessions         list this project's saved sessions`;
+  keel sessions         list this project's saved sessions
+  keel improve          do the next task in improve/tasks.json on a branch of its own (keel improve --help)`;
 
 const HELP = `/diff        show what the last message changed (/diff all for the whole session)
 /undo        take back the last message's changes (/redo brings them back)
@@ -159,6 +161,9 @@ const report = (turn: Turn) =>
 
 let cleanUp = () => {};
 async function main() {
+  // More words after it are a message, such as: keel improve the error messages
+  const [word, second] = process.argv.slice(2);
+  if (word === "improve" && (!second || second.startsWith("-") || COMMANDS.includes(second))) return improve(process.argv.slice(3));
   const args = parse(process.argv.slice(2));
   if (!args) return console.log(USAGE);
   const store = new Store(process.cwd());

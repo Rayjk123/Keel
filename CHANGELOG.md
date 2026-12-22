@@ -5,6 +5,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ## [Unreleased]
 
 ### Added
+- `keel improve`: Keel takes a task from `improve/tasks.json`, does it in a separate copy, runs the project's checks and a reviewer, and hands over a branch with proof. It never merges, and it counts how many changes you accept. Keel's own list starts with ten tasks. See [Let Keel work through a list](https://github.com/Rayjk123/Keel/blob/main/improve/README.md).
 - A reviewer step for verification graphs: a second model gets a copy of the project and tries to break the change before Keel accepts it. See [Add a reviewer](https://github.com/Rayjk123/Keel/blob/main/VERIFICATION.md#add-a-reviewer).
 - `eval/targeted/evals/versions.json` runs the same tasks on two versions of Keel and says better, worse or no clear difference, along with the smallest gain it could have noticed.
 - [Self-improvement evals](https://github.com/Rayjk123/Keel/blob/main/eval/changes/README.md#can-keel-improve-keel): `npm run eval:self` gives a worker 28 real Keel tasks and grades its changes with checks it never sees.

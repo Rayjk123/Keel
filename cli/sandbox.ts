@@ -123,6 +123,9 @@ export function sandboxProfile(root: string, scratch: string, limits: Limits = {
   for (const file of [...secrets, ...repositories.map((r) => path.join(root, r, ".git"))])
     for (let dir = path.dirname(file); within(dir, root) && dir !== root; dir = path.dirname(dir)) fixed.add(dir);
   const secret = [...PRIVATE.map(inHome), home()];
+  // Moved elsewhere, the project would no longer be covered by the rules above. Its parent folders can be writable too.
+  const pinned = [root, scratch];
+  for (let dir = path.dirname(root); write.some((w) => within(dir, w)) && path.dirname(dir) !== dir; dir = path.dirname(dir)) pinned.push(dir);
   return `(version 1)
 (allow default)
 (deny file-read-data ${paths(closed)})
@@ -133,6 +136,7 @@ export function sandboxProfile(root: string, scratch: string, limits: Limits = {
 (deny file-read-data (regex #"${below(around)}(${SECRETS})$"))
 (deny file-write* (regex #"${under}(${SECRETS})$"))
 (allow file-read-data (regex #"${below(around)}(node_modules|site-packages)/.*\\.(pem|key)$") (regex #"${below(around)}\\.env\\.(example|sample|template|dist)$"))
+(deny file-write-unlink ${pinned.map((p) => `(literal ${quote(p)})`).join(" ")})
 ${fixed.size ? `(deny file-write-unlink ${[...fixed].map((p) => `(literal ${quote(p)})`).join(" ")})` : ""}
 ${opened.length ? `(allow file-read-data ${paths(opened)})` : ""}
 (deny file-read-data file-write* ${paths(secret)})

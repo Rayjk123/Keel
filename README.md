@@ -66,6 +66,10 @@ Keel works in the folder you run it from, so try it in a scratch directory first
 
 `keel` is a conversation instead of a single task: it sets a project up, asks before risky commands, runs your checks after a change, and can undo or commit what it did. See [Daily use](DAILY.md).
 
+### Let Keel work through a list
+
+`keel improve` takes the next task from a list, does it in a separate copy, runs your checks and a reviewer, and hands you a branch with proof. You decide what gets merged. See [Let Keel work through a list](improve/README.md).
+
 ### Coding features
 
 [Set up project checks with a verification graph](VERIFICATION.md): run your own checks, send failures back for repair and refuse unfinished work.

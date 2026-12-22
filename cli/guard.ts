@@ -276,3 +276,33 @@ export class Guard {
     return output + "\n[This ran with limits, which may be why it failed. If it needs the network or files outside the project, call bash again with unrestricted set to true.]";
   }
 }
+
+// Remembers what the model's commands started, so that a server one left running ends with the work.
+export class TrackingGuard extends Guard {
+  groups = ""; // Out of reach of those commands, which could otherwise name any process here.
+  launch(argv: string[], call?: object) {
+    const run = super.launch(argv, call);
+    this.prune();
+    return { ...run, argv: ["/bin/sh", "-c", 'echo $$ >> "$0"; exec "$@"', this.groups, ...run.argv] };
+  }
+  private alive() {
+    const ids = fs.existsSync(this.groups) ? fs.readFileSync(this.groups, "utf8").split("\n").map(Number).filter((n) => n > 1) : [];
+    return ids.filter((id) => {
+      try {
+        return process.kill(-id, 0);
+      } catch {
+        return false;
+      }
+    });
+  }
+  // Forget finished ones, so that their numbers are never mistaken for someone else's.
+  private prune() {
+    fs.writeFileSync(this.groups, this.alive().map((id) => id + "\n").join(""));
+  }
+  stop() {
+    for (const id of this.alive())
+      try {
+        process.kill(-id, "SIGKILL");
+      } catch {}
+  }
+}

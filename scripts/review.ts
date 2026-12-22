@@ -4,7 +4,7 @@ import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync,
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { execute } from "../agent.ts";
-import { Guard, isSecretFile, KEEL_ENV } from "../cli/guard.ts";
+import { isSecretFile, KEEL_ENV, TrackingGuard } from "../cli/guard.ts";
 import { within } from "../cli/sandbox.ts";
 import type { ExtraTools } from "../config.ts";
 import { parseFeatures } from "../features/index.ts";
@@ -178,40 +178,10 @@ function read(v: unknown): Verdict | undefined {
   if (outcome === "fail" && typeof feedback === "string" && feedback.trim()) return { outcome, feedback: feedback.trim() };
 }
 
-// Remembers what the reviewer's commands started, so that a server it left running ends with the review.
-class ReviewGuard extends Guard {
-  groups = ""; // Out of reach of those commands, which could otherwise name any process here.
-  launch(argv: string[], call?: object) {
-    const run = super.launch(argv, call);
-    this.prune();
-    return { ...run, argv: ["/bin/sh", "-c", 'echo $$ >> "$0"; exec "$@"', this.groups, ...run.argv] };
-  }
-  private alive() {
-    const ids = existsSync(this.groups) ? readFileSync(this.groups, "utf8").split("\n").map(Number).filter((n) => n > 1) : [];
-    return ids.filter((id) => {
-      try {
-        return process.kill(-id, 0);
-      } catch {
-        return false;
-      }
-    });
-  }
-  // Forget finished ones, so that their numbers are never mistaken for someone else's.
-  private prune() {
-    writeFileSync(this.groups, this.alive().map((id) => id + "\n").join(""));
-  }
-  stop() {
-    for (const id of this.alive())
-      try {
-        process.kill(-id, "SIGKILL");
-      } catch {}
-  }
-}
-
 export async function review(settings: Review, input: Input, from: string, signal: AbortSignal, traces?: string, spent: (u: object) => void = () => {}): Promise<Verdict> {
   const folder = realpathSync(mkdtempSync(path.join(process.env.KEEL_REVIEW_FOLDER ?? tmpdir(), "keel-review-")));
   const back = process.cwd();
-  let guard: ReviewGuard | undefined;
+  let guard: TrackingGuard | undefined;
   try {
     const { dir: copy, known, missing } = await copyProject(from, folder, input, signal, traces);
     const request = await describe(input, copy, known, signal, missing);
@@ -220,7 +190,7 @@ export async function review(settings: Review, input: Input, from: string, signa
     process.chdir(copy);
     // The project's programs must not take the reviewer's settings for their own.
     const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !KEEL_ENV.includes(k) && !k.startsWith("KEEL_REVIEW_") && k !== settings.apiKeyEnv));
-    guard = new ReviewGuard(copy, {}, env, scratch);
+    guard = new TrackingGuard(copy, {}, env, scratch);
     guard.groups = path.join(folder, "groups");
     const steps = settings.steps ?? 12;
     const conversation: Conversation = { messages: [], files: new Map() };

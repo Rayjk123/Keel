@@ -74,7 +74,7 @@ export function approved(store: Store, graph: Graph) {
     return false;
   }
 }
-function steps(source: string | Graph) {
+export function steps(source: string | Graph) {
   const graph = typeof source === "string" ? parseGraph(JSON.parse(fs.readFileSync(source, "utf8"))) : source;
   return Object.entries(graph.nodes).flatMap(([name, node]) =>
     node.type === "command" ? [`\n                 ${name}: ${[...Object.entries(node.env ?? {}).map(([k, v]) => k + "=" + v), ...(node.argv ?? [`review by ${node.review!.model} through ${node.review!.connection ?? "openai"}${node.review!.baseUrl ? " at " + node.review!.baseUrl : ""}${node.review!.apiKeyEnv ? " with the key in " + node.review!.apiKeyEnv : ""}`])].join(" ")}`] : [],

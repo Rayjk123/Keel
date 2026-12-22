@@ -1,7 +1,7 @@
 // Permissions: what runs, what is asked about, and what commands can see and touch.
 import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -234,4 +234,20 @@ test("folders with secrets can't be moved away, and a planted repository is repo
   }
   assert.equal(said.length, 1);
   assert.match(said[0], /planted/);
+});
+test("a command can't get at the Git settings by moving the project or a writable folder around it", { skip: !canSandbox() }, () => {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "keel-move-")));
+  try {
+    const project = path.join(base, "w/proj"), scratch = path.join(base, "scratch");
+    fs.mkdirSync(path.join(project, ".git"), { recursive: true });
+    fs.mkdirSync(scratch);
+    const guard = new Guard(project, { write: [path.join(base, "w")] }, process.env, scratch);
+    for (const from of [project, path.join(base, "w")]) {
+      const run = guard.launch(["/bin/sh", "-c", `cd /; mv '${from}' "$TMPDIR/x"`]);
+      assert.notEqual(spawnSync(run.argv[0], run.argv.slice(1), { env: run.env, cwd: project }).status, 0);
+      assert.ok(fs.existsSync(path.join(project, ".git")));
+    }
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
 });

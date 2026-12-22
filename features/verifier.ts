@@ -43,6 +43,7 @@ export type Summary = {
   flaky: string[];
   path: string[];
   reviews?: Omit<ReviewUsage, "model">;
+  revision?: string; // The files that passed.
 };
 export type VerifierState = {
   walk?: State;
@@ -353,6 +354,7 @@ export class Verifier {
         // Something else may have written files since the last check.
         at = await step({ look: s.transitions }, async () => this.look(await this.files()), false);
         s = finish(this.graph, s, at.revision);
+        if (taped) this.summary.revision = s.end!.result === "passed" ? at.revision : undefined;
       }
     }
     return [s, "end"];
