@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import { ALL, describeFeatures, parseFeatures, type Features } from "./features/index.ts";
 import { textLoop } from "./text-mode.ts";
 import { adapterFor, nativeLoop } from "./features/native-tools.ts";
-import type { Adapter } from "./messages.ts";
+import { settle, type Adapter } from "./messages.ts";
 import { ContextOverflow, ModelError, newUsage } from "./model.ts";
 
 export async function execute(
@@ -46,7 +46,10 @@ export async function execute(
     if (run.restored && maxSteps < run.restored.step)
       throw new Halt("checkpoint_error", "maxSteps below saved step");
     if (run.coding.enabled) await run.coding.start();
-    output = await withFileState(() => adapter.loop(adapter, task, maxSteps, usage, features));
+    output = await withFileState(
+      () => adapter.loop(adapter, task, maxSteps, usage, features),
+      options.conversation?.files,
+    );
     run.tape?.check();
     run.check();
     if (run.reason === "model_finished") {
@@ -73,6 +76,10 @@ export async function execute(
   } finally {
     run.lifecycle.emit("finish", "agent", run.reason);
     clearTimeout(run.timer);
+    if (options.conversation) {
+      settle(options.conversation.messages, run.partial);
+      options.conversation.save?.();
+    }
     try {
       if (run.reason !== "model_finished") run.persistCounters();
       run.tape?.save();

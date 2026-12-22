@@ -74,6 +74,8 @@ export class Session {
   verification = "unverified";
   reason = "model_finished";
   restored?: State;
+  request?: Message;
+  partial: Part[] = [];
   private history: string[] = [];
   private observed = new Set<string>();
   private stale = 0;
@@ -202,6 +204,15 @@ export class Session {
       throw Error("invalid_tool_call requires native_tools");
     if (o.recovery?.strategy === "rollback" && (!f.native_tools || !this.coding.policies.git?.allowUndo))
       throw Error("rollback requires native git allowUndo");
+    if (o.conversation) {
+      if (!f.native_tools || o.record || o.replay || o.checkpoint || o.resume)
+        throw Error("a conversation needs native tools and keeps its own state");
+      const old = o.conversation.coding;
+      // A plan that Keel enforces belongs to the message it was made for.
+      const stale = this.coding.policies.planning?.control === "harness" && old?.steps.some((s) => !s.done);
+      if (old) this.coding.state = { ...old, failures: 0, ...(stale ? { steps: [] } : {}) };
+      o.conversation.coding = this.coding.state;
+    }
     this.control = new Control(this);
     this.identity = createHash("sha256")
       .update(
@@ -339,7 +350,19 @@ export class Session {
     )
       throw new Halt("cost_limit");
   }
+  // Start a task, or add it to the conversation it belongs to.
+  open(system: Message, request: Message) {
+    this.request = request;
+    const messages = this.options.conversation?.messages;
+    if (!messages) return [system, request];
+    // A resumed conversation follows today's instructions, not the saved ones.
+    messages.splice(0, messages[0]?.role === "system" ? 1 : 0, system);
+    messages.push(request);
+    this.options.conversation!.opened = true;
+    return messages;
+  }
   save(state: State, busy = false) {
+    this.options.conversation?.save?.();
     if (!this.path) return;
     this.checkpoint = state;
     const tmp = this.path + "." + randomUUID();
@@ -501,7 +524,9 @@ export class Session {
     const cap = this.features.execution_budgets ? this.options.limits?.tools : undefined;
     if (cap && this.tools + calls.length > cap) throw new Halt("tool_limit");
     if (this.checkpoint) this.save(this.checkpoint, true);
+    this.options.conversation?.save?.();
     const results: Part[] = [];
+    this.partial = results;
     const available =
       this.control.progressive || this.options.activation
         ? this.control.schemas().map((t) => t.name)
@@ -518,8 +543,17 @@ export class Session {
         output: `error: unknown tool "${call.name}". Available tools: bash`,
         isError: true,
       });
-      const dispatch = () =>
-        hidden ? unavailable() : this.coding.enabled ? this.coding.dispatch(call, available, normal, defer) : normal();
+      let ran = true;
+      const refused = async (): Promise<Part | undefined> => {
+        const output = hidden ? undefined : await this.options.guard?.check(call, this.signal);
+        ran = output === undefined;
+        return output === undefined ? undefined : { type: "tool_result", callId: call.id, output, isError: true };
+      };
+      const dispatch = async () =>
+        hidden
+          ? unavailable()
+          : ((await refused()) ??
+            (this.coding.enabled ? this.coding.dispatch(call, available, normal, defer) : normal()));
       const run = async () => {
         const part = this.tape ? await this.tape.tool(call, dispatch) : await dispatch();
         if (this.tape?.replay) {
@@ -533,7 +567,7 @@ export class Session {
           if (applied && part.type === "tool_result" && !!applied.isError !== !!part.isError)
             throw new Halt("replay_mismatch", "runtime action outcome differs");
         }
-        if (this.coding.enabled) this.coding.observe(call, part);
+        if (this.coding.enabled) this.coding.observe(call, part, ran);
         this.control.tag(call, part);
         return part;
       };
@@ -610,11 +644,18 @@ export class Session {
   async verify(answer: string) {
     if (!this.features.completion_verification || !this.options.verify || this.tape?.replay) return;
     this.check();
+    const refused = await this.options.guard?.checks(this.options.verify, this.signal);
+    if (refused) {
+      this.verification = "error";
+      throw new Halt("verification_error", refused);
+    }
+    const run = this.options.guard?.launch(this.options.verify);
     const result = await command(
-      this.options.verify,
+      run?.argv ?? this.options.verify,
       120000,
       this.signal,
       JSON.stringify({ answer, tools: this.tools, requests: this.requests }) + "\n",
+      { env: run?.env },
     );
     this.check();
     this.verification = result.error || result.signal ? "error" : result.status === 0 ? "passed" : "failed";

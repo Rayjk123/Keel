@@ -1,0 +1,147 @@
+// One conversation: every message you send runs Keel's loop once, on top of everything said and read before.
+import { randomBytes } from "node:crypto";
+import { execute } from "../agent.ts";
+import type { Options } from "../config.ts";
+import { adapterFor } from "../features/native-tools.ts";
+import type { Features } from "../features/index.ts";
+import type { Hook } from "../features/lifecycle.ts";
+import { say, type Conversation, type Message } from "../messages.ts";
+import { Halt } from "../trajectory.ts";
+import type { Snapshots } from "./snapshots.ts";
+import type { Change, Saved, Store } from "./store.ts";
+
+export type Config = { model: string; features: Features; steps: number; options: Options };
+export type Turn = Awaited<ReturnType<typeof execute>> & { change?: Change; nested?: string[] };
+export type Listeners = { onMessage?: (message: Message) => void; hooks?: Hook[] };
+
+const stamp = () => new Date().toISOString();
+const newId = () => stamp().slice(0, 16).replace(/[-:]/g, "").replace("T", "-") + "-" + randomBytes(3).toString("hex");
+
+export class Chat {
+  readonly config: Config;
+  readonly store: Store;
+  readonly saved: Saved;
+  readonly conversation: Conversation;
+  readonly spent = { requests: 0, input: 0, output: 0 };
+  private listeners: Listeners;
+  private running?: AbortController;
+
+  readonly changes: Change[];
+  private snapshots?: Snapshots;
+  private kept?: Conversation["unverified"];
+  private news = "";
+  missed?: "last" | "earlier"; // a message whose changes were not recorded
+
+  constructor(config: Config, store: Store, listeners: Listeners = {}, saved?: Saved, snapshots?: Snapshots) {
+    this.snapshots = snapshots;
+    this.config = config;
+    this.store = store;
+    this.listeners = listeners;
+    this.saved = saved ?? {
+      version: 1,
+      id: newId(),
+      folder: store.root,
+      title: "",
+      created: stamp(),
+      updated: stamp(),
+      turns: 0,
+      messages: [],
+    };
+    this.changes = this.saved.changes ??= [];
+    this.conversation = {
+      messages: this.saved.messages,
+      files: new Map(),
+      coding: this.saved.coding,
+      unverified: saved && store.loadUnverified(saved.id),
+      save: () => this.save(),
+    };
+    this.kept = this.conversation.unverified;
+  }
+  get busy() {
+    return !!this.running;
+  }
+  save() {
+    // Hidden reasoning and raw replies are never needed to go on.
+    const messages = this.conversation.messages.map(({ role, parts, finish }) => ({
+      role,
+      finish,
+      parts: parts.filter((p) => p.type !== "reasoning"),
+    }));
+    this.saved.updated = stamp();
+    if (this.kept !== this.conversation.unverified) this.store.saveUnverified(this.saved.id, (this.kept = this.conversation.unverified));
+    this.store.save({ ...this.saved, coding: this.conversation.coding && { ...this.conversation.coding, graph: undefined }, messages });
+  }
+  // Something the model should hear with your next message.
+  tell(news: string) {
+    this.news += `(${news})\n\n`;
+  }
+  // Undefined when there is nothing to compare, for example outside Git.
+  private look() {
+    return this.snapshots?.take().catch((e: Error) => {
+      console.error("could not take a snapshot: " + e.message);
+      return undefined;
+    });
+  }
+  async send(text: string): Promise<Turn> {
+    if (this.running) throw Error("still working on the last message");
+    const controller = (this.running = new AbortController());
+    this.saved.title ||= text.trim().split("\n")[0].slice(0, 80);
+    this.saved.turns++;
+    try {
+      const { model, features, steps, options } = this.config;
+      if (this.missed) this.missed = "earlier";
+      const before = await this.look();
+      const request = this.news + text;
+      this.news = "";
+      this.conversation.opened = false;
+      // Edits in a nested repository are not in a snapshot, but still need checking.
+      const inside = async () => (before && (await this.snapshots?.nested().catch(() => undefined))) || new Map<string, string>();
+      const nested = await inside();
+      const moved = async () => {
+        const now = await inside();
+        return [...new Set([...nested.keys(), ...now.keys()])].filter((folder) => nested.get(folder) !== now.get(folder));
+      };
+      let turn: Turn;
+      let after: string | undefined;
+      let change: Change | undefined;
+      try {
+        turn = await execute(adapterFor(features, model), request, steps, features, {
+          ...options,
+          ...this.listeners,
+          conversation: this.conversation,
+          signal: controller.signal,
+          changed: before ? async () => (await this.look()) !== before || (await moved()).length > 0 : undefined,
+        });
+      } finally {
+        // Stopped before the loop began, so the model has yet to hear this.
+        if (!this.conversation.opened) {
+          this.conversation.messages.push(say("user", request));
+          this.save();
+        }
+        // Even a stopped message may have changed files.
+        after = before && (await this.look());
+        if (this.snapshots && !after) {
+          this.missed = "last";
+          console.error("no undo for this message");
+        }
+        if (before && after && before !== after) {
+          change = { before, after, request: text.slice(0, 200) };
+          this.changes.push(change);
+          this.save();
+        }
+      }
+      turn.change = change;
+      turn.nested = await moved();
+      this.spent.requests += turn.usage.steps;
+      this.spent.input += turn.usage.input_tokens;
+      this.spent.output += turn.usage.output_tokens;
+      return turn;
+    } finally {
+      this.running = undefined;
+    }
+  }
+  interrupt() {
+    this.running?.abort(new Halt("cancelled"));
+    return this.busy;
+  }
+}

@@ -1,7 +1,7 @@
 import { CONFIRM_DONE } from "../prompts.ts";
 import { createHash } from "node:crypto";
 import type { Session } from "../reliability.ts";
-import { parsePatch, type ToolDef } from "../tools.ts";
+import { clip as bothEnds, parsePatch, type ToolDef } from "../tools.ts";
 import { say, textOf, type Message, type Part, type ToolCallPart } from "../messages.ts";
 import { trace } from "../observability.ts";
 import { command } from "../subprocess.ts";
@@ -39,6 +39,7 @@ export class Coding {
   graph?: Verifier;
   private git = new GitTools();
   private initial: string[] = [];
+  private touched = false;
   constructor(run: Session) {
     this.run = run;
     for (const name of codingNames) {
@@ -53,6 +54,10 @@ export class Coding {
       if (!run.options.verificationGraph) throw Error("verification_graph requires a verificationGraph");
       this.graph = new Verifier(run, this.policies.verification_graph.control);
     }
+  }
+  private get secret() {
+    const guard = this.run.options.guard;
+    return guard && ((file: string) => guard.secret(file));
   }
   get enabled() {
     return Object.keys(this.policies).length > 0;
@@ -80,7 +85,7 @@ export class Coding {
     }
     for (const name of ["instructions", "repository_map"] as const) {
       if (this.policies[name]?.control === "harness") {
-        const data = await workspace(name, {}, this.run.signal);
+        const data = await workspace(name, {}, this.run.signal, this.policies.instructions);
         this.initial.push(name + "\n" + data);
         if (this.run.tape) this.run.tape.data.project = this.initial;
         this.event(name, "inject", { chars: data.length });
@@ -101,7 +106,7 @@ export class Coding {
       if (paths.length > 32)
         throw new Halt("instruction_limit", "Split changes into at most 32 paths per patch");
       for (const file of paths) {
-        for (const line of await guidance(file, this.run.signal))
+        for (const line of await guidance(file, this.run.signal, this.policies.instructions))
           if (!this.initial[0]?.includes(line) && !rules.includes(line)) rules.push(line);
       }
       if (rules.length > 8)
@@ -322,16 +327,22 @@ export class Coding {
   }
   async tests() {
     this.run.check();
-    const r = await command(this.run.options.testCommand!, 120000, this.run.signal);
+    const test = this.run.options.testCommand!;
+    const refused = await this.run.options.guard?.checks(test, this.run.signal);
+    if (refused) {
+      this.touched = false;
+      this.run.verification = "error";
+      return { output: "The checks did not run, so nothing is verified. " + refused, isError: false };
+    }
+    const limited = this.run.options.guard?.launch(test);
+    const { seconds = 120, maxChars } = this.policies.test_feedback ?? {};
+    const r = await command(limited?.argv ?? test, seconds * 1000, this.run.signal, undefined, { env: limited?.env });
     this.run.check();
     const ok = !r.error && !r.signal && r.status === 0;
-    return {
-      output: clip(
-        (ok ? "PASS" : "FAIL") + " exit " + r.status + "\n" + (r.error?.message ?? "") + r.stdout + r.stderr,
-        4000,
-      ),
-      isError: !ok,
-    };
+    if (ok) this.touched = false;
+    const output = (ok ? "PASS" : "FAIL") + " exit " + r.status + "\n" + (r.error?.message ?? "") + r.stdout + r.stderr;
+    // Test runners put the failures last, so a set size keeps both ends.
+    return { output: maxChars ? bothEnds(output, maxChars) : clip(output, 4000), isError: !ok };
   }
   decode(call: ToolCallPart) {
     if (this.run.features.native_tools) return call;
@@ -410,17 +421,17 @@ export class Coding {
         throw Error("Invalid arguments");
       if (name === "planning") return result(this.plan(a));
       if (name === "working_memory") return result(this.memory(a));
-      if (name === "git") return result(await this.git.run(a, !!this.policies.git?.allowUndo, this.run.signal));
+      if (name === "git") return result(await this.git.run(a, !!this.policies.git?.allowUndo, this.run.signal, this.secret));
       if (name === "test_feedback") return { type: "tool_result", callId: call.id, ...(await this.tests()) };
       if (name === "verification_graph")
         return { type: "tool_result", callId: call.id, ...(await this.graph!.report()) };
-      return result(await workspace(name, a, this.run.signal));
+      return result(await workspace(name, a, this.run.signal, this.policies.instructions, this.secret));
     } catch (e) {
       this.run.check();
       return result("error: " + (e as Error).message, true);
     }
   }
-  observe(raw: ToolCallPart, part: Part) {
+  observe(raw: ToolCallPart, part: Part, ran = true) {
     if (part.type !== "tool_result") return;
     const c = this.decode(raw),
       name = c.name as CodingName,
@@ -441,6 +452,7 @@ export class Coding {
         { error: !!part.isError, chars: part.output.length },
       );
     }
+    if (["edit", "write", "patch"].includes(name) ? !part.isError : c.name === "bash" && ran) this.touched = true;
     const memory = this.policies.working_memory;
     if (
       memory &&
@@ -488,7 +500,11 @@ export class Coding {
       messages.push(say("user", "Finish the plan and mark completed steps before submitting."));
       return false;
     }
-    if (p.test_feedback && p.test_feedback.control !== "model") {
+    if (
+      p.test_feedback &&
+      p.test_feedback.control !== "model" &&
+      (!p.test_feedback.afterChanges || (await (this.run.options.changed?.() ?? this.touched)))
+    ) {
       const part = await this.run.feedback();
       this.observe({ type: "tool_call", id: "automatic", name: "test_feedback", args: {} }, part);
       this.event("test_feedback", "automatic", { error: !!part.isError });

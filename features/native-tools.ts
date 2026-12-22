@@ -155,7 +155,8 @@ export async function nativeLoop(
   features: Features,
 ): Promise<string> {
   const run = session(usage) ?? new Session(usage, features, {}, task, "custom");
-  const messages: Message[] = run.restored?.messages ?? [say("system", systemPromptFor("native", run.options)), say("user", task)];
+  const messages: Message[] =
+    run.restored?.messages ?? run.open(say("system", systemPromptFor("native", run.options)), say("user", task));
   const next = managedChat(features);
   const rec = trace(usage);
   let pending = run.restored?.pending;
@@ -177,12 +178,21 @@ export async function nativeLoop(
       continue;
     }
     messages.push(msg);
+    run.options.onMessage?.(msg);
     if (calls.length) {
       pending = undefined;
       const parts = await run.batch(calls, messages, async (c) => {
+        const extra = run.options.extra;
+        if (extra?.definitions.some((t) => t.name === c.name) && !(c.args instanceof BadArguments)) {
+          console.error(describeCall(c));
+          return { type: "tool_result", callId: c.id, ...(await extra.run(c, run.signal)) };
+        }
         if (c.name !== "bash" || c.args instanceof BadArguments) return runNativeTool(c);
         console.error(describeCall(c));
-        return { type: "tool_result", callId: c.id, ...(await asyncShell(c.args, run.signal)) };
+        const guard = run.options.guard;
+        const result = await asyncShell(c.args, run.signal, guard && ((argv) => guard.launch(argv, c)));
+        const output = guard ? guard.explain(c, result.output) : result.output;
+        return { type: "tool_result", callId: c.id, ...result, output };
       });
       messages.push({ role: "tool", parts });
       try {

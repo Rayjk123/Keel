@@ -43,7 +43,8 @@ export class Control {
     return this.run.options.tools?.exposure !== undefined;
   }
   get builtins(): ToolDef[] {
-    return this.run.options.tools?.native === "bash" ? TOOLS.filter((t) => t.name === "bash") : TOOLS;
+    const tools = this.run.options.tools?.native === "bash" ? TOOLS.filter((t) => t.name === "bash") : TOOLS;
+    return this.run.options.guard?.describe(tools) ?? tools;
   }
   hides(name: string) {
     return !this.builtins.some((t) => t.name === name) && TOOLS.some((t) => t.name === name);
@@ -60,9 +61,11 @@ export class Control {
     return !this.run.options.activation?.some((n) => n === name) || !!this.state.active?.includes(name);
   }
   get catalog(): ToolDef[] {
-    return this.run.coding.enabled
+    const own = this.run.coding.enabled
       ? [...this.builtins, ...this.run.coding.definitions.filter((t) => this.active(t.name))]
       : this.builtins;
+    const extra = this.run.options.extra?.definitions;
+    return extra?.length ? [...own, ...extra] : own;
   }
   get actions() {
     return [

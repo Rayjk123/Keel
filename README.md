@@ -62,6 +62,10 @@ Keel works in the folder you run it from, so try it in a scratch directory first
 | `CONTEXT_WINDOW` | automatic | Override the context window in tokens. On port 11434 Keel looks up the loaded model in Ollama's `/api/ps`, falls back to 4,096 and checks again after the first reply. Other endpoints default to 128,000. |
 | `USAGE_FILE` | unset | Save request counts, token totals and context events as JSON. |
 
+### Work with Keel every day
+
+`keel` is a conversation instead of a single task: it sets a project up, asks before risky commands, runs your checks after a change, and can undo or commit what it did. See [Daily use](DAILY.md).
+
 ### Coding features
 
 [Set up project checks with a verification graph](VERIFICATION.md): run your own checks, send failures back for repair and refuse unfinished work.
@@ -181,6 +185,7 @@ tools.ts                bash, read, write, edit and patch
 features/               feature registry, adapters and context management
 test/                   tests for the loop, adapters, tools, features and Bedrock proxy
 eval/                   scripted mechanics and behavioral probes with independent grading
+cli/                    the keel command: conversations, permissions, undo and extra tools
 bench/keel_agent.py     plugs the agent into Harbor for benchmarking
 bench/swebench_lite.py  runs and grades SWE-bench Lite
 bench/setup.sh          readies a new machine for benchmarking

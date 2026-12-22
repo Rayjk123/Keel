@@ -64,7 +64,7 @@ const resolve = (p: string) => path.resolve(process.cwd(), p);
 const fileState = new AsyncLocalStorage<Map<string, string>>();
 const direct = new Map<string, string>();
 const seen = () => fileState.getStore() ?? direct;
-export const withFileState = <T>(run:()=>T) => fileState.run(new Map(),run);
+export const withFileState = <T>(run: () => T, files = new Map<string, string>()) => fileState.run(files, run);
 const fingerprint = (content: string | Buffer) => createHash("sha256").update(content).digest("hex");
 function identity(p: string): string {
   const full = resolve(p);
@@ -565,12 +565,17 @@ export function runTool(name: string, args: unknown): { output: string; isError:
   }
 }
 
-export async function asyncShell(args: unknown, signal?: AbortSignal) {
+export async function asyncShell(
+  args: unknown,
+  signal?: AbortSignal,
+  launch: (argv: string[]) => { argv: string[]; env?: NodeJS.ProcessEnv } = (argv) => ({ argv }),
+) {
   if (!args || typeof args !== "object" || Array.isArray(args)) return runTool("bash", args);
   try {
     const cmd = str(args as Args, "command", { allowEmpty: true })!;
     const seconds = num(args as Args, "timeout") ?? DEFAULT_TIMEOUT_S;
-    const r = await command(["bash", "-c", cmd], Math.min(Math.max(seconds, 1), MAX_TIMEOUT_S) * 1000, signal);
+    const { argv, env } = launch(["bash", "-c", cmd]);
+    const r = await command(argv, Math.min(Math.max(seconds, 1), MAX_TIMEOUT_S) * 1000, signal, undefined, { env });
     return { output: shellOutput(r, seconds), isError: false };
   } catch (e) {
     if (e instanceof ToolError) return { output: "error: " + e.message, isError: true };

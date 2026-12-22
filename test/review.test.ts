@@ -1,0 +1,283 @@
+// Show, undo, redo and commit what one message changed, without touching anything else in the repository.
+import { afterEach, beforeEach, test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { commit, plan } from "../cli/commit.ts";
+import { Snapshots } from "../cli/snapshots.ts";
+import { GitTools } from "../features/workspace.ts";
+
+let dir: string, root: string, scratch: string, snaps: Snapshots;
+const git = (...args: string[]) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8" }).trim();
+const put = (name: string, text: string | Buffer) => {
+  fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+  fs.writeFileSync(path.join(root, name), text);
+};
+const get = (name: string) => (fs.existsSync(path.join(root, name)) ? fs.readFileSync(path.join(root, name), "utf8") : undefined);
+beforeEach(() => {
+  dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "keel-review-")));
+  root = path.join(dir, "project");
+  scratch = path.join(dir, "scratch");
+  fs.mkdirSync(root);
+  fs.mkdirSync(scratch);
+  git("init", "-q");
+  git("config", "user.email", "t@example.com");
+  git("config", "user.name", "T");
+  put(".gitignore", "ignored\n");
+  put("a.txt", "a\n");
+  put("dir/b.txt", "b\n");
+  put("mine.txt", "mine\n");
+  git("add", "-A");
+  git("commit", "-qm", "first");
+  snaps = Snapshots.open(root, path.join(dir, "store"))!;
+});
+afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+test("undo and redo restore edits, new files, deletions, modes and links", async () => {
+  put("staged.txt", "s\n");
+  git("add", "staged.txt");
+  put("mine.txt", "my edit\n");
+  put("ignored", "1");
+  const status = git("status", "--porcelain");
+  const before = await snaps.take();
+  put("a.txt", "changed\n");
+  put("new/deep/é file\n.txt", "n\n");
+  fs.rmSync(path.join(root, "dir"), { recursive: true });
+  put("dir", "now a file\n");
+  fs.symlinkSync("a.txt", path.join(root, "link"));
+  fs.chmodSync(path.join(root, "staged.txt"), 0o755);
+  put("ignored", "2");
+  const after = await snaps.take();
+  assert.deepEqual((await snaps.changed(before, after)).sort(), ["a.txt", "dir", "dir/b.txt", "link", "new/deep/é file\n.txt", "staged.txt"].sort());
+  assert.match(await snaps.diff(before, after), /-a\n\+changed/);
+  assert.deepEqual((await snaps.restore(before, after)).edited, []);
+  assert.equal(get("a.txt"), "a\n");
+  assert.equal(get("dir/b.txt"), "b\n");
+  assert.equal(fs.existsSync(path.join(root, "new")), false);
+  assert.equal(fs.existsSync(path.join(root, "link")), false);
+  assert.equal(fs.statSync(path.join(root, "staged.txt")).mode & 0o111, 0);
+  assert.equal(get("ignored"), "2");
+  assert.equal(git("status", "--porcelain"), status);
+  assert.equal(await snaps.take(), before);
+  await snaps.restore(after, before);
+  assert.equal(await snaps.take(), after);
+  assert.equal(git("fsck", "--no-dangling"), "");
+});
+
+test("undo changes nothing when a file was edited since", async () => {
+  const before = await snaps.take();
+  put("a.txt", "keel\n");
+  put("c.txt", "keel\n");
+  const after = await snaps.take();
+  put("a.txt", "keel and me\n");
+  put("mine.txt", "unrelated\n");
+  assert.deepEqual((await snaps.restore(before, after)).edited, ["a.txt"]);
+  assert.equal(get("c.txt"), "keel\n");
+  put("a.txt", "keel\n");
+  assert.deepEqual((await snaps.restore(before, after)).edited, []);
+  assert.equal(get("mine.txt"), "unrelated\n");
+});
+
+test("undo never follows a link out of the project", async () => {
+  const before = await snaps.take();
+  put("sub/x.txt", "x\n");
+  const after = await snaps.take();
+  fs.mkdirSync(path.join(dir, "other"));
+  fs.writeFileSync(path.join(dir, "other", "x.txt"), "x\n");
+  fs.rmSync(path.join(root, "sub"), { recursive: true });
+  fs.symlinkSync(path.join(dir, "other"), path.join(root, "sub"));
+  await snaps.restore(before, after);
+  assert.equal(fs.readFileSync(path.join(dir, "other", "x.txt"), "utf8"), "x\n");
+});
+
+test("a huge new file is skipped and named", async () => {
+  put("big.bin", Buffer.alloc(21 * 1024 * 1024));
+  const before = await snaps.take();
+  assert.deepEqual(snaps.skipped, ["big.bin"]);
+  put("a.txt", "x\n");
+  assert.deepEqual(await snaps.changed(before, await snaps.take()), ["a.txt"]);
+});
+
+test("commit takes Keel's files, leaves yours, and points out shared ones", async () => {
+  put("mine.txt", "my edit\n");
+  put("staged.txt", "s\n");
+  git("add", "staged.txt");
+  put("a.txt", "my own start\n");
+  const before = await snaps.take();
+  put("a.txt", "my own start\nkeel\n");
+  put("[new].txt", "n\n");
+  fs.rmSync(path.join(root, "dir/b.txt"));
+  const change = { before, after: await snaps.take(), request: "do it" };
+  const p = await plan(root, snaps, [change]);
+  assert.deepEqual(p, { files: ["[new].txt", "a.txt", "dir/b.txt"], mixed: ["a.txt"], hooks: [] });
+  assert.match(await commit(root, p.files, 'Do "it"'), /Do "it"$/);
+  assert.equal(git("show", "--name-status", "--format=", "HEAD"), "A\t[new].txt\nM\ta.txt\nD\tdir/b.txt");
+  assert.equal(git("status", "--porcelain"), "M mine.txt\nA  staged.txt");
+  assert.deepEqual((await plan(root, snaps, [change])).files, []);
+});
+
+test("a refused commit leaves the index as it was", async () => {
+  fs.mkdirSync(path.join(root, ".git", "hooks"), { recursive: true });
+  fs.writeFileSync(path.join(root, ".git", "hooks", "pre-commit"), "#!/bin/sh\necho no way >&2\nexit 1\n", { mode: 0o755 });
+  put("n.txt", "n\n");
+  await assert.rejects(commit(root, ["n.txt"], "x"), /no way/);
+  assert.equal(git("status", "--porcelain"), "?? n.txt");
+});
+
+test("the first commit of a new repository and a project in a subfolder work", async () => {
+  const fresh = path.join(dir, "fresh");
+  fs.mkdirSync(path.join(fresh, "app"), { recursive: true });
+  execFileSync("git", ["init", "-q", fresh]);
+  root = path.join(fresh, "app");
+  git("config", "user.email", "t@example.com");
+  git("config", "user.name", "T");
+  fs.writeFileSync(path.join(fresh, "outside.txt"), "o");
+  const s = Snapshots.open(root, path.join(dir, "store2"))!;
+  const before = await s.take();
+  put("x.txt", "x\n");
+  const change = { before, after: await s.take(), request: "" };
+  const p = await plan(root, s, [change]);
+  assert.deepEqual(p.files, ["x.txt"]);
+  await commit(root, p.files, "one");
+  assert.equal(git("show", "--name-only", "--format=", "HEAD"), "app/x.txt");
+  assert.equal(git("status", "--porcelain"), "?? outside.txt");
+  assert.deepEqual((await plan(root, s, [change])).files, []);
+});
+
+test("undo never deletes files that Git used to ignore", async () => {
+  put("ignored", "yours\n");
+  const before = await snaps.take();
+  put(".gitignore", "other\n");
+  put("new.txt", "keel\n");
+  const after = await snaps.take();
+  const r = await snaps.restore(before, after);
+  assert.deepEqual(r.kept, ["ignored"]);
+  assert.equal(get("ignored"), "yours\n");
+  assert.equal(get("new.txt"), undefined);
+  assert.equal(get(".gitignore"), "ignored\n");
+});
+
+test("undo refuses to replace something of yours in an old file's place", async () => {
+  const before = await snaps.take();
+  fs.rmSync(path.join(root, "a.txt"));
+  const after = await snaps.take();
+  put("a.txt/ignored", "yours\n");
+  assert.deepEqual((await snaps.restore(before, after)).edited, ["a.txt"]);
+  assert.equal(get("a.txt/ignored"), "yours\n");
+});
+
+test("an undo that fails puts everything back, and works later", async () => {
+  put("ro/old", "old\n");
+  const before = await snaps.take();
+  put("ro/old", "keel\n");
+  put("added", "keel\n");
+  fs.rmSync(path.join(root, "a.txt"));
+  const after = await snaps.take();
+  fs.chmodSync(path.join(root, "ro"), 0o555);
+  await assert.rejects(snaps.restore(before, after));
+  assert.equal(await snaps.take(), after);
+  fs.chmodSync(path.join(root, "ro"), 0o755);
+  assert.deepEqual((await snaps.restore(before, after)).edited, []);
+  assert.equal(await snaps.take(), before);
+});
+
+test("undo handles a rename that changes only case", async () => {
+  const before = await snaps.take();
+  fs.renameSync(path.join(root, "a.txt"), path.join(root, "tmp-name"));
+  fs.renameSync(path.join(root, "tmp-name"), path.join(root, "A.txt"));
+  const after = await snaps.take();
+  const r = await snaps.restore(before, after);
+  assert.deepEqual(r.edited, []);
+  assert.ok(fs.readdirSync(root).includes(r.files.length ? "a.txt" : "A.txt"));
+  assert.equal(get("a.txt"), "a\n");
+});
+
+test("tracked files count even when ignored or big, and nested repositories are noticed", async () => {
+  put("ignored", "1\n");
+  git("add", "-f", "ignored");
+  put("big.bin", Buffer.alloc(21 * 1024 * 1024));
+  git("add", "big.bin");
+  execFileSync("git", ["init", "-q", path.join(root, "sub")]);
+  put("sub/y", "1\n");
+  execFileSync("git", ["-C", path.join(root, "sub"), "add", "."]);
+  execFileSync("git", ["-C", path.join(root, "sub"), "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-qm", "x"]);
+  const before = await snaps.take();
+  const nested = await snaps.nested();
+  put("ignored", "2\n");
+  put("big.bin", "small\n");
+  put("sub/y", "22\n");
+  assert.deepEqual(snaps.skipped, []);
+  assert.deepEqual(await snaps.changed(before, await snaps.take()), ["big.bin", "ignored"]);
+  assert.notEqual((await snaps.nested()).get("sub"), nested.get("sub"));
+});
+
+test("a nested repository never runs its programs, breaks undo or gets committed", async () => {
+  const sub = path.join(root, "sub");
+  const inner = (...args: string[]) => execFileSync("git", ["-C", sub, "-c", "user.name=T", "-c", "user.email=t@example.com", ...args]);
+  const before = await snaps.take();
+  fs.mkdirSync(sub);
+  inner("init", "-q");
+  put("a.txt", "keel\n");
+  put("sub/y", "1\n");
+  // Without a commit, Git refuses to add the folder.
+  await snaps.take();
+  put("sub/.gitattributes", "* filter=x\n");
+  inner("add", ".");
+  inner("commit", "-qm", "x");
+  // The project knows the folder as a submodule, so its own Git commands look inside too.
+  git("-c", "advice.addEmbeddedRepo=false", "add", "sub");
+  git("commit", "-qm", "sub");
+  inner("config", "filter.x.clean", `touch ${path.join(dir, "ran")}; cat`);
+  put("sub/y", "22\n");
+  const after = await snaps.take();
+  assert.equal(await snaps.take(), after);
+  assert.deepEqual(await snaps.changed(before, after), ["a.txt"]);
+  const change = { before, after, request: "" };
+  const p = await plan(root, snaps, [change]);
+  assert.deepEqual(p.files, ["a.txt"]);
+  await commit(root, p.files, "x");
+  const from = process.cwd();
+  process.chdir(root);
+  try {
+    for (const action of ["status", "diff", "staged"]) await new GitTools().run({ action }, false, undefined, () => false);
+  } finally {
+    process.chdir(from);
+  }
+  assert.equal(fs.existsSync(path.join(dir, "ran")), false);
+  assert.equal(git("show", "--name-only", "--format="), "a.txt");
+});
+
+test("a hook sees its files, a name with a star is one file, and colours stay out of a diff", async () => {
+  git("config", "color.ui", "always");
+  const before = await snaps.take();
+  put("a.js", "bad\n");
+  put("*.js", "keel\n");
+  put("mine.js", "mine\n");
+  const after = await snaps.take();
+  assert.match(await snaps.diff(before, after), /^diff --git/);
+  fs.mkdirSync(path.join(root, ".git", "hooks"), { recursive: true });
+  fs.writeFileSync(path.join(root, ".git", "hooks", "pre-commit"), `#!/bin/sh\ngit diff --cached --name-only -- '*.js' > ${path.join(dir, "seen")}\n`, { mode: 0o755 });
+  await commit(root, ["*.js"], "x");
+  assert.match(fs.readFileSync(path.join(dir, "seen"), "utf8"), /\*\.js/);
+  assert.equal(git("show", "--name-only", "--format="), "*.js");
+});
+
+test("commit points out your later edits, skips files ignored by now, and names hooks", async () => {
+  const before = await snaps.take();
+  put("a.txt", "keel\n");
+  put("out.txt", "keel\n");
+  put("new.ts", "keel\n");
+  const middle = await snaps.take();
+  put(".gitignore", "ignored\nout.txt\n");
+  const after = await snaps.take();
+  put("a.txt", "keel\nmy unfinished work\n");
+  fs.mkdirSync(path.join(root, ".git", "hooks"), { recursive: true });
+  fs.writeFileSync(path.join(root, ".git", "hooks", "pre-commit"), '#!/bin/sh\n[ -z "$MY_TOKEN" ]\n', { mode: 0o755 });
+  const p = await plan(root, snaps, [{ before, after: middle, request: "" }, { before: middle, after, request: "" }]);
+  assert.deepEqual(p, { files: [".gitignore", "a.txt", "new.ts"], mixed: ["a.txt"], hooks: ["pre-commit"] });
+  await assert.rejects(commit(root, p.files, "x", { ...process.env, MY_TOKEN: "x" }));
+  assert.match(git("status", "--porcelain"), /\?\? new\.ts/);
+  await commit(root, p.files, "x");
+});

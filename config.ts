@@ -14,6 +14,8 @@ import {
   type Recovery,
   type TextReplies,
 } from "./features/registry.ts";
+import type { Conversation, Message, ToolCallPart } from "./messages.ts";
+import type { ToolDef } from "./tools.ts";
 import type { Hook } from "./features/lifecycle.ts";
 import { CODING, codingNames, policy, type Policies, type CodingName } from "./features/policies.ts";
 import { parseGraph, type Graph } from "./features/verification-graph.ts";
@@ -82,6 +84,20 @@ export type Profile = Pick<
   loopRepeats?: number;
   staleSteps?: number;
 };
+// Decides what a tool call may do. Without one, tools run directly, as benchmarks expect.
+export interface Guard {
+  describe(tools: ToolDef[]): ToolDef[];
+  check(call: ToolCallPart, signal?: AbortSignal): Promise<string | undefined>;
+  launch(argv: string[], call?: object): { argv: string[]; env: NodeJS.ProcessEnv };
+  explain(call: object, output: string): string;
+  checks(argv: string[], signal?: AbortSignal): Promise<string | undefined>; // why the project's checks may not run
+  secret(file: string): boolean; // whether search and Git output must leave this file out
+}
+// Tools from outside Keel's own set, such as MCP servers.
+export interface ExtraTools {
+  definitions: ToolDef[];
+  run(call: ToolCallPart, signal?: AbortSignal): Promise<{ output: string; isError: boolean }>;
+}
 export type Options = Controls &
   Pick<Profile, "limits" | "verify" | "loopRepeats" | "staleSteps"> & {
     record?: string;
@@ -89,6 +105,11 @@ export type Options = Controls &
     checkpoint?: string;
     resume?: string;
     hooks?: Hook[];
+    conversation?: Conversation;
+    onMessage?: (message: Message) => void;
+    guard?: Guard;
+    extra?: ExtraTools;
+    changed?: () => Promise<boolean>; // whether files differ from when the task began or the checks last passed
     signal?: AbortSignal;
   };
 

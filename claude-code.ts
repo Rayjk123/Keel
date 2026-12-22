@@ -21,10 +21,10 @@ type Result = {
 };
 
 const PASSED = /^(?:PATH|HOME|USER|LOGNAME|SHELL|TMPDIR|LANG|LC_\w+|TERM|CLAUDE_CONFIG_DIR|XDG_\w+|NODE_EXTRA_CA_CERTS|SSL_CERT_\w+|(?:https?|no)_proxy)$/i;
-const PLAN_SOURCES: unknown[] = ["none", "oauth"];
+export const PLAN_SOURCES: unknown[] = ["none", "oauth"];
 const REPLY_TOOL = "StructuredOutput";
 const TIMEOUT_MS = 30 * 60_000;
-const ISOLATED = [
+export const ISOLATED = [
   "--tools",
   "",
   "--strict-mcp-config",
@@ -44,14 +44,14 @@ const TOOL_NOTE =
   "To reply without calling a tool, send an empty tool_calls list.";
 const HISTORY_NOTE = "This is the conversation so far, as JSON. Write the next assistant reply.\n\n";
 
-const childEnv = (): NodeJS.ProcessEnv =>
+export const childEnv = (): NodeJS.ProcessEnv =>
   Object.fromEntries(
     Object.keys(process.env)
       .filter((name) => PASSED.test(name))
       .map((name) => [name, process.env[name]]),
   );
 
-async function checkSignIn(signal: AbortSignal) {
+export async function checkSignIn(signal: AbortSignal) {
   const out = await command(["claude", "auth", "status"], 30_000, signal, undefined, { env: childEnv() });
   if (out.error) throw new Halt("connection_error", "could not run claude: " + out.error.message);
   let found: { loggedIn?: unknown; authMethod?: unknown; apiProvider?: unknown } = {};

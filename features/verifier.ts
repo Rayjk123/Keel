@@ -61,6 +61,7 @@ export class Verifier {
   private control: Policy["control"];
   private baseline: Snapshot = new Map();
   private started = false;
+  private opened = ""; // The files when this message began.
   private broken?: string;
   private asked = 0; // Milliseconds spent in checks the model ran itself.
   private traces: string[] = [];
@@ -120,6 +121,13 @@ export class Verifier {
     if (this.started || this.run.tape?.replay) return;
     try {
       this.baseline = await this.files();
+      const talk = this.run.options.conversation;
+      if (talk) {
+        this.opened = revisionOf(this.baseline);
+        // Changes from a message that failed or was stopped still count as unchecked.
+        if (talk.unverified?.hash === this.hash) this.baseline = talk.unverified.files;
+        else talk.unverified = { hash: this.hash, files: this.baseline };
+      }
     } catch (e) {
       // Nothing is enforced in these modes, so a folder Keel cannot read must not end the run.
       if (!(e instanceof Halt) || e.reason !== "verification_error" || !["observe", "model"].includes(this.control)) throw e;
@@ -189,12 +197,17 @@ export class Verifier {
       repairs: s.repairs,
       state: s.data,
     };
+    const guard = this.run.options.guard;
+    const refused = await guard?.checks([...Object.entries(node.env ?? {}).map(([k, v]) => k + "=" + v), ...node.argv], this.run.signal);
+    if (refused)
+      return { outcome: "error", revision: before.revision, after: before.revision, changed: before.changed, exit: null, ms: 0, output: node.private ? "" : refused };
+    const run = guard?.launch(node.argv);
     const r = await command(
-      node.argv,
+      run?.argv ?? node.argv,
       Math.max(1, Math.min((node.seconds ?? 300) * 1000, left)),
       this.run.signal,
       JSON.stringify(input) + "\n",
-      { env: { ...process.env, ...node.env }, cwd: node.cwd },
+      { env: { ...(run?.env ?? process.env), ...node.env }, cwd: node.cwd },
     );
     const ms = Math.ceil(performance.now() - start);
     const now = await this.files();
@@ -348,10 +361,19 @@ export class Verifier {
 
   // Returns what to tell the model, or nothing when the answer can stand.
   async submit(answer: string): Promise<string | undefined> {
+    const talk = this.run.options.conversation;
     const old = this.run.coding.state.graph?.walk ?? initial(this.graph);
     const observe = this.control === "observe";
     let walked: [State, Stop];
     try {
+      // A question that changed nothing has nothing to check.
+      if (talk && !this.run.coding.state.graph?.walk) {
+        const files = await this.files();
+        if (revisionOf(files) === this.opened) {
+          if (!this.look(files).changed.length) talk.unverified = undefined;
+          return;
+        }
+      }
       walked = await this.walk(old, answer, true);
     } catch (e) {
       // Watching must not change how the run ends.
@@ -361,6 +383,7 @@ export class Verifier {
     const [s, stop] = walked;
     this.record(s, stop, old);
     this.run.lifecycle.emit("decision", "verification_graph", stop === "repair" ? "repair" : s.end!.result);
+    if (talk && s.end?.result === "passed") talk.unverified = undefined;
     if (observe) return;
     if (stop === "repair") {
       this.keep(s);
