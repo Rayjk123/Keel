@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 import { managedChat } from "./features/context-management.ts";
 import type { Features } from "./features/index.ts";
 import { cutOffNote } from "./features/cut-off-retry.ts";
+import { RejectedCalls, TEXT } from "./features/rejected-call.ts";
 import { reasoningOf, reasoningParts, type Reasoning } from "./features/reasoning-replay.ts";
 import {
   say,
@@ -162,12 +163,20 @@ export async function textLoop(
   let pending = run.restored?.pending ?? (run.coding.state.reviewed ? "" : undefined);
   delete run.coding.state.reviewed;
   let noCommandStreak = run.restored?.streak ?? 0;
+  const rejected = new RejectedCalls(TEXT);
   for (let step = run.restored?.step ?? 0; step < maxSteps; step++) {
     try {
       run.save({ messages, step, pending, streak: noCommandStreak });
       run.check();
       if (rec) rec.step = step + 1;
-      const msg = await next(adapter, messages, usage);
+      let msg: Message;
+      try {
+        msg = await next(adapter, messages, usage);
+        rejected.clear();
+      } catch (error) {
+        rejected.answer(error, messages);
+        continue;
+      }
       const cutOff = cutOffNote(msg, features);
       if (cutOff) {
         messages.push(cutOff);

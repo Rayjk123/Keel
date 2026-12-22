@@ -23,6 +23,8 @@ type Reply = {
   tool_calls?: unknown[];
   status?: number;
   drop?: boolean;
+  error?: string;
+  stream?: boolean;
   finish_reason?: string;
   reasoning?: string | null;
   reasoning_details?: unknown;
@@ -37,14 +39,19 @@ const server = http.createServer(async (req, res) => {
   for await (const chunk of req) raw += chunk;
   requests.push(JSON.parse(raw));
   auth.push(req.headers.authorization);
-  const { status, drop, finish_reason, ...message } = script.shift() ?? { content: "script exhausted" };
+  const { status, drop, error, stream, finish_reason, ...message } = script.shift() ?? { content: "script exhausted" };
   if (drop) {
     req.socket.destroy();
     return;
   }
+  if (error && stream) {
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.end(`data: ${JSON.stringify({ error: { message: error } })}\n\n`);
+    return;
+  }
   if (status) {
     res.writeHead(status, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ error: { message: `failure ${status}` } }));
+    res.end(JSON.stringify({ error: { message: error ?? `failure ${status}` } }));
     return;
   }
   res.writeHead(200, { "Content-Type": "application/json" });
@@ -373,5 +380,49 @@ describe("nativeAdapter.fromWire", () => {
 
   test("a fenced bash block in plain text is not a tool call", () => {
     assert.ok(parse({ content: "```bash\nls\n```" }).parts.every((p) => p.type !== "tool_call"));
+  });
+});
+
+describe("a tool call the server could not parse", () => {
+  const error = `error parsing tool call: raw='{"command":"printf 1234567890123456789012345678901234567890 secret-text"]}', err=invalid character ']' after object key:value pair`;
+  const bad: Reply = { status: 500, error };
+  const notes = (n: number) => requests[n].messages.filter((m) => m.role === "user" && /not valid JSON/.test(m.content!));
+
+  test("tells the model what was wrong and carries on", async () => {
+    assert.equal(await run([bad, tools(call("bash", { command: "true" })), ...end("ok")]), "ok");
+    assert.equal(requests.length, 4);
+    assert.equal(notes(0).length, 0);
+    assert.match(notes(1)[0].content!, /nothing ran: invalid character '\]' after object key:value pair\. It began with \{"command":"printf \d+\n/);
+    assert.doesNotMatch(JSON.stringify(requests[1]), /secret-text/);
+  });
+
+  test("reads the same error from a stream", async () => {
+    assert.equal(await run([{ error, stream: true }, ...end("ok")]), "ok");
+    assert.equal(notes(1).length, 1);
+  });
+
+  test("keeps one note while the model keeps failing, then stops after four", async () => {
+    assert.match(await run([bad, bad, bad, bad, ...end("never")]), /^stopped: the model request failed: 500/);
+    assert.equal(requests.length, 4);
+    assert.equal(notes(3).length, 1);
+    assert.match(notes(3)[0].content!, /3 times in a row/);
+  });
+
+  test("starts counting again after a good reply", async () => {
+    const good = () => tools(call("bash", { command: "true" }));
+    assert.equal(await run([bad, bad, bad, good(), bad, bad, bad, good(), ...end("ok")]), "ok");
+  });
+
+  test("leaves other server errors to the normal retries", async () => {
+    assert.equal(await run([{ status: 500, error: "the tool said: error parsing tool call" }, ...end("ok")]), "ok");
+    assert.equal(notes(1).length, 0);
+  });
+
+  test("asks for a bash block in text mode", async () => {
+    script = [bad, finish("```bash\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT\n```"), finish("```bash\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT\n```")];
+    requests = [];
+    await keel.agent(textAdapter("fake"), "the task");
+    assert.match(notes(1)[0].content!, /one ```bash block/);
+    assert.equal(requests.length, 2);
   });
 });

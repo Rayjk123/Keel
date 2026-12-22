@@ -17,6 +17,7 @@ import { textAdapter } from "../text-mode.ts";
 import { asyncShell, runTool } from "../tools.ts";
 import { Halt } from "../trajectory.ts";
 import { cutOffNote } from "./cut-off-retry.ts";
+import { RejectedCalls } from "./rejected-call.ts";
 import type { Features } from "./index.ts";
 import type { TextReplies } from "./registry.ts";
 import { reasoningOf, reasoningParts, type Reasoning } from "./reasoning-replay.ts";
@@ -159,12 +160,21 @@ export async function nativeLoop(
     run.restored?.messages ?? run.open(say("system", systemPromptFor("native", run.options)), say("user", task));
   const next = managedChat(features);
   const rec = trace(usage);
+  const rejected = new RejectedCalls();
   let pending = run.restored?.pending;
   for (let step = run.restored?.step ?? 0; step < maxSteps; step++) {
     run.save({ messages, step, pending });
     run.check();
     if (rec) rec.step = step + 1;
-    const msg = await next(adapter, messages, usage);
+    let msg: Message;
+    try {
+      msg = await next(adapter, messages, usage);
+      rejected.clear();
+    } catch (error) {
+      rejected.answer(error, messages);
+      pending = undefined;
+      continue;
+    }
     const cutOff = cutOffNote(msg, features);
     if (cutOff) {
       pending = undefined;

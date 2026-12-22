@@ -10,6 +10,7 @@ import { textLoop } from "./text-mode.ts";
 import { adapterFor, nativeLoop } from "./features/native-tools.ts";
 import { settle, type Adapter } from "./messages.ts";
 import { ContextOverflow, ModelError, newUsage } from "./model.ts";
+import { RejectedCall } from "./features/rejected-call.ts";
 
 export async function execute(
   adapter: Adapter,
@@ -61,13 +62,15 @@ export async function execute(
     if (e instanceof Halt) output = stop(usage, e.reason, "stopped: " + e.message);
     else if (e instanceof ModelError) {
       const reason =
-        e instanceof ContextOverflow || e.message.includes("cannot fit")
-          ? "context_exhausted"
-          : e.message.startsWith("429 ")
-            ? "rate_limit"
-            : e.message.includes("TimeoutError")
-              ? "provider_timeout"
-              : "model_error";
+        e instanceof RejectedCall
+          ? "invalid_reply"
+          : e instanceof ContextOverflow || e.message.includes("cannot fit")
+            ? "context_exhausted"
+            : e.message.startsWith("429 ")
+              ? "rate_limit"
+              : e.message.includes("TimeoutError")
+                ? "provider_timeout"
+                : "model_error";
       output = stop(usage, reason, `stopped: the model request failed: ${e.message}`);
     } else {
       stop(usage, "exception", "");

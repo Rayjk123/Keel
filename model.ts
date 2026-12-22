@@ -12,9 +12,10 @@ import { connections, type Wire } from "./connections.ts";
 import { readReply, type WireReply } from "./features/streaming.ts";
 import type { Adapter, Message } from "./messages.ts";
 import { TOOLS } from "./tools.ts";
+import { ContextOverflow, ModelError } from "./errors.ts";
+import { RejectedCall, rejectedCall } from "./features/rejected-call.ts";
 
-export class ModelError extends Error {}
-export class ContextOverflow extends ModelError {}
+export { ContextOverflow, ModelError };
 
 export type Usage = {
   steps: number;
@@ -153,6 +154,7 @@ export async function chat(
   const note = (facts: Record<string, unknown>) =>
     rec?.event("connection.reply", { connection: adapter.connection, ...facts });
   let last = "";
+  let problem: string | undefined;
   for (let attempt = 0; attempt <= RETRIES; attempt++) {
     run?.before("request");
     if (attempt) {
@@ -236,7 +238,11 @@ export async function chat(
       retryAfter = res.headers.get("retry-after");
       if (res.ok)
         reply = await (run?.tape?.replay ? readReply(res, onData) : connection.read(res, call));
-      else last = `${res.status} ${(await res.text()).slice(0, 2000)}`;
+      else {
+        const body = await res.text();
+        last = `${res.status} ${body.slice(0, 2000)}`;
+        problem = rejectedCall(body);
+      }
     } catch (e) {
       if (e instanceof Halt) {
         spent = e.usage ?? partial;
@@ -321,6 +327,7 @@ export async function chat(
     if (reply?.error) {
       status = Number(reply.error.code) || 500;
       last = `${status} ${JSON.stringify({ error: reply.error }).slice(0, 2000)}`;
+      problem = rejectedCall(JSON.stringify({ error: reply.error }));
     }
     if (span)
       rec!.end(span, {
@@ -329,20 +336,29 @@ export async function chat(
         headers_ms: headers,
         first_chunk_ms: firstChunk,
         error: true,
-        category: idle.signal.aborted
-          ? "timeout"
-          : status
-            ? "provider"
-            : headers === undefined
-              ? "transport"
-              : "response",
+        category: problem
+          ? "rejected_call"
+          : idle.signal.aborted
+            ? "timeout"
+            : status
+              ? "provider"
+              : headers === undefined
+                ? "transport"
+                : "response",
       });
     run?.check();
     const overflow = OVERFLOW.test(last);
-    const failure = { code: status || 500, message: overflow ? "prompt is too long" : "recorded failure" };
-    run?.tape?.fault(status, claude ? { error: failure, usage: spent } : undefined);
+    const message = problem
+      ? "error parsing tool call: err=" + problem
+      : overflow
+        ? "prompt is too long"
+        : "recorded failure";
+    const failure = { code: status || 500, message };
+    run?.tape?.fault(status, claude || problem ? { error: failure, usage: spent } : undefined);
     if (claude && spent) run?.account(spent.prompt_tokens, spent.completion_tokens);
     console.error(`model request failed (${last.slice(0, 200)}), attempt ${attempt + 1} of ${RETRIES + 1}`);
+    if (problem && purpose === "agent") throw new RejectedCall(last, problem);
+    problem = undefined;
     if (
       features.context_management &&
       status &&

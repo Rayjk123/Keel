@@ -42,7 +42,7 @@ Optional `contextWindow` overrides discovery in tokens. `effort` sets reasoning 
 | `completion_verification` | After the agent claims completion, run the supplied executable and arguments directly. Standard input gets one JSON object with answer, tools and requests. Exit 0 passes. Timeout is 120 seconds or the remaining run time, whichever is shorter. |
 | `checkpoints` | Enable explicit checkpoint and resume files. |
 | `cancellation` | Handle SIGINT, SIGTERM or an API abort signal during model calls, retry waits and subprocesses. On POSIX the shell group is killed. Synchronous file operations can finish before cancellation. |
-| `adaptive_retry` | Retry transient transport errors, HTTP 408, 429 and server failures up to three times. Exponential backoff honors Retry-After up to 60 seconds. Disabling restores linear waits and ordinary 408 handling. |
+| `adaptive_retry` | Retry transient transport errors, HTTP 408, 429 and server failures up to three times. A tool call the server could not parse is not resent. Whatever this switch says, Keel tells the model what was wrong and lets it try again, up to four times in a row. Exponential backoff honors Retry-After up to 60 seconds. Disabling restores linear waits and ordinary 408 handling. |
 
 The original switches remain `native_tools`, `streaming`, `reasoning_replay`, `cut_off_retry` and `context_management`. Loop and progress checks are heuristics. Polling or commands with identical acknowledgments can stop early. Changing output can hide a loop.
 
