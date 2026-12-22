@@ -47,10 +47,11 @@ export type Job = {
 };
 
 export async function buildImage() {
-  const built = await command(["docker", "build", "-q", "--pull=false", "-t", IMAGE, HERE], 300_000);
+  const built = await command(["docker", "build", "-q", "--provenance=false", "--pull=false", "-t", IMAGE, HERE], 300_000);
   if (built.error || built.status !== 0) throw Error("Could not build the eval image: " + (built.error?.message ?? built.stderr));
-  const id = await command(["docker", "image", "inspect", "-f", "{{.Id}}", IMAGE], 30_000);
-  return id.stdout.trim();
+  const id = await command(["docker", "image", "inspect", "-f", "{{json .RootFS.Layers}}", IMAGE], 30_000);
+  if (id.error || id.status !== 0) throw Error("Could not read the eval image: " + (id.error?.message ?? id.stderr));
+  return JSON.parse(id.stdout) as string[];
 }
 
 export function sourceFiles() {
