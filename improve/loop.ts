@@ -159,14 +159,14 @@ export function next(tasks: Task[], past: Attempt[], skip: Set<string> = new Set
 // Only one loop at a time, so two never take the same task. Each makes its own file before it looks for others,
 // so of two that start together at least one sees the other, and nothing but a dead loop's file is ever removed.
 function lock(store: Store) {
-  const folder = runs(store);
+  const folder = store.file("improve-locks"); // Not between the attempts, whose folders are named after tasks.
   fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
-  const own = `lock-${process.pid}-${randomUUID()}`;
+  const own = `${process.pid}-${randomUUID()}`;
   const release = () => fs.rmSync(path.join(folder, own), { force: true });
   fs.writeFileSync(path.join(folder, own), "", { flag: "wx", mode: 0o600 });
   try {
     for (const name of fs.readdirSync(folder)) {
-      const pid = Number(/^lock-(\d+)-/.exec(name)?.[1]);
+      const pid = Number(/^(\d+)-/.exec(name)?.[1]);
       if (!pid || name === own) continue;
       let alive = true;
       try {
@@ -311,7 +311,10 @@ export async function improve(o: Options = {}): Promise<Attempt[]> {
       if (!task) break;
       tried.add(task.id);
       say(`\n${task.id}: ${task.title}`);
-      const a = await attempt(task, base, plan, root, store, past, o);
+      const a = await attempt(task, base, plan, root, store, past, o).catch((e) => {
+        if (o.signal?.aborted) say(`Stopped. ${task.id} stays on the list.`);
+        throw e;
+      });
       done.push(a);
       say(ending(a));
       // Whatever stopped this one would stop the next one too.
@@ -440,6 +443,8 @@ async function attempt(task: Task, base: string, plan: Plan, root: string, store
       for (const step of said.path) {
         const at = step.lastIndexOf(":"), name = step.slice(0, at);
         last.delete(name); // In the order of the last time each one ran.
+        // What was found before a repair says nothing about the files after it, and the graph drops it too.
+        if (graph.nodes[name]?.type === "repair") last.clear();
         if (graph.nodes[name]?.type === "command") last.set(name, step.slice(at + 1));
       }
       const good = new Set([...last].filter(([, outcome]) => outcome === "pass").map(([name]) => name));
@@ -607,7 +612,7 @@ async function main(argv: string[]) {
   for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(s, () => {
     if (stop.signal.aborted) return;
     stop.abort(new Halt("cancelled"));
-    console.error("\nStopping. This task stays on the list.");
+    console.error("\nStopping.");
   });
   const tty = !!process.stderr.isTTY && !process.env.NO_COLOR;
   try {

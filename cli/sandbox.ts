@@ -54,6 +54,9 @@ export function real(file: string): string {
 }
 export const within = (file: string, folder: string) => file === folder || file.startsWith(folder.endsWith("/") ? folder : folder + "/");
 
+// What Git keeps in its own folder and acts on. A worktree can be inside that folder, next to these.
+const GIT_FILES = ["HEAD", "commondir", "config(\\.worktree)?", "hooks", "index", "info", "logs", "modules", "objects", "packed-refs", "refs", "shallow", "worktrees"].map(anyCase).join("|");
+
 // The project's secret files and nested repositories, to a fixed depth of work.
 const NAMES = new RegExp(`^(${SECRETS})$`);
 export function survey(root: string) {
@@ -125,7 +128,7 @@ export function sandboxProfile(root: string, scratch: string, limits: Limits = {
   const secret = [...PRIVATE.map(inHome), home()];
   // Moved elsewhere, the project would no longer be covered by the rules above. Its parent folders can be writable too.
   // Keel runs Git outside the sandbox, so its settings stay closed even where a write permission covers them.
-  const settings = [gitDir, commonDir].filter((d) => d && !within(root, d));
+  const settings = [gitDir, commonDir].filter((d) => d && !within(d, root));
   const pinned = [root, scratch];
   for (const from of [root, ...settings])
     for (let dir = path.dirname(from); write.some((w) => within(dir, w)) && path.dirname(dir) !== dir; dir = path.dirname(dir)) pinned.push(dir);
@@ -136,7 +139,7 @@ export function sandboxProfile(root: string, scratch: string, limits: Limits = {
 (deny file-write*)
 (allow file-write* ${paths(write)} (subpath "/dev/fd") ${["/dev/null", "/dev/zero", "/dev/tty", "/dev/stdout", "/dev/stderr", "/dev/ptmx"].map((p) => `(literal "${p}")`).join(" ")} (regex #"^/dev/ttys[0-9]+$"))
 (deny file-write* (regex #"${under}\\.[gG][iI][tT](/|$)"))
-${settings.length ? `(deny file-write* ${paths(settings)})` : ""}
+${settings.map((d) => (within(root, d) ? `(deny file-write* (regex #"^${literal(d).replace(/"/g, ".")}/(${GIT_FILES})(\\.lock)?(/|$)"))` : `(deny file-write* ${paths([d])})`)).join("\n")}
 (deny file-read-data (regex #"${below(around)}(${SECRETS})$"))
 (deny file-write* (regex #"${under}(${SECRETS})$"))
 (allow file-read-data (regex #"${below(around)}(node_modules|site-packages)/.*\\.(pem|key)$") (regex #"${below(around)}\\.env\\.(example|sample|template|dist)$"))

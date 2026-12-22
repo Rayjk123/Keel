@@ -186,6 +186,19 @@ test("a check that hands state to the next one does so again, also when nothing 
   assert.deepEqual([a.state, a.again.map((c) => c.outcome)], ["ready", ["pass", "pass"]]);
   assert.equal(spawnSync("pgrep", ["-f", "sleep 86398"], { encoding: "utf8" }).stdout, "");
 });
+test("what a check handed on before a repair is not used for the work after it", async () => {
+  const graph = {
+    version: 1, entry: "look", limits: { repairs: 1 },
+    nodes: {
+      look: { type: "command", argv: ["echo", '{"state":{"pkg":"core"}}'], result: "json", advisory: true, on: { pass: "check", fail: "check" } },
+      check: { type: "command", argv: ["/bin/sh", "-c", `! grep -q '"pkg":"core"'`], on: { pass: "done", fail: "fix" } },
+      fix: { type: "repair", on: { changed: "check" } }, done: { type: "success" },
+    },
+  };
+  put({ "improve/checks.json": JSON.stringify(graph) });
+  const [a] = await go({ worker: does("echo hello > a.txt", 0, "", ["look:pass", "check:fail", "fix:changed", "check:pass"]) });
+  assert.deepEqual([a.state, a.again.map((c) => [c.name, c.outcome])], ["ready", [["check", "pass"]]], a.reason);
+});
 test("settings the worker leaves in the copy's own Git folder never run", async () => {
   const marker = path.join(dir, "marker");
   const [a] = await go({ worker: does(`echo '* filter=p' > .gitattributes; git config filter.p.clean 'touch ${marker}; cat'; echo hello > a.txt`) });
@@ -279,13 +292,15 @@ test("stopping it at the moment the branch is made keeps the report with it", as
   fs.chmodSync(path.join(dir, "bin/git"), 0o755);
   process.env.PATH = path.join(dir, "bin") + ":" + process.env.PATH;
   const stop = new AbortController();
+  const said: string[] = [];
   const timer = setInterval(() => fs.existsSync(made) && stop.abort(new Halt("cancelled")), 20);
   try {
-    await assert.rejects(go({ count: 2, worker: does("echo hello > a.txt"), signal: stop.signal }));
+    await assert.rejects(go({ count: 2, worker: does("echo hello > a.txt"), signal: stop.signal, say: (t) => said.push(t) }));
   } finally {
     clearInterval(timer);
   }
   assert.ok(stop.signal.aborted);
+  assert.ok(!said.join().includes("stays on the list"));
   assert.deepEqual(attempts(store).map((a) => [a.id, a.state, a.branch]), [["one", "ready", "keel/one"]]);
   assert.equal(git("branch", "--list", "keel/*"), "keel/one");
   clean();
@@ -318,14 +333,15 @@ test("a copy starts from the commit, without your unfinished edits, other branch
   assert.equal(fs.readFileSync(path.join(root, "a.txt"), "utf8"), "half an edit\n");
 });
 test("only one loop runs at a time, and a lock from one that died is taken over", async () => {
-  fs.mkdirSync(store.file("improve"), { recursive: true });
-  const live = store.file(`improve/lock-${process.pid}-x`), dead = store.file("improve/lock-999999999-x");
+  fs.mkdirSync(store.file("improve-locks"), { recursive: true });
+  fs.mkdirSync(store.file(`improve/lock-${process.pid}-1`), { recursive: true }); // A task can be called that.
+  const live = store.file(`improve-locks/${process.pid}-x`), dead = store.file("improve-locks/999999999-x");
   fs.writeFileSync(live, "");
   await assert.rejects(go(), /already running/);
   fs.rmSync(live);
   fs.writeFileSync(dead, "");
   assert.equal((await go({ worker: does("echo hello > a.txt") }))[0].state, "ready");
-  assert.deepEqual(fs.readdirSync(store.file("improve")), ["one-1"]);
+  assert.deepEqual(fs.readdirSync(store.file("improve-locks")), []);
   // Several that start together over a dead one's lock: at most one may work at a time.
   fs.writeFileSync(dead, "");
   const log = path.join(dir, "log");
@@ -335,7 +351,7 @@ test("only one loop runs at a time, and a lock from one that died is taken over"
   const ends = await Promise.all(Array.from({ length: 5 }, () => new Promise((done) => spawn(process.execPath, ["--input-type=module", "-e", script], { env: process.env, stdio: "ignore" }).on("close", done))));
   assert.deepEqual(ends, [0, 0, 0, 0, 0]);
   assert.match(fs.readFileSync(log, "utf8"), /^(in\nout\n)*$/);
-  assert.deepEqual(fs.readdirSync(store.file("improve")).filter((f) => f.startsWith("lock")), []);
+  assert.deepEqual(fs.readdirSync(store.file("improve-locks")), []);
 });
 test("stopping it leaves no copy, no branch and the task on the list", async () => {
   const stop = new AbortController();

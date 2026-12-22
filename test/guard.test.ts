@@ -247,12 +247,16 @@ test("a command can't get at the Git settings by moving folders, or through a pe
     git(main, "worktree", "add", "-q", path.join(base, "w/tree"));
     fs.mkdirSync(project);
     git(project, "init", "-q");
-    const w = path.join(base, "w");
+    const w = path.join(base, "w"), bare = path.join(base, "app.git");
+    git(base, "clone", "-q", "--bare", main, bare);
+    git(bare, "worktree", "add", "-q", path.join(bare, "tree"));
+    fs.mkdirSync(path.join(bare, "other"));
     for (const [root, write, held, moves] of [
-      [project, [w], project, [project, path.join(w, "PROJ"), w]],
+      [project, [w], project, [project, ...(fs.existsSync(path.join(w, "PROJ")) ? [path.join(w, "PROJ")] : []), w]],
       [inner, [main], main, [main]],
       [path.join(base, "w/tree"), [main], main, [main]],
       [path.join(base, "w/tree"), [w], main, [main, w]],
+      [path.join(bare, "tree"), [bare], bare, [bare, path.join(bare, "hooks"), path.join(bare, "worktrees/tree")]],
     ] as const) {
       const guard = new Guard(root, { write: [...write] }, process.env, scratch);
       const sh = (s: string) => {
@@ -262,7 +266,8 @@ test("a command can't get at the Git settings by moving folders, or through a pe
       // The same command works on another folder, so what stops it below is the rule.
       const free = sh(`mkdir free && mv free "$TMPDIR/free" && rmdir "$TMPDIR/free"`);
       assert.equal(free.status, 0, free.stderr);
-      const config = path.join(held, ".git/config"), before = fs.readFileSync(config, "utf8");
+      if (held === bare) assert.equal(sh(`echo x > "${bare}/other/f" && echo x > f`).status, 0);
+      const config = path.join(held, held === bare ? "config" : ".git/config"), before = fs.readFileSync(config, "utf8");
       for (const s of [`echo X >> '${config}'`, `ln '${config}' "$TMPDIR/link"`, ...moves.map((m) => `cd /; mv '${m}' "$TMPDIR/x"`)]) {
         const r = sh(s);
         assert.equal(r.status, 1, s + r.stderr);
