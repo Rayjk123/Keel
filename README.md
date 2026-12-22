@@ -171,6 +171,7 @@ The tests require no model credentials or remote provider. Integration tests use
 ```
 agent.ts                the entry point: reads the task and switches, picks a mode, runs it
 prompts.ts              everything Keel says to the model
+connections.ts          how a request reaches the model: OpenAI-style, Claude or Claude Code
 model.ts                one request to the model, with retries and token counts
 messages.ts             the message and adapter types every file shares
 text-mode.ts            the original harness: one fenced bash block per reply

@@ -24,6 +24,7 @@ export class Control {
         : { control: "harness" };
     if (!f.native_tools && o.tools?.exposure === "progressive")
       throw Error("progressive tool exposure requires native_tools");
+    if (!f.native_tools && o.tools?.native === "bash") throw Error("tools.native requires native_tools");
   }
   get settings() {
     return {
@@ -38,11 +39,20 @@ export class Control {
   get progressive() {
     return this.run.options.tools?.exposure === "progressive";
   }
+  get loading() {
+    return this.run.options.tools?.exposure !== undefined;
+  }
+  get builtins(): ToolDef[] {
+    return this.run.options.tools?.native === "bash" ? TOOLS.filter((t) => t.name === "bash") : TOOLS;
+  }
+  hides(name: string) {
+    return !this.builtins.some((t) => t.name === name) && TOOLS.some((t) => t.name === name);
+  }
   get enabled() {
     return (
       !!this.run.options.activation ||
       this.editable ||
-      !!this.run.options.tools ||
+      this.loading ||
       !!this.run.options.resourceFeedback
     );
   }
@@ -51,8 +61,8 @@ export class Control {
   }
   get catalog(): ToolDef[] {
     return this.run.coding.enabled
-      ? [...TOOLS, ...this.run.coding.definitions.filter((t) => this.active(t.name))]
-      : TOOLS;
+      ? [...this.builtins, ...this.run.coding.definitions.filter((t) => this.active(t.name))]
+      : this.builtins;
   }
   get actions() {
     return [
@@ -60,7 +70,7 @@ export class Control {
       "status",
       ...(this.run.options.activation ? ["activate", "deactivate"] : []),
       ...(this.editable ? ["list", "drop", "replace", "restore"] : []),
-      ...(this.run.options.tools ? ["load"] : []),
+      ...(this.loading ? ["load"] : []),
     ];
   }
   get help() {
@@ -79,7 +89,7 @@ export class Control {
             "list shows past tool output IDs. drop archives one output by id. replace archives it and substitutes a shorter summary. restore restores an archived id.",
           ]
         : []),
-      ...(this.run.options.tools
+      ...(this.loading
         ? [
             "load with tool name makes its schema available on the next request. Available: " +
               this.catalog.map((t) => t.name).join(", "),
@@ -110,7 +120,7 @@ export class Control {
             ...(this.editable
               ? { id: { type: "integer", minimum: 1 }, summary: { type: "string", maxLength: 2000 } }
               : {}),
-            ...(this.run.options.tools
+            ...(this.loading
               ? { tool: { type: "string", enum: this.catalog.map((t) => t.name) } }
               : {}),
           },
@@ -149,7 +159,7 @@ export class Control {
           (this.editable ? ", keel list, keel drop ID, keel replace ID SUMMARY, keel restore ID" : "") +
           ". These are built-in runtime actions.",
       );
-    if (this.run.features.native_tools && this.run.options.tools)
+    if (this.run.features.native_tools && this.loading)
       notes.push("Call keel with action load and tool name before using a missing tool. Wait for its schema.");
     if (this.run.options.resourceFeedback) notes.push("Keel status " + JSON.stringify(this.status()));
     if (!notes.length) return messages;
@@ -211,7 +221,7 @@ export class Control {
       "action",
       ...(this.run.options.activation ? ["feature"] : []),
       ...(this.editable ? ["id", "summary"] : []),
-      ...(this.run.options.tools ? ["tool"] : []),
+      ...(this.loading ? ["tool"] : []),
     ];
     const extra = Object.keys(a).filter((k) => k !== "action" && !fields.includes(k));
     if (action === "invalid" || extra.some((k) => !declared.includes(k)))

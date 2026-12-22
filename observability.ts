@@ -246,6 +246,7 @@ export async function begin(usage: Usage, task: string, model: string, features:
     );
     recorder.run = runId;
     active.set(usage, recorder);
+    const prompt = session(usage)?.options.systemPrompt;
     fingerprint ??= sourceHash().catch(() => undefined);
     const manifest = {
       source_sha256: await fingerprint,
@@ -258,6 +259,13 @@ export async function begin(usage: Usage, task: string, model: string, features:
       model,
       features: { ...features },
       controls: session(usage)?.control.settings,
+      connection: session(usage)?.options.connection ?? "openai",
+      system_prompt:
+        typeof prompt === "object"
+          ? "custom:" + createHash("sha256").update(prompt.text).digest("hex").slice(0, 16)
+          : (prompt ?? "default"),
+      native_tool_set: session(usage)?.options.tools?.native ?? "all",
+      text_replies: session(usage)?.options.textReplies ?? "strict",
       activation: session(usage)?.options.activation,
       recovery: session(usage)?.options.recovery,
       completionPolicy: session(usage)?.completion,

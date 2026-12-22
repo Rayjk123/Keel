@@ -96,6 +96,8 @@ export function design(input: unknown, cases?: ReadonlyMap<string, unknown>) {
         ![
           "features",
           "tools",
+          "systemPrompt",
+          "textReplies",
           "completionPolicy",
           "activation",
           "recovery",

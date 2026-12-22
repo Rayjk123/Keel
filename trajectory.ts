@@ -38,7 +38,16 @@ type Fixture = {
   features?: Features;
   controls?: Pick<
     Options,
-    "activation" | "recovery" | "completionPolicy" | "context" | "resourceFeedback" | "tools" | "coding"
+    | "activation"
+    | "recovery"
+    | "completionPolicy"
+    | "context"
+    | "resourceFeedback"
+    | "tools"
+    | "systemPrompt"
+    | "textReplies"
+    | "connection"
+    | "coding"
   >;
   windows?: number[];
   project?: string[];
@@ -79,6 +88,9 @@ export class Tape {
             coding: opts.coding,
             context: opts.context,
             tools: opts.tools,
+            systemPrompt: opts.systemPrompt,
+            textReplies: opts.textReplies,
+            connection: opts.connection,
             resourceFeedback: opts.resourceFeedback,
           },
           windows: [],

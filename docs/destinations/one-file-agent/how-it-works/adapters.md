@@ -50,4 +50,14 @@ Keel ships with two, and the `native_tools` feature picks between them in `adapt
 
 **`textAdapter`** (`FEATURES=-native_tools`) is the original. It sends plain chat messages and reads one fenced `bash` block from each reply. When it sends history back, it writes earlier commands as `bash` blocks and shows their results as user messages. It offers only `bash`.
 
-To try a different API, copy `nativeAdapter` in `features/native-tools.ts`, change the request and response shapes, and return your adapter from `adapterFor`.
+## Connections
+
+An adapter decides what the conversation looks like. A **connection** carries it to the model and brings the reply back in the same shape, so both adapters work over all three:
+
+| Connection | Where it goes |
+|---|---|
+| `openai` | Any OpenAI-style `/chat/completions` server |
+| `anthropic` | The Claude Messages API, in `anthropic.ts` |
+| `claude-code` | Your signed-in `claude` command, in `claude-code.ts` |
+
+To add another API, write a connection with a `send` and a `read` function and list it in `connections.ts`.

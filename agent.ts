@@ -21,6 +21,12 @@ export async function execute(
   // Embedders may supply a built-in adapter without setting its matching CLI switch.
   if (adapter.loop === textLoop || adapter.loop === nativeLoop)
     features = { ...features, native_tools: adapter.loop === nativeLoop };
+  if (options.connection || options.maxOutputTokens)
+    adapter = {
+      ...adapter,
+      connection: options.connection ?? adapter.connection,
+      maxOutputTokens: options.maxOutputTokens ?? adapter.maxOutputTokens,
+    };
   const usage = newUsage();
   const model = adapter.model ?? process.env.MODEL ?? "custom";
   const run = new Session(usage, features, options, task, model);
@@ -135,6 +141,7 @@ async function main() {
   process.env.MODEL = model;
   const task = args.task || replay?.task;
   if (!task) throw Error(USAGE);
+  const replies = options.textReplies ?? replay?.controls?.textReplies;
   const controller = new AbortController();
   const cancel = () => controller.abort(new Halt("cancelled"));
   if (args.features.cancellation) {
@@ -142,7 +149,7 @@ async function main() {
     process.once("SIGTERM", cancel);
   }
   console.error(describeFeatures(args.features));
-  const result = await execute(adapterFor(args.features, model), task, steps, args.features, {
+  const result = await execute(adapterFor(args.features, model, replies), task, steps, args.features, {
     ...options,
     signal: controller.signal,
   });

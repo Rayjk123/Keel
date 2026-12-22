@@ -7,6 +7,7 @@ export PYTHONPATH="$PWD/bench"
 MODELS="${MODELS:?list one or more models, e.g. ollama/qwen3-coder:30b}"
 WORKERS="${WORKERS:-2}"
 KEEL_FEATURES="${KEEL_FEATURES:-}"
+export KEEL_PROFILE="${PROFILE:-${KEEL_PROFILE:-}}"
 export KEEL_EFFORT="${EFFORT:-}"
 MIN_FREE_GB="${MIN_FREE_GB:-15}"
 if [ -z "${BENCH_PYTHON:-}" ]; then
@@ -14,6 +15,7 @@ if [ -z "${BENCH_PYTHON:-}" ]; then
 fi
 HARNESS="${HARNESS:-$("$BENCH_PYTHON" bench/features.py harness "$KEEL_FEATURES")}" || exit 1
 TRIAL="${TRIAL:-$("$BENCH_PYTHON" bench/features.py trial "$KEEL_FEATURES")}" || exit 1
+PROFILE_WINDOW="$("$BENCH_PYTHON" bench/features.py window)" || exit 1
 export WORKERS HARNESS KEEL_FEATURES TRIAL
 
 DOCKER_ROOT="$(docker info --format '{{.DockerRootDir}}' 2>/dev/null)"
@@ -41,7 +43,7 @@ pick() { sed 's/^/-i /' "bench/subsets/$1.txt" | tr '\n' ' '; }
 
 for MODEL in $MODELS; do
   case "$MODEL" in
-    ollama/*) export KEEL_CONTEXT_WINDOW="${CONTEXT_WINDOW:-32768}" ;;
+    ollama/*) [ -n "$PROFILE_WINDOW" ] && export KEEL_CONTEXT_WINDOW="${CONTEXT_WINDOW:-}" || export KEEL_CONTEXT_WINDOW="${CONTEXT_WINDOW:-32768}" ;;
     *) export KEEL_CONTEXT_WINDOW="${CONTEXT_WINDOW:-}" ;;
   esac
   slug="$(echo "${MODEL#*/}" | tr -c 'A-Za-z0-9.\n' '-' | sed 's/-*$//')"

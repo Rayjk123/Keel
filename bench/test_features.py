@@ -1,5 +1,10 @@
+import json
+import os
 import re
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 import features
 import manifest
@@ -39,6 +44,51 @@ class Features(unittest.TestCase):
     def test_trial_follows_the_tool_format(self) -> None:
         self.assertEqual(features.trial(features.parse("")), "native-tools")
         self.assertEqual(features.trial(features.parse("-native_tools")), "text-and-bash")
+
+
+class Profiles(unittest.TestCase):
+    def use(self, settings: dict, **env: str):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name) / "My Model.json"
+        path.write_text(json.dumps(settings))
+        patch = mock.patch.dict(os.environ, {"KEEL_PROFILE": str(path), **env})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_no_profile_changes_nothing(self) -> None:
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(features.profile(), {})
+            self.assertEqual(features.profile_label(), "")
+            self.assertEqual(features.overrides({}), {"TRACE": "metrics"})
+
+    def test_profile_switches_apply_before_the_environment(self) -> None:
+        self.use({"features": {"streaming": False, "cut_off_retry": False, "planning": True, "context_management": {"control": "off"}}})
+        chosen = features.parse("+streaming", features.profile())
+        self.assertTrue(chosen["streaming"])
+        self.assertFalse(chosen["cut_off_retry"])
+        self.assertFalse(chosen["context_management"])
+        self.assertNotIn("planning", chosen)
+
+    def test_label_names_the_profile_and_its_contents(self) -> None:
+        self.use({"effort": "low"})
+        self.assertRegex(features.profile_label(), r"^profile-my-model-[0-9a-f]{8}$")
+
+    def test_a_bad_profile_is_rejected_before_anything_runs(self) -> None:
+        self.use({"efort": "low"})
+        with self.assertRaisesRegex(ValueError, "unknown profile setting efort"):
+            features.profile()
+
+    def test_the_signed_in_connection_stays_on_this_machine(self) -> None:
+        self.use({"connection": "claude-code"})
+        with self.assertRaisesRegex(ValueError, "containers"):
+            features.profile()
+
+    def test_profile_values_hold_unless_overridden(self) -> None:
+        self.use({"trace": "full", "contextWindow": 9000}, KEEL_EFFORT="high")
+        self.assertEqual(features.overrides(features.profile()), {"EFFORT": "high"})
+        self.assertIsNone(features.base_url({"connection": "anthropic"}, "local"))
+        self.assertEqual(features.base_url({}, "local"), "local")
 
 
 if __name__ == "__main__":

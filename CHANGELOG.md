@@ -5,6 +5,9 @@ All notable changes to this project are documented here. The format follows [Kee
 ## [Unreleased]
 
 ### Added
+- Per-model settings in a profile: `systemPrompt` (`default`, `shared` or your own text), `tools.native` (`all` or `bash`) and `textReplies` (`strict`). Experiments can sweep all three, and traces, recordings and checkpoints keep them.
+- `connection` in a profile picks how Keel reaches the model: `openai` (the default), `anthropic` for the Claude API, or `claude-code` for your own signed-in Claude Code. `profiles/sonnet.json` and `profiles/sonnet-claude-code.json` are ready to use.
+- `PROFILE` runs a full model profile in `bench/baseline.sh`, and `KEEL_PROFILE` does the same for Harbor and SWE-bench Lite. The manifest records its contents and the run is named after it.
 - Native tool calling, now the default: Keel sends its tools in the request and reads structured `tool_calls`, with several calls allowed per reply. `FEATURES=-native_tools` keeps the original fenced-block mode.
 - Five tools in `tools.ts`: `bash` (with an optional timeout), `read` (numbered lines with paging), `write`, `edit` (exact replace with forgiving whitespace matching) and `patch` (Codex-style multi-file patches that apply all at once).
 - `write`, `edit` and `patch` only change files the model has read, and refuse a file that changed since it was read.

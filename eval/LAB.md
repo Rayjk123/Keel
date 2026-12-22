@@ -34,6 +34,8 @@ Use a JSON file with `--config`. For example,
 - Activation starts the listed model-controlled tools hidden. The native keel schema advertises the allowlist. Activate or deactivate changes availability next turn. Delegation cannot enable a disabled capability or grant shell, git or test privileges.
 - Recovery allows 1–5 interventions on stall, tool_error, test_failure or invalid_tool_call. The last trigger requires native retry and an explicit [protocol adapter](../protocols/README.md). No model name enables it automatically. Retry and replan prompt the model without rerunning the failed operation. Rollback requires automatic test feedback, test_failure and explicit git allowUndo. It can restore one unchanged native overwrite or edit in the same process. A later mutation attempt invalidates that target. The snapshot is in memory only. Test retries and session budgets still apply.
 
+- `systemPrompt`, `tools.native` and `textReplies` choose the prompt, the native tool set and how text replies are read. Sweep them by those names. `completionPolicy` stays separate, so `none` works with any of them.
+
 ## Interpret the measurements
 
 Each sweep key is a config path. Null removes a setting. Axes are sorted, and each zero-based level follows its order in the JSON. The seed randomizes condition order within model, task and round. It does not seed model sampling. The runner caps the product at 4,096 trials. Analysis rejects duplicate or incomplete schedules. Each interaction is the difference of pass-rate differences, p11 − p10 − p01 + p00, using the first two levels and averaging over remaining axes. Report all cells and repeat on held-out tasks before inferring effects.

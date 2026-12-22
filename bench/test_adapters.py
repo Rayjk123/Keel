@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -62,6 +63,27 @@ class KeelAgentUsage(unittest.TestCase):
         self.assertEqual(env["USAGE_FILE"], "/logs/agent/usage.json")
         self.assertIn("tee /logs/agent/keel.txt", command)
 
+    def test_the_profile_is_uploaded_and_used(self) -> None:
+        uploads = []
+
+        class Box:
+            async def upload_file(self, source, target):
+                uploads.append(target)
+
+        async def root(*_, **__):
+            pass
+
+        self.agent.exec_as_root = root
+        with mock.patch.dict(os.environ, {"KEEL_PROFILE": "profiles/sonnet.json"}, clear=False):
+            asyncio.run(self.agent.configure(Box()))
+            asyncio.run(self.agent.run("task", None, self.context))
+        command, env = self.agent.calls[0]
+        self.assertIn("/tmp/keel/profile.json", uploads)
+        self.assertIn("/tmp/keel/claude-code.ts", uploads)
+        self.assertIn("agent.ts --config /tmp/keel/profile.json -- task", command)
+        self.assertNotIn("BASE_URL", env)
+        self.assertNotIn("TRACE", env)
+
     def test_usage_fills_the_agent_result(self) -> None:
         (self.agent.logs_dir / "usage.json").write_text(json.dumps(USAGE))
         self.agent.populate_context_post_run(self.context)
@@ -98,7 +120,11 @@ class SwebenchUsage(unittest.TestCase):
     def solve(self, usage: dict | None) -> tuple[dict, list[str]]:
         seen: list[str] = []
 
-        def docker(args, **_):
+        real = subprocess.run
+
+        def docker(args, **kwargs):
+            if args[0] == "node":
+                return real(args, **kwargs)
             seen.extend(args)
             mount = Path(next(a for a in args if a.endswith(":/out")).rsplit(":", 1)[0])
             if usage is not None:
@@ -114,6 +140,19 @@ class SwebenchUsage(unittest.TestCase):
         self.assertIn("USAGE_FILE=/out/usage.json", args)
         self.assertEqual({k: result[k] for k in (*USAGE, "status")}, {**USAGE, "status": "ok"})
         self.assertIsInstance(result["seconds"], int)
+
+    def test_the_profile_is_mounted_and_used(self) -> None:
+        with mock.patch.dict(os.environ, {"KEEL_PROFILE": "profiles/qwen.json"}):
+            _, args = self.solve(USAGE)
+        self.assertTrue(any(a.endswith("qwen.json:/opt/keel/profile.json:ro") for a in args))
+        self.assertIn('agent.ts --config /opt/keel/profile.json -- "$TASK"', args[-1])
+        self.assertIn("MODEL=m", args)
+        self.assertIn("BASE_URL=http://h/v1", args)
+
+    def test_no_profile_keeps_the_command_as_it_was(self) -> None:
+        _, args = self.solve(USAGE)
+        self.assertIn('agent.ts "$TASK"', args[-1])
+        self.assertIn("TRACE=metrics", args)
 
     def test_a_stale_usage_file_is_not_reused(self) -> None:
         (self.out / "repo__x-1").mkdir()

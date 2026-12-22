@@ -17,6 +17,14 @@ bench/baseline.sh
 
 Runs use every harness feature and are labelled `native-tools`. To measure one feature, switch it off with `KEEL_FEATURES`, which takes the same list as [`FEATURES`](../how-it-works/index.md#switching-features-off). `KEEL_FEATURES=-streaming` is labelled `native-tools-no-streaming`, and `KEEL_FEATURES=-native_tools` reruns the original text mode, labelled `baseline`. The manifest records every feature. `KEEL_MAX_STEPS` changes the 200-reply limit. Runs on Ollama tell Keel the window is 32,768 tokens, Ollama's own size here; set `CONTEXT_WINDOW` to change it for any model. The manifest records it.
 
+To benchmark a model with everything it's tuned for, pass its profile:
+
+```
+PROFILE=profiles/qwen.json MODELS=ollama/qwen3-coder:30b bench/baseline.sh
+```
+
+The profile's features, limits, prompt, tools and checks all apply inside each container. `MODELS`, `KEEL_BASE_URL` and any `KEEL_` setting you give still win. The run is named after the profile and a short hash of its contents, and the manifest records both. For `harbor run` or `bench/swebench_lite.py` on their own, set `KEEL_PROFILE` instead.
+
 Each model gets its own folder, `runs/<trial>/<run>/`, with a `manifest.json` that records the commit, the machine and the exact tasks, next to the results for every benchmark. That makes models easy to compare side by side. The trial is `native-tools` by default and `text-and-bash` with `KEEL_FEATURES=-native_tools`; set `TRIAL` to start a new one. Set `EFFORT`, for example `EFFORT=max`, to run at a given reasoning effort: the manifest and the scoreboard record it, and the folder gets an `-<effort>` suffix unless you set `RUN`.
 
 At the end of a run, `bench/baseline.sh` runs `bench/summarize.py`, which reads every folder under `runs/` and rewrites `runs/results.json` (every task's outcome and the reason it failed), `runs/scoreboard.md`, `runs/failures.md`, `runs/usage.md` and the charts on the [Benchmarks](index.md) page. Commit them with the run, and the docs site picks them up on the next build.

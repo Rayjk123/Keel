@@ -7,7 +7,8 @@ import { textOf, toolCallsOf } from "./messages.ts";
 import { writeFileSync } from "node:fs";
 import type { Features } from "./features/index.ts";
 import { forReplay } from "./features/reasoning-replay.ts";
-import { readReply, streamFields, type WireReply } from "./features/streaming.ts";
+import { connections, type Wire } from "./connections.ts";
+import { readReply, type WireReply } from "./features/streaming.ts";
 import type { Adapter, Message } from "./messages.ts";
 import { TOOLS } from "./tools.ts";
 
@@ -59,11 +60,7 @@ export function payload(
   const wire = adapter.toWire(
     forReplay(control?.decorate(messages,charge) ?? messages, features),
     control?.schemas() ?? TOOLS,
-  ) as {
-    model: string;
-    messages: unknown[];
-    tools?: unknown[];
-  };
+  ) as Wire;
   if (purpose === "summary") delete wire.tools;
   return wire;
 }
@@ -120,8 +117,7 @@ export async function chat(
   features: Features,
   purpose: Purpose = "agent",
 ): Promise<Message> {
-  const baseUrl = process.env.BASE_URL ?? "http://localhost:8000/v1";
-  const apiKey = process.env.API_KEY ?? "none";
+  const connection = connections[adapter.connection ?? "openai"];
   const effort = process.env.EFFORT;
   const retryDelayMs = Number(process.env.RETRY_DELAY_MS ?? 2000);
   const idleTimeoutMs = Number(process.env.IDLE_TIMEOUT_MS ?? 300_000);
@@ -208,25 +204,19 @@ export async function chat(
       alive();
       const res = run?.tape?.replay
         ? run.tape.response(purpose)
-        : await fetch(`${baseUrl}/chat/completions`, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${apiKey}`,
-              Connection: "close",
-            },
-            body: JSON.stringify({
-              ...wire,
-              ...streamFields(features),
-              ...(effort ? { reasoning_effort: effort } : {}),
-            }),
+        : await connection.send({
+            wire,
+            features,
+            effort,
+            maxOutputTokens: adapter.maxOutputTokens,
+            alive,
             signal: run?.signal ? AbortSignal.any([idle.signal, run.signal]) : idle.signal,
           });
       if (span) headers = Math.round((performance.now() - span.start) * 100) / 100;
       status = res.status;
       retryAfter = res.headers.get("retry-after");
       if (res.ok)
-        reply = await readReply(res, () => {
+        reply = await (run?.tape?.replay ? readReply : connection.read)(res, () => {
           if (span && firstChunk === undefined)
             firstChunk = Math.round((performance.now() - span.start) * 100) / 100;
           alive();
@@ -260,6 +250,7 @@ export async function chat(
         throw new Halt("invalid_reply");
       }
       run?.tape?.record(purpose, reply);
+      if (reply.notes) rec?.event("connection.reply", { connection: adapter.connection, ...reply.notes });
       if (purpose === "summary") {
         usage.summary_requests = (usage.summary_requests ?? 0) + 1;
         usage.summary_input_tokens = (usage.summary_input_tokens ?? 0) + (reply.usage?.prompt_tokens ?? 0);
@@ -303,6 +294,7 @@ export async function chat(
       }
       if(run&&purpose==="agent")run.nextRequestOwner=undefined;
       run?.account(reply.usage?.prompt_tokens, reply.usage?.completion_tokens);
+      if (message.finish === "refusal") throw new Halt("refused", "the model declined the request");
       return message;
     }
     if (reply?.error) {

@@ -18,7 +18,8 @@ import {
   type ToolCallPart,
 } from "./messages.ts";
 import type { Usage } from "./model.ts";
-import { DONE, NO_COMMAND, TEXT_SYSTEM } from "./prompts.ts";
+import type { TextReplies } from "./features/registry.ts";
+import { DONE, NO_COMMAND, systemPromptFor } from "./prompts.ts";
 
 type ChatMessage = { role: "system" | "user" | "assistant"; content: string | null } & Reasoning;
 
@@ -26,7 +27,14 @@ const COMMAND_BLOCK = /```bash\s*\n([\s\S]*?)\n```/g;
 const MAX_CONSECUTIVE_NO_COMMAND = 3;
 const MAX_OUTPUT_CHARS = 10_000;
 
-export function textAdapter(model: string): Adapter {
+const readers: Record<TextReplies, (content: string) => { commands: string[]; text: string }> = {
+  strict: (content) => ({
+    commands: [...content.matchAll(COMMAND_BLOCK)].map((match) => match[1]),
+    text: content.replace(COMMAND_BLOCK, "").trim(),
+  }),
+};
+
+export function textAdapter(model: string, replies: TextReplies = "strict"): Adapter {
   const PROVIDER = "text-fenced";
   let nextCallId = 0;
   return {
@@ -53,9 +61,7 @@ export function textAdapter(model: string): Adapter {
     fromWire(response) {
       const choice = (response as { choices: { message: ChatMessage; finish_reason?: string }[] }).choices[0];
       const msg = choice.message;
-      const content = msg.content ?? "";
-      const commands = [...content.matchAll(COMMAND_BLOCK)].map((match) => match[1]);
-      const text = content.replace(COMMAND_BLOCK, "").trim();
+      const { commands, text } = readers[replies](msg.content ?? "");
       const parts = reasoningParts(msg);
       if (text) parts.push({ type: "text", text });
       if (commands.length === 1) {
@@ -109,7 +115,7 @@ export async function textLoop(
   features: Features,
 ): Promise<string> {
   const run = session(usage) ?? new Session(usage, features, {}, task, "custom");
-  const messages: Message[] = run.restored?.messages ?? [say("system", TEXT_SYSTEM), say("user", task)];
+  const messages: Message[] = run.restored?.messages ?? [say("system", systemPromptFor("text", run.options)), say("user", task)];
   const next = managedChat(features);
   const rec = trace(usage);
   let pending = run.restored?.pending ?? (run.coding.state.reviewed ? "" : undefined);

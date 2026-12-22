@@ -1,7 +1,11 @@
 import { protocols, type Protocol } from "../protocols/index.ts";
+import { systemPrompts } from "../prompts.ts";
 import { FEATURES } from "./index.ts";
 import { memories, CODING, codingNames, type CodingName } from "./policies.ts";
 
+export const nativeToolSets = ["all", "bash"] as const;
+export const textReplies = ["strict"] as const;
+export type TextReplies = (typeof textReplies)[number];
 export const strategies = ["balanced", "truncate", "summarize"] as const;
 export const recoveryModes = ["retry", "replan", "rollback"] as const;
 
@@ -55,5 +59,8 @@ export const registry = [
   },
   { name: "activation", path: "activation", default: [], choices: activatable },
   { name: "tool_discovery", path: "tools.exposure", default: "all", choices: ["all", "progressive"] },
+  { name: "native_tool_set", path: "tools.native", default: "all", choices: nativeToolSets },
+  { name: "system_prompt", path: "systemPrompt", default: "default", choices: systemPrompts },
+  { name: "text_replies", path: "textReplies", default: "strict", choices: textReplies },
   { name: "resource_feedback", path: "resourceFeedback", default: false, choices: [false, true] },
 ];

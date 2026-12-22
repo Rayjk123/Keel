@@ -9,10 +9,12 @@ from harbor.agents.installed.node_install import nvm_node_install_snippet
 from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 
+import features
 from manifest import CONTEXT_FIELDS, ROOT, SOURCES
 
 REMOTE_DIR = "/tmp/keel"
 REMOTE_AGENT_PATH = f"{REMOTE_DIR}/agent.ts"
+REMOTE_PROFILE = f"{REMOTE_DIR}/profile.json"
 DEFAULT_BASE_URL = "http://host.docker.internal:11434/v1"
 LOAD_NVM = '. "$HOME/.nvm/nvm.sh"'
 USAGE_FILE = "usage.json"
@@ -35,9 +37,12 @@ class KeelAgent(BaseInstalledAgent):
 
     @override
     async def configure(self, environment: BaseEnvironment) -> None:
+        features.profile()
         await self.exec_as_root(environment, command="mkdir -p /tmp/keel/features /tmp/keel/protocols && chmod -R 777 /tmp/keel")
         for path in SOURCES:
             await environment.upload_file(path, f"{REMOTE_DIR}/{path.relative_to(ROOT)}")
+        if features.profile_path():
+            await environment.upload_file(features.profile_path(), REMOTE_PROFILE)
 
     @override
     def populate_context_post_run(self, context: AgentContext) -> None:
@@ -56,29 +61,26 @@ class KeelAgent(BaseInstalledAgent):
     async def run(self, instruction: str, environment: BaseEnvironment, context: AgentContext) -> None:
         if not self.model_name:
             raise ValueError("pass a model, e.g. -m ollama/qwen3-coder:30b")
+        settings = features.profile()
+        url = features.base_url(settings, DEFAULT_BASE_URL)
+        config = f"--config {REMOTE_PROFILE} -- " if settings else ""
         env = {
-            "BASE_URL": os.environ.get("KEEL_BASE_URL", DEFAULT_BASE_URL),
+            **({"BASE_URL": url} if url else {}),
             "MODEL": self.model_name.split("/", 1)[-1],
             "FEATURES": os.environ.get("KEEL_FEATURES", ""),
-            "TRACE": os.environ.get("KEEL_TRACE", "metrics"),
             "TRACE_DIR": "/logs/agent/traces",
             "EXPERIMENT_ID": os.environ.get("TRIAL", "harbor"),
             "TRACE_PROVIDER": self.model_name.split("/", 1)[0],
             "USAGE_FILE": f"/logs/agent/{USAGE_FILE}",
+            **features.overrides(settings),
         }
         if os.environ.get("KEEL_API_KEY"):
             env["API_KEY"] = os.environ["KEEL_API_KEY"]
-        if os.environ.get("KEEL_MAX_STEPS"):
-            env["MAX_STEPS"] = os.environ["KEEL_MAX_STEPS"]
-        if os.environ.get("KEEL_EFFORT"):
-            env["EFFORT"] = os.environ["KEEL_EFFORT"]
-        if os.environ.get("KEEL_CONTEXT_WINDOW"):
-            env["CONTEXT_WINDOW"] = os.environ["KEEL_CONTEXT_WINDOW"]
         await self.exec_as_agent(
             environment,
             command=(
                 f"{LOAD_NVM}; "
-                f"node {REMOTE_AGENT_PATH} {shlex.quote(instruction)} "
+                f"node {REMOTE_AGENT_PATH} {config}{shlex.quote(instruction)} "
                 "2>&1 | tee /logs/agent/keel.txt"
             ),
             env=env,

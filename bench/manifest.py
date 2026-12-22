@@ -28,7 +28,8 @@ def out(*cmd: str) -> str:
 def main() -> None:
     run, model = sys.argv[1], sys.argv[2]
     try:
-        chosen = features.parse(os.environ.get("KEEL_FEATURES", ""))
+        settings = features.profile()
+        chosen = features.parse(os.environ.get("KEEL_FEATURES", ""), settings)
     except ValueError as e:
         sys.exit(str(e))
     manifest = {
@@ -37,11 +38,17 @@ def main() -> None:
         "started": datetime.now().astimezone().isoformat(timespec="seconds"),
         "model": model,
         "model_name": model.split("/", 1)[-1],
-        "harness": os.environ.get("HARNESS") or features.harness(chosen),
+        "harness": os.environ.get("HARNESS") or features.harness(chosen, features.profile_label()),
         "features": chosen,
-        "trace": os.environ.get("KEEL_TRACE", "metrics"),
-        "effort": os.environ.get("KEEL_EFFORT") or "default",
-        "context_window": int(os.environ["KEEL_CONTEXT_WINDOW"]) if os.environ.get("KEEL_CONTEXT_WINDOW") else "default",
+        "trace": os.environ.get("KEEL_TRACE") or settings.get("trace", "metrics"),
+        "effort": os.environ.get("KEEL_EFFORT") or settings.get("effort", "default"),
+        "context_window": int(os.environ["KEEL_CONTEXT_WINDOW"]) if os.environ.get("KEEL_CONTEXT_WINDOW") else settings.get("contextWindow", "default"),
+        **({"profile": {
+            "name": path.name,
+            "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            "settings": settings,
+            "overrides": {k: v for k, v in features.overrides(settings).items() if k.lower() not in ("trace",)},
+        }} if (path := features.profile_path()) else {}),
         "keel_commit": out("git", "-C", str(ROOT), "rev-parse", "HEAD"),
         "agent_ts_sha256": hashlib.sha256((ROOT / "agent.ts").read_bytes()).hexdigest(),
         "tools_ts_sha256": hashlib.sha256((ROOT / "tools.ts").read_bytes()).hexdigest(),

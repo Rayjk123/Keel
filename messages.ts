@@ -1,4 +1,5 @@
 // The messages Keel keeps for a task, and the adapter shape that turns them into a model's wire format and back and runs its own loop.
+import type { ConnectionName } from "./connections.ts";
 import type { Features } from "./features/index.ts";
 import type { Usage } from "./model.ts";
 import type { ToolDef } from "./tools.ts";
@@ -33,6 +34,8 @@ export type Loop = (
 
 export interface Adapter {
   model?: string;
+  connection?: ConnectionName;
+  maxOutputTokens?: number;
   loop: Loop;
   toWire(messages: Message[], tools: ToolDef[]): object;
   fromWire(response: unknown): Message;

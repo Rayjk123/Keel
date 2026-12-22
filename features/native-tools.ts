@@ -12,12 +12,13 @@ import {
   type ToolCallPart,
 } from "../messages.ts";
 import type { Usage } from "../model.ts";
-import { NATIVE_SYSTEM } from "../prompts.ts";
+import { systemPromptFor } from "../prompts.ts";
 import { textAdapter } from "../text-mode.ts";
 import { asyncShell, runTool } from "../tools.ts";
 import { Halt } from "../trajectory.ts";
 import { cutOffNote } from "./cut-off-retry.ts";
 import type { Features } from "./index.ts";
+import type { TextReplies } from "./registry.ts";
 import { reasoningOf, reasoningParts, type Reasoning } from "./reasoning-replay.ts";
 
 type WireToolCall = { id?: string; type?: string; function: { name: string; arguments: unknown } };
@@ -26,8 +27,8 @@ type NativeWireMessage =
   | ({ role: "assistant"; content: string | null; tool_calls?: WireToolCall[] } & Reasoning)
   | { role: "tool"; tool_call_id: string; content: string };
 
-export function adapterFor(features: Features, model: string): Adapter {
-  return features.native_tools ? nativeAdapter(model) : textAdapter(model);
+export function adapterFor(features: Features, model: string, replies?: TextReplies): Adapter {
+  return features.native_tools ? nativeAdapter(model) : textAdapter(model, replies);
 }
 
 export class BadArguments {
@@ -154,7 +155,7 @@ export async function nativeLoop(
   features: Features,
 ): Promise<string> {
   const run = session(usage) ?? new Session(usage, features, {}, task, "custom");
-  const messages: Message[] = run.restored?.messages ?? [say("system", NATIVE_SYSTEM), say("user", task)];
+  const messages: Message[] = run.restored?.messages ?? [say("system", systemPromptFor("native", run.options)), say("user", task)];
   const next = managedChat(features);
   const rec = trace(usage);
   let pending = run.restored?.pending;

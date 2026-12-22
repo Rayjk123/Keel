@@ -39,6 +39,46 @@ MODELS=openrouter/deepseek/deepseek-v4.1-flash bench/baseline.sh
 
 Open models are served by several hosts on OpenRouter, and some handle tool calls better than others. If a run shows malformed tool calls, try pinning a host in your OpenRouter settings.
 
+## Claude
+
+The `anthropic` connection speaks Claude's own Messages API, so prompt caching, effort levels and Claude's reasoning all carry through a long task. Create a key in the [Claude Console](https://platform.claude.com), then use the Sonnet profile:
+
+```bash
+API_KEY=sk-ant-... node agent.ts --config profiles/sonnet.json "your task"
+```
+
+`maxOutputTokens` in the profile sets the longest reply (32,000 tokens by default).
+
+## Claude Code
+
+Already signed in to [Claude Code](https://code.claude.com)? The `claude-code` connection asks it for each reply, while Keel runs the loop with its own prompt, tools and checks:
+
+```bash
+claude auth login
+node agent.ts --config profiles/sonnet-claude-code.json "your task"
+```
+
+This is for your own work on your own machine, and it counts toward your Claude plan's limits. Keel starts the `claude` command with its built-in tools, settings, hooks and memory turned off, and never reads your sign-in. It stops if Claude Code isn't signed in with a plan, so a run can't move to API billing.
+
+Claude Code adds a line about its identity and a note about your environment. The conversation travels as one JSON message, and tool calls come back through a structured reply. Each trace names the connection and lists these additions, so you can keep its results apart from `anthropic` runs. Use `anthropic` to measure prompts and tool formats, and for benchmarks.
+
+## Settings for each model
+
+A profile can also choose what the model sees:
+
+| Setting | Choices |
+|---|---|
+| `systemPrompt` | `default`, `shared` (the same core instructions in text and native mode) or `{"text": "..."}` |
+| `tools.native` | `all`, or `bash` to offer only `bash` |
+| `textReplies` | `strict`: exactly one fenced `bash` block per reply in text mode |
+
+```json
+{
+  "systemPrompt": "shared",
+  "tools": { "native": "bash" }
+}
+```
+
 ## AWS Bedrock
 
 Bedrock has its own API, so Keel reaches it through a small local proxy in `bedrock/` that signs each request with your AWS credentials. [AWS Bedrock](bedrock.md) covers setting it up and using it in benchmarks.

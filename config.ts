@@ -1,13 +1,18 @@
 // Explicit JSON profiles. No implicit workspace config or secret interpolation.
 import { protocols } from "./protocols/index.ts";
+import { connectionNames, type ConnectionName } from "./connections.ts";
+import { systemPrompts, type SystemPrompt } from "./prompts.ts";
 import {
   activatable,
   completions,
+  nativeToolSets,
+  textReplies,
   recoveryModes,
   recoveryTriggers,
   strategies,
   type Activation,
   type Recovery,
+  type TextReplies,
 } from "./features/registry.ts";
 import type { Hook } from "./features/lifecycle.ts";
 import { CODING, codingNames, policy, type Policies, type CodingName } from "./features/policies.ts";
@@ -38,12 +43,25 @@ export type Controls = {
   coding?: Policies;
   testCommand?: string[];
   context?: ContextPolicy;
-  tools?: { exposure: "all" | "progressive" };
+  tools?: { exposure?: "all" | "progressive"; native?: (typeof nativeToolSets)[number] };
+  systemPrompt?: SystemPrompt;
+  textReplies?: TextReplies;
+  connection?: ConnectionName;
+  maxOutputTokens?: number;
   resourceFeedback?: boolean;
 };
 export type Profile = Pick<
   Controls,
-  "activation" | "recovery" | "completionPolicy" | "tools" | "resourceFeedback" | "testCommand"
+  | "activation"
+  | "recovery"
+  | "completionPolicy"
+  | "tools"
+  | "systemPrompt"
+  | "textReplies"
+  | "connection"
+  | "maxOutputTokens"
+  | "resourceFeedback"
+  | "testCommand"
 > & {
   model?: string;
   baseUrl?: string;
@@ -90,6 +108,10 @@ export function profile(value: unknown): Profile {
       "effort",
       "features",
       "tools",
+      "systemPrompt",
+      "textReplies",
+      "connection",
+      "maxOutputTokens",
       "resourceFeedback",
       "limits",
       "verify",
@@ -172,9 +194,26 @@ export function profile(value: unknown): Profile {
   if ("resourceFeedback" in p && typeof p.resourceFeedback !== "boolean")
     throw Error("invalid resourceFeedback");
   if ("tools" in p) {
-    keys(p.tools, ["exposure"], "tools");
-    if (!["all", "progressive"].includes(p.tools!.exposure)) throw Error("invalid exposure");
+    keys(p.tools, ["exposure", "native"], "tools");
+    if (!Object.keys(p.tools!).length) throw Error("tools needs exposure or native");
+    if ("exposure" in p.tools! && !["all", "progressive"].includes(p.tools.exposure!))
+      throw Error("invalid exposure");
+    if ("native" in p.tools! && !nativeToolSets.includes(p.tools.native!)) throw Error("invalid tools.native");
   }
+  if ("systemPrompt" in p) {
+    if (typeof p.systemPrompt === "object") {
+      keys(p.systemPrompt, ["text"], "systemPrompt");
+      if (typeof p.systemPrompt.text !== "string" || !p.systemPrompt.text.trim())
+        throw Error("systemPrompt needs text");
+    } else if (!systemPrompts.includes(p.systemPrompt!))
+      throw Error("invalid systemPrompt: use " + systemPrompts.join(", ") + " or {text}");
+  }
+  if ("textReplies" in p && !textReplies.includes(p.textReplies!)) throw Error("invalid textReplies");
+  if ("connection" in p && !connectionNames.includes(p.connection!))
+    throw Error("invalid connection: use " + connectionNames.join(", "));
+  if (p.connection === "claude-code" && p.baseUrl) throw Error("connection claude-code takes no baseUrl");
+  if ("maxOutputTokens" in p && p.connection !== "anthropic")
+    throw Error("maxOutputTokens requires connection anthropic");
   if (
     "verify" in p &&
     (!Array.isArray(p.verify) ||
@@ -183,7 +222,7 @@ export function profile(value: unknown): Profile {
       !p.verify[0])
   )
     throw Error("verify must be an argv array");
-  for (const key of ["maxSteps", "contextWindow", "loopRepeats", "staleSteps"] as const)
+  for (const key of ["maxSteps", "contextWindow", "maxOutputTokens", "loopRepeats", "staleSteps"] as const)
     if (key in p && (!Number.isSafeInteger(p[key]) || p[key]! < (key === "loopRepeats" ? 2 : 1)))
       throw Error("invalid " + key);
   if ("limits" in p) {
@@ -269,6 +308,10 @@ export function configure(
             ? { control: context ? "harness" : "off" }
             : undefined,
       tools: p.tools,
+      systemPrompt: p.systemPrompt,
+      textReplies: p.textReplies,
+      connection: p.connection,
+      maxOutputTokens: p.maxOutputTokens,
       resourceFeedback: p.resourceFeedback,
       limits: p.limits,
       verify: p.verify,

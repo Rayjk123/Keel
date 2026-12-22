@@ -30,16 +30,52 @@ export const NO_COMMAND = `No bash command found in your response. Every respons
 
 ${FINISH_RULE}`;
 
-export const NATIVE_SYSTEM = `You are a coding agent working in the current directory. You complete the task on your own: nobody will answer questions, so make reasonable choices and keep going.
+const shared = (how: string, finish: string) =>
+  `You are a coding agent working in the current directory. You complete the task on your own: nobody will answer questions, so make reasonable choices and keep going.
 
-Use the tools to explore, change files, run programs and check your work:
-- read to look at a file, and bash for everything else you need to run.
-- edit to change part of a file, patch to change several places or files at once, and write to create a file or replace one completely.
-- You can call several tools in one reply when they don't depend on each other.
+${how}
 
 Work like a careful developer: look around first, make the change, then run it or its tests to confirm it works.
 
-When the task is done, reply without calling a tool, with a short summary of what you did.`;
+${finish}`;
+
+const NATIVE_FINISH =
+  "When the task is done, reply without calling a tool, with a short summary of what you did.";
+
+export const NATIVE_SYSTEM = shared(
+  `Use the tools to explore, change files, run programs and check your work:
+- read to look at a file, and bash for everything else you need to run.
+- edit to change part of a file, patch to change several places or files at once, and write to create a file or replace one completely.
+- You can call several tools in one reply when they don't depend on each other.`,
+  NATIVE_FINISH,
+);
+
+const NATIVE_BASH_SYSTEM = shared(
+  `Use the bash tool to explore, change files, run programs and check your work:
+- Every command runs in a new shell, so directory and environment variable changes do not persist.
+- You can call bash several times in one reply when the commands don't depend on each other.`,
+  NATIVE_FINISH,
+);
+
+const TEXT_SHARED_SYSTEM = shared(
+  `Use bash commands to explore, change files, run programs and check your work:
+- Every reply must include EXACTLY ONE command, in a fenced code block tagged bash. It is run and you are shown the output.
+- Every command runs in a new shell, so directory and environment variable changes do not persist.`,
+  FINISH_RULE,
+);
+
+export const systemPrompts = ["default", "shared"] as const;
+export type SystemPrompt = (typeof systemPrompts)[number] | { text: string };
+
+export function systemPromptFor(
+  mode: "text" | "native",
+  options: { systemPrompt?: SystemPrompt; tools?: { native?: "all" | "bash" } } = {},
+): string {
+  const choice = options.systemPrompt ?? "default";
+  if (typeof choice === "object") return choice.text;
+  if (mode === "text") return choice === "shared" ? TEXT_SHARED_SYSTEM : TEXT_SYSTEM;
+  return options.tools?.native === "bash" ? NATIVE_BASH_SYSTEM : NATIVE_SYSTEM;
+}
 
 export const CONFIRM_DONE =
   "You replied without calling a tool. If the task is finished, reply once more with a short summary and no tool call. " +

@@ -12,6 +12,7 @@ from pathlib import Path
 
 from datasets import load_dataset
 
+import features
 from manifest import CONTEXT_FIELDS, ROOT, SOURCES
 
 NODE_VERSION = (ROOT / ".nvmrc").read_text().strip()
@@ -19,6 +20,7 @@ NODE_DIR = ROOT / "bench" / ".cache" / f"node-v{NODE_VERSION}-linux-x64"
 NODE_URL = f"https://nodejs.org/dist/v{NODE_VERSION}/node-v{NODE_VERSION}-linux-x64.tar.xz"
 DATASET = "SWE-bench/SWE-bench_Lite"
 PLATFORM = "linux/amd64"
+DEFAULT_BASE_URL = "http://host.docker.internal:11434/v1"
 USAGE = ("steps", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", *CONTEXT_FIELDS)
 
 PROMPT = "Fix the following issue in the repository in the current directory.\n\n{problem}"
@@ -62,7 +64,9 @@ def find_swebench() -> str:
     sys.exit("swebench not found: run `pip install -r bench/requirements.txt` in the environment you use for this script")
 
 
-def solve(row: dict, out_dir: Path, run_id: str, model: str, base_url: str, timeout: int) -> dict:
+def solve(row: dict, out_dir: Path, run_id: str, model: str, base_url: str | None, timeout: int) -> dict:
+    settings = features.profile()
+    script = INSIDE.replace("agent.ts ", "agent.ts --config /opt/keel/profile.json -- ") if settings else INSIDE
     instance_id = row["instance_id"]
     trial = out_dir / instance_id
     trial.mkdir(parents=True, exist_ok=True)
@@ -77,18 +81,17 @@ def solve(row: dict, out_dir: Path, run_id: str, model: str, base_url: str, time
                 "docker", "run", "--rm", "--name", name, "--platform", PLATFORM,
                 "-v", f"{NODE_DIR}:/opt/node:ro",
                 *[arg for src in SOURCES for arg in ("-v", f"{src}:/opt/keel/{src.relative_to(ROOT)}:ro")],
+                *(["-v", f"{features.profile_path()}:/opt/keel/profile.json:ro"] if settings else []),
                 "-v", f"{trial}:/out",
-                "-e", f"BASE_URL={base_url}", "-e", f"MODEL={model}", "-e", "USAGE_FILE=/out/usage.json",
-                "-e", f"TRACE={os.environ.get('KEEL_TRACE', 'metrics')}", "-e", "TRACE_DIR=/out/traces",
+                *(["-e", f"BASE_URL={base_url}"] if base_url else []), "-e", f"MODEL={model}", "-e", "USAGE_FILE=/out/usage.json",
+                *[arg for name, value in features.overrides(settings).items() if settings or name != "MAX_STEPS" for arg in ("-e", f"{name}={value}")], "-e", "TRACE_DIR=/out/traces",
                 "-e", f"TASK_ID={instance_id}", "-e", f"EXPERIMENT_ID={run_id}",
                 "-e", f"FEATURES={os.environ.get('KEEL_FEATURES', '')}",
                 *(["-e", "API_KEY"] if os.environ.get("KEEL_API_KEY") else []),
-                *(["-e", f"EFFORT={os.environ['KEEL_EFFORT']}"] if os.environ.get("KEEL_EFFORT") else []),
-                *(["-e", f"CONTEXT_WINDOW={os.environ['KEEL_CONTEXT_WINDOW']}"] if os.environ.get("KEEL_CONTEXT_WINDOW") else []),
                 "-e", "BASH_ENV=/root/.bashrc",
                 "-e", "TASK=" + PROMPT.format(problem=row["problem_statement"]),
                 "-w", "/testbed",
-                row["image"], "bash", "-c", INSIDE,
+                row["image"], "bash", "-c", script,
             ],
             timeout=timeout,
             capture_output=True,
@@ -123,7 +126,7 @@ def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--run-id", required=True)
     p.add_argument("--model", default="qwen3-coder:30b")
-    p.add_argument("--base-url", default=os.environ.get("KEEL_BASE_URL", "http://host.docker.internal:11434/v1"))
+    p.add_argument("--base-url")
     p.add_argument("--workers", type=int, default=2)
     p.add_argument("--limit", type=int)
     p.add_argument("-i", "--instance-ids", nargs="+")
@@ -131,6 +134,12 @@ def main() -> None:
     p.add_argument("--timeout", type=int, default=1800)
     p.add_argument("--skip-eval", action="store_true")
     args = p.parse_args()
+    try:
+        settings = features.profile()
+        features.parse(os.environ.get("KEEL_FEATURES", ""), settings)
+    except ValueError as e:
+        sys.exit(str(e))
+    base_url = args.base_url or features.base_url(settings, DEFAULT_BASE_URL)
 
     swebench = find_swebench()
     ensure_node()
@@ -151,7 +160,7 @@ def main() -> None:
 
     failed: list[str] = []
     with preds_path.open("a") as sink, ThreadPoolExecutor(args.workers) as pool:
-        futures = [pool.submit(solve, r, out_dir, args.run_id, args.model, args.base_url, args.timeout) for r in todo]
+        futures = [pool.submit(solve, r, out_dir, args.run_id, args.model, base_url, args.timeout) for r in todo]
         for f in futures:
             result = f.result()
             line = f"{result['instance_id']}: {result['status']} {result['seconds']}s patch={len(result['model_patch'])}B"

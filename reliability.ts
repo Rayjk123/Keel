@@ -20,7 +20,8 @@ export function failureClass(reason: string) {
   if (reason === "model_finished") return "none";
   if (reason === "tests_failed" || reason === "verification_failed" || reason === "verification_error")
     return "verification";
-  if (reason === "model_error" || reason === "provider_timeout" || reason === "rate_limit") return "provider";
+  if (reason === "refused") return "agent_behavior";
+  if (reason === "model_error" || reason === "connection_error" || reason === "provider_timeout" || reason === "rate_limit") return "provider";
   if (reason === "loop_detected" || reason === "no_progress" || reason === "no_command")
     return "agent_behavior";
   if (reason === "context_exhausted" || reason === "invalid_reply") return "protocol";
@@ -85,14 +86,25 @@ export class Session {
       throw Error("conflicting state files");
     if (o.replay) {
       this.tape = new Tape(o, task, model, f);
-      const { activation, recovery, coding, context, tools, resourceFeedback, completionPolicy } =
-        this.tape.data.controls ?? {};
+      const {
+        activation,
+        recovery,
+        coding,
+        context,
+        tools,
+        systemPrompt,
+        textReplies,
+        resourceFeedback,
+        completionPolicy,
+      } = this.tape.data.controls ?? {};
       if (context !== undefined && (!context || typeof context !== "object"))
         throw Error("invalid recorded context");
       profile({
         ...(completionPolicy !== undefined ? { completionPolicy } : {}),
         features: context === undefined ? {} : { context_management: context },
         ...(tools !== undefined ? { tools } : {}),
+        ...(systemPrompt !== undefined ? { systemPrompt } : {}),
+        ...(textReplies !== undefined ? { textReplies } : {}),
         ...(resourceFeedback !== undefined ? { resourceFeedback } : {}),
       });
       o = {
@@ -103,6 +115,8 @@ export class Session {
         coding: { ...coding, ...o.coding },
         context: o.context ?? context,
         tools: o.tools ?? tools,
+        systemPrompt: o.systemPrompt ?? systemPrompt,
+        textReplies: o.textReplies ?? textReplies,
         resourceFeedback: o.resourceFeedback ?? resourceFeedback,
       };
     }
@@ -132,6 +146,18 @@ export class Session {
           throw new Halt("replay_mismatch", "coding policy changed: " + name);
       }
     }
+    const modelSettings = (c: Options = {}) => ({
+      ...(c.systemPrompt && c.systemPrompt !== "default" ? { systemPrompt: c.systemPrompt } : {}),
+      ...(c.tools?.native === "bash" ? { native: "bash" } : {}),
+      ...(c.textReplies && c.textReplies !== "strict" ? { textReplies: c.textReplies } : {}),
+    });
+    const chosen = modelSettings(o);
+    if (
+      this.tape?.replay &&
+      JSON.stringify(chosen) !== JSON.stringify(modelSettings(this.tape.data.controls))
+    )
+      throw new Halt("replay_mismatch", "prompt, tool set or reply rules changed");
+    const connected = o.connection && o.connection !== "openai" ? { connection: o.connection } : {};
     const extensions = { activation: o.activation, recovery: o.recovery };
     if (this.tape?.replay) {
       const c = this.tape.data.controls;
@@ -178,6 +204,7 @@ export class Session {
           ...(this.completion === defaultPolicy ? [] : [this.completion]),
           ...(this.coding.enabled ? [this.coding.identity] : []),
           ...(this.control.enabled ? [this.control.settings] : []),
+          ...(Object.keys({ ...chosen, ...connected }).length ? [{ ...chosen, ...connected }] : []),
         ]),
       )
       .digest("hex");
@@ -443,10 +470,17 @@ export class Session {
     let defer = false;
     for (const call of calls) {
       this.before("tool");
-      if (this.coding.enabled) defer = (await this.coding.prepare(call)) || defer;
+      const hidden = this.control.hides(call.name);
+      if (this.coding.enabled && !hidden) defer = (await this.coding.prepare(call)) || defer;
       const normal = async () => this.control.invoke(call, messages, available) ?? execute(call);
+      const unavailable = async (): Promise<Part> => ({
+        type: "tool_result",
+        callId: call.id,
+        output: `error: unknown tool "${call.name}". Available tools: bash`,
+        isError: true,
+      });
       const dispatch = () =>
-        this.coding.enabled ? this.coding.dispatch(call, available, normal, defer) : normal();
+        hidden ? unavailable() : this.coding.enabled ? this.coding.dispatch(call, available, normal, defer) : normal();
       const run = async () => {
         const part = this.tape ? await this.tape.tool(call, dispatch) : await dispatch();
         if (this.tape?.replay) {

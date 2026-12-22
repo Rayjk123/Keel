@@ -12,11 +12,12 @@ export function command(
   timeout: number,
   signal?: AbortSignal,
   input?: string,
+  extra: { env?: NodeJS.ProcessEnv; onData?: () => void } = {},
 ): Promise<Output> {
   signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
     const group = process.platform !== "win32";
-    const child = spawn(argv[0], argv.slice(1), { stdio: ["pipe", "pipe", "pipe"], detached: group });
+    const child = spawn(argv[0], argv.slice(1), { stdio: ["pipe", "pipe", "pipe"], detached: group, env: extra.env });
     child.stdin.on("error", () => {}); // Commands are allowed to exit without reading stdin.
     child.stdin.end(input);
     const stdout: Buffer[] = [],
@@ -40,6 +41,7 @@ export function command(
     ] as const) {
       stream.on("data", (b: Buffer) => {
         size += b.length;
+        extra.onData?.();
         if (size > 50 * 1024 * 1024) {
           error = Error("command output too large");
           kill();
