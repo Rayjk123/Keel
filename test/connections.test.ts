@@ -190,6 +190,7 @@ test("anthropic never runs tools from a stream with overlapping or open blocks",
     [...streamed.slice(0, -2), { type: "message_delta", delta: { stop_reason: "refusal" } }, ...streamed.slice(-2)],
     [streamed[0], ...streamed],
     [stopped("refusal"), ...streamed],
+    [...streamed.slice(0, 5), ...streamed.slice(6, 10), streamed[5], ...streamed.slice(10)],
     ...["refusal", "max_tokens"].map((stop_reason) => [
       { type: "message_start", message: { content: [], usage, stop_reason } },
       ...streamed.slice(1),
@@ -336,7 +337,8 @@ const r = plan.replies[Math.min(log.length, plan.replies.length) - 1];
 if (r.hang) setInterval(() => {}, 1000);
 if (r.garbled) { console.log("{oops"); process.exit(0); }
 console.log((r.pad ?? "") + JSON.stringify({ type: "system", subtype: "init", tools: argv.includes("--json-schema") ? ["StructuredOutput"] : [], mcp_servers: [], claude_code_version: "9.9.9", apiKeySource: "none", ...r.init }));
-if (r.hang) return;
+for (const event of r.events ?? []) console.log(JSON.stringify({ type: "stream_event", event }));
+if (r.hang === true) return;
 console.log(JSON.stringify({ type: "result", is_error: false, num_turns: 1, stop_reason: "end_turn", usage: { input_tokens: 7, output_tokens: 3, cache_read_input_tokens: 1, cache_creation_input_tokens: 1 }, ...r.result }));
 process.exitCode = r.exit ?? 0;
 `;
@@ -411,6 +413,29 @@ test("claude-code stops at once when a stalled reply used a key", async () => {
   assert.equal(r.termination, "connection_error");
   assert.match(r.output, /API key/);
   assert.equal(log().length, 1);
+});
+
+test("claude-code counts the tokens of a reply that stalls", async () => {
+  process.env.IDLE_TIMEOUT_MS = "1500";
+  const f = parseFeatures("+execution_budgets");
+  const began = { type: "message_start", message: { usage: { input_tokens: 40, output_tokens: 1 } } };
+  const grew = { type: "message_delta", usage: { input_tokens: null, output_tokens: 3 } };
+  for (const [i, [reply, input]] of (
+    [
+      [{ hang: true, events: [began, grew, began] }, 80],
+      [{ hang: "after", ...structured("all done") }, 9],
+    ] as const
+  ).entries()) {
+    const log = await signedInClaude({ replies: [reply] });
+    const tape = join(dir, `stalled-${i}.json`);
+    const go = (o: Options) =>
+      execute(adapterFor(f, "test-model"), "the task", 6, f, { limits: { tokens: 10 }, completionPolicy: "none", ...o });
+    const live = await go({ connection: "claude-code", record: tape });
+    assert.deepEqual([live.termination, live.usage.input_tokens, log().length], ["token_limit", input, 1]);
+    const again = await go({ replay: tape });
+    assert.deepEqual([again.termination, again.usage.input_tokens], ["token_limit", input]);
+    rmSync(join(dir, "log.json"));
+  }
 });
 
 test("a reply that breaks after reporting its tokens still counts toward the budget", async () => {

@@ -80,6 +80,14 @@ class Profiles(unittest.TestCase):
         self.use({"effort": "low"}, KEEL_MAX_STEPS="20", KEEL_CONTEXT_WINDOW="8192", KEEL_BASE_URL="http://h/v1")
         self.assertRegex(features.profile_label(), r"^steps-20-window-8192-server-[0-9a-f]{12}-profile-")
 
+    def test_long_profile_labels_still_fit_in_a_folder_name(self) -> None:
+        self.use({"features": {"planning": True}})
+        names = [features.harness(features.parse(spec, features.profile()), features.profile_label(spec)) for spec in ("none", "none,+streaming")]
+        self.assertNotEqual(*names)
+        for name in names:
+            self.assertLess(len(name), 151)
+            self.assertRegex(name, "-settings-[0-9a-f]{16}-profile-")
+
     def test_an_override_can_fix_a_clash(self) -> None:
         self.use({"features": {"native_tools": False}, "tools": {"native": "bash"}}, KEEL_FEATURES="+native_tools")
         features.profile()

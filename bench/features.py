@@ -85,7 +85,7 @@ def profile_label(spec: str = "") -> str:
     path = profile_path()
     if path is None:
         return ""
-    name = re.sub(r"[^a-z0-9.]+", "-", path.stem.lower()).strip("-")
+    name = re.sub(r"[^a-z0-9.]+", "-", path.stem.lower()).strip("-")[:40]
     listed = json.loads(path.read_text()).get("features") or {}
     own = {n: v.get("control") != "off" if isinstance(v, dict) else v for n, v in listed.items()}
     chosen = parse(spec, {"profile": True})
@@ -138,7 +138,10 @@ def parse(spec: str = "", settings: dict | None = None) -> dict[str, bool]:
 
 def harness(features: dict[str, bool], label: str = "") -> str:
     base = "native-tools" if features["native_tools"] else "baseline"
-    return "-".join([base, *(f"no-{n.replace('_', '-')}" for n in NAMES if n != "native_tools" and not features[n]), *([label] if label else [])])
+    name = "-".join([base, *(f"no-{n.replace('_', '-')}" for n in NAMES if n != "native_tools" and not features[n]), *([label] if label else [])])
+    if not label or len(name) <= 150:
+        return name
+    return "-".join([base, "settings", hashlib.sha256(name.encode()).hexdigest()[:16], label[label.rfind("profile-"):]])
 
 
 def trial(features: dict[str, bool]) -> str:

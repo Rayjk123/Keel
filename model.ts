@@ -227,7 +227,7 @@ export async function chat(
         maxOutputTokens: adapter.maxOutputTokens,
         alive: onData,
         note,
-        spent: (u: WireReply["usage"]) => (partial = u),
+        spent: (u: WireReply["usage"]) => (partial = u ?? partial),
         signal: run?.signal ? AbortSignal.any([idle.signal, run.signal]) : idle.signal,
       };
       const res = run?.tape?.replay ? run.tape.response(purpose) : await connection.send(call);

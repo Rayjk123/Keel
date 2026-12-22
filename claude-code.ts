@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { finishOf, overflowed, usageOf, withUsage } from "./anthropic.ts";
+import { finishOf, mergeUsage, overflowed, usageOf, withUsage } from "./anthropic.ts";
 import type { Call, Connection, Wire } from "./connections.ts";
 import { readReply, type WireReply } from "./features/streaming.ts";
 import { command } from "./subprocess.ts";
@@ -101,7 +101,17 @@ function checkStart(init: Line) {
 
 const isStart = (l: Line) => l.type === "system" && l.subtype === "init";
 
-function watchStart(stop: AbortController) {
+type Tokens = Parameters<typeof usageOf>[0];
+type Progress = { type?: string; message?: { usage?: Tokens }; usage?: Tokens };
+
+function total(all: Tokens[]): Tokens {
+  const sum: Record<string, number> = {};
+  for (const one of all) for (const [name, n] of Object.entries(one ?? {})) sum[name] = (sum[name] ?? 0) + Number(n);
+  return sum;
+}
+
+function watch(stop: AbortController, spent: Call["spent"]) {
+  const replies: Tokens[] = [];
   const decoder = new TextDecoder();
   let buffer = "";
   return (bytes: Buffer) => {
@@ -112,7 +122,13 @@ function watchStart(stop: AbortController) {
       try {
         line = JSON.parse(text);
       } catch {}
-      if (!line || !isStart(line)) continue;
+      if (!line) continue;
+      const event = line.type === "stream_event" ? (line.event as Progress | undefined) : undefined;
+      if (event?.type === "message_start") replies.push(mergeUsage(undefined, event.message?.usage));
+      if (event?.type === "message_delta") replies.push(mergeUsage(replies.pop(), event.usage));
+      if (event) spent(usageOf(total(replies)));
+      if (line.type === "result") spent(usageOf(line.usage as Tokens));
+      if (!isStart(line)) continue;
       try {
         checkStart(line);
       } catch (error) {
@@ -184,7 +200,7 @@ function linesOf(stdout: string): Line[] {
 }
 
 export const claudeCode: Connection = {
-  async send({ wire, effort, signal, alive, note }: Call) {
+  async send({ wire, effort, signal, alive, note, spent }: Call) {
     await checkSignIn(signal);
     const tools = wire.tools?.length ? wire.tools : undefined;
     const system = wire.messages.flatMap((m) => (m.role === "system" && m.content ? [m.content] : []));
@@ -211,7 +227,7 @@ export const claudeCode: Connection = {
         TIMEOUT_MS,
         AbortSignal.any([signal, stop.signal]),
         HISTORY_NOTE + JSON.stringify(history),
-        { env: childEnv(), onData: alive, onOutput: watchStart(stop) },
+        { env: childEnv(), onData: alive, onOutput: watch(stop, spent) },
       );
       if (out.error) throw out.error;
       const lines = linesOf(out.stdout);

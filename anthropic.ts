@@ -133,6 +133,11 @@ export function toClaude(wire: Wire) {
 
 const tokens = (n: unknown) => (Number.isSafeInteger(n) && (n as number) >= 0 ? (n as number) : undefined);
 
+export const mergeUsage = (before?: Usage, after?: Usage): Usage => ({
+  ...before,
+  ...Object.fromEntries(Object.entries(after ?? {}).filter(([, n]) => tokens(n) !== undefined)),
+});
+
 export function usageOf(u?: Usage): WireReply["usage"] {
   const input = tokens(u?.input_tokens);
   if (input === undefined) return undefined;
@@ -233,12 +238,12 @@ async function readStream(res: Response, { alive, note, spent }: Call): Promise<
     if (event.type === "message_start") {
       if (started) throw new Error("the stream started twice");
       started = true;
-      reply.usage = { ...event.message?.usage };
+      reply.usage = mergeUsage(undefined, event.message?.usage);
       spent(usageOf(reply.usage));
       reply.stop_reason = event.message?.stop_reason;
       reply.input_transformations = event.message?.input_transformations ?? reply.input_transformations;
     } else if (event.type === "content_block_start" && event.content_block) {
-      if (reply.stop_reason != null || index !== reply.content.length || index > 1023) throw new Error("the stream sent blocks out of order");
+      if (reply.stop_reason != null || open.size || index !== reply.content.length || index > 1023) throw new Error("the stream sent blocks out of order");
       reply.content.push({ ...event.content_block });
       open.add(index);
     } else if (event.type === "content_block_delta" && event.delta) {
@@ -255,7 +260,7 @@ async function readStream(res: Response, { alive, note, spent }: Call): Promise<
       if (reason !== undefined && reason !== (reply.stop_reason ?? reason))
         throw new Error("the stream gave two stop reasons");
       reply.stop_reason ??= reason;
-      reply.usage = { ...reply.usage, ...event.usage };
+      reply.usage = mergeUsage(reply.usage, event.usage);
       spent(usageOf(reply.usage));
     } else if (event.type === "error") failure = event.error ?? {};
     done = event.type === "message_stop" || !!failure;

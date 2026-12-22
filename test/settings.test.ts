@@ -166,5 +166,6 @@ test("experiments can sweep the prompt and tool set", () => {
   assert.equal(plan.conditions.length, 4);
   const base = { completionPolicy: "none" as const };
   const same = { base, models: ["scripted"], tasks: ["lookup"], repetitions: 1, seed: 1 };
-  assert.throws(() => design({ ...same, sweep: { systemPrompt: ["default", "shared"] } }), /same prompt/);
+  for (const usual of ["default", null])
+    assert.throws(() => design({ ...same, sweep: { systemPrompt: [usual, "shared"] } }), /same prompt/);
 });

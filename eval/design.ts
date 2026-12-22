@@ -145,7 +145,7 @@ export function design(input: unknown, cases?: ReadonlyMap<string, unknown>) {
         throw Error("Lab requires native tools, budgets and no command execution");
       return { levels, profile: p };
     });
-  if (d.sweep.systemPrompt?.includes("default") && d.sweep.systemPrompt.includes("shared"))
+  if (d.sweep.systemPrompt?.includes("shared") && d.sweep.systemPrompt.some((p) => p === "default" || p === null))
     throw Error("default and shared are the same prompt with native tools");
   if (!unique(conditions.map((x) => x.profile))) throw Error("Duplicate conditions");
   let seed = d.seed;
