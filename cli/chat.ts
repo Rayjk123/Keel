@@ -81,7 +81,11 @@ export class Chat {
     }));
     // Detect concurrent writes: if another process saved since we last loaded, refuse.
     const currentMtime = this.store.mtime(this.saved.id);
-    if (this.knownMtime !== undefined && currentMtime !== undefined && currentMtime !== this.knownMtime) {
+    if (
+      this.knownMtime !== undefined &&
+      currentMtime !== undefined &&
+      currentMtime !== this.knownMtime
+    ) {
       throw new Error("session modified by another instance of Keel — reload to continue");
     }
     this.saved.updated = stamp();
@@ -102,7 +106,13 @@ export class Chat {
     this.saved.title = newSaved.title;
     this.saved.updated = newSaved.updated;
     this.saved.turns = newSaved.turns;
+    this.saved.coding = newSaved.coding;
+    this.conversation.coding = newSaved.coding;
     this.changes.splice(0, this.changes.length, ...(newSaved.changes ?? []));
+    // Reload the unverified state so checks run against the current snapshot.
+    const unverified = this.store.loadUnverified(newSaved.id);
+    this.conversation.unverified = unverified;
+    this.kept = unverified;
     this.knownMtime = this.store.mtime(newSaved.id);
   }
   // Something the model should hear with your next message.

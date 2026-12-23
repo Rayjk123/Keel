@@ -1,37 +1,48 @@
 // Web UI server: security, session management, message send, permissions, undo/redo.
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { startServer } from "../cli/server.ts";
 import { Store } from "../cli/store.ts";
 
-const dir = path.dirname(fileURLToPath(import.meta.url));
-const root = path.resolve(dir, "..");
-
 // ── Scripted model server ─────────────────────────────────────────────────────
-type Wire = { messages: { role: string; content: string | null }[] };
-type Reply = { content?: string | null; tool_calls?: { id: string; type: "function"; function: { name: string; arguments: string } }[] } | (() => void);
-let script: Reply[] = [];
+type Reply =
+  | {
+      content?: string | null;
+      tool_calls?: {
+        id: string;
+        type: "function";
+        function: { name: string; arguments: string };
+      }[];
+    }
+  | (() => void);
+const script: Reply[] = [];
 const model = http.createServer(async (req, res) => {
-  let raw = "";
-  for await (const chunk of req) raw += chunk;
+  for await (const _chunk of req) void 0;
   const next = script.shift() ?? { content: "done" };
   if (typeof next === "function") return next();
   res.writeHead(200, { "Content-Type": "application/json" });
   // OpenAI chat/completions format (the default connection).
   const hasTools = next.tool_calls && next.tool_calls.length > 0;
-  res.end(JSON.stringify({
-    choices: [{
-      message: { role: "assistant", content: next.content ?? null, tool_calls: hasTools ? next.tool_calls : undefined },
-      finish_reason: hasTools ? "tool_calls" : "stop",
-    }],
-    usage: { prompt_tokens: 10, completion_tokens: 5 },
-  }));
+  res.end(
+    JSON.stringify({
+      choices: [
+        {
+          message: {
+            role: "assistant",
+            content: next.content ?? null,
+            tool_calls: hasTools ? next.tool_calls : undefined,
+          },
+          finish_reason: hasTools ? "tool_calls" : "stop",
+        },
+      ],
+      usage: { prompt_tokens: 10, completion_tokens: 5 },
+    }),
+  );
 });
 
 // ── Temp project ──────────────────────────────────────────────────────────────
@@ -61,11 +72,14 @@ before(async () => {
   process.env.KEEL_HOME = path.join(tmp, ".keel");
   const store = new Store(tmp);
   fs.mkdirSync(store.folder, { recursive: true });
-  fs.writeFileSync(store.file("profile.json"), JSON.stringify({
-    model: "test-model",
-    features: { native_tools: true },
-    maxSteps: 5,
-  }));
+  fs.writeFileSync(
+    store.file("profile.json"),
+    JSON.stringify({
+      model: "test-model",
+      features: { native_tools: true },
+      maxSteps: 5,
+    }),
+  );
 
   srv = await startServer(tmp);
   baseUrl = srv.url;
@@ -120,7 +134,10 @@ test("GET / returns HTML with injected token", async () => {
 
 // Node fetch treats 'host' as a forbidden header and silently ignores the override.
 // Use a raw http.request to actually send the wrong Host.
-function rawGet(path: string, headers: Record<string, string>): Promise<{ status: number; body: string }> {
+function rawGet(
+  path: string,
+  headers: Record<string, string>,
+): Promise<{ status: number; body: string }> {
   return new Promise((resolve, reject) => {
     const req = http.request(
       { hostname: "127.0.0.1", port: srv.port, path, method: "GET", headers },
@@ -128,7 +145,7 @@ function rawGet(path: string, headers: Record<string, string>): Promise<{ status
         let body = "";
         res.on("data", (c: Buffer) => (body += c));
         res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
-      }
+      },
     );
     req.on("error", reject);
     req.end();
@@ -166,7 +183,12 @@ test("POST without token is rejected", async () => {
 test("POST from wrong origin is rejected even with valid token", async () => {
   const r = await fetch(baseUrl + "/api/sessions", {
     method: "POST",
-    headers: { "Content-Type": "application/json", "X-Keel-Token": token, host, origin: "http://attacker.com" },
+    headers: {
+      "Content-Type": "application/json",
+      "X-Keel-Token": token,
+      host,
+      origin: "http://attacker.com",
+    },
     body: "{}",
   });
   assert.equal(r.status, 403);
@@ -389,14 +411,20 @@ test("pending permission is re-sent to a reconnecting SSE client", async () => {
   }
   assert.equal((events2[0] as { type: string }).type, "connected");
   // No spontaneous permission events when there are none pending.
-  assert.ok(!events2.some((e) => (e as { type: string }).type === "permission"),
-    "got unexpected permission event on reconnect");
+  assert.ok(
+    !events2.some((e) => (e as { type: string }).type === "permission"),
+    "got unexpected permission event on reconnect",
+  );
 });
 
 // ── Allow always / Stop ──────────────────────────────────────────────────────
 
 // Helper: collect events from SSE until one satisfies `done`, with a timeout.
-async function collectSSE(id: string, done: (evts: unknown[]) => boolean, timeoutMs = 8000): Promise<unknown[]> {
+async function collectSSE(
+  id: string,
+  done: (evts: unknown[]) => boolean,
+  timeoutMs = 8000,
+): Promise<unknown[]> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   const events: unknown[] = [];
@@ -427,55 +455,77 @@ test("allow-always through HTTP: second identical permission is auto-approved in
   // then a simple text reply after the tool result, then another bash call,
   // then another simple text. If allow-always works, the second bash call
   // runs without a permission event.
-  const gitPushCall = { id: "tc1", type: "function" as const, function: { name: "bash", arguments: JSON.stringify({ command: "git push" }) } };
+  const gitPushCall = {
+    id: "tc1",
+    type: "function" as const,
+    function: { name: "bash", arguments: JSON.stringify({ command: "git push" }) },
+  };
   script.push(
-    { tool_calls: [gitPushCall] },      // first send: triggers permission
-    { content: "pushed" },              // after user allows: model replies
+    { tool_calls: [gitPushCall] }, // first send: triggers permission
+    { content: "pushed" }, // after user allows: model replies
     { tool_calls: [{ ...gitPushCall, id: "tc2" }] }, // second send: same key → auto-allow
-    { content: "pushed again" },        // after auto-allow: model replies
+    { content: "pushed again" }, // after auto-allow: model replies
   );
 
   const { id } = await post("/api/sessions", {}).then((r) => r.json());
 
   // ── First send: expect a permission event, answer allow+always. ──
-  const firstSend = collectSSE(id, (evts) => evts.some((e) => (e as { type: string }).type === "turn_end"));
+  const firstSend = collectSSE(id, (evts) =>
+    evts.some((e) => (e as { type: string }).type === "turn_end"),
+  );
   await new Promise((r) => setTimeout(r, 100)); // let SSE connect
   await post(`/api/sessions/${id}/send`, { text: "push please" });
   const events1 = await firstSend;
 
-  const permEvt = events1.find((e) => (e as { type: string }).type === "permission") as { id: string } | undefined;
+  const permEvt = events1.find((e) => (e as { type: string }).type === "permission") as
+    | { id: string }
+    | undefined;
   assert.ok(permEvt, "expected a permission event on first guarded call");
 
   // Answer with always=true via the HTTP endpoint.
-  const ans = await post(`/api/sessions/${id}/permission`, { promptId: permEvt!.id, allow: true, always: true });
+  const ans = await post(`/api/sessions/${id}/permission`, {
+    promptId: permEvt!.id,
+    allow: true,
+    always: true,
+  });
   assert.equal(ans.status, 200);
 
   // Wait for the first turn to fully complete.
   await new Promise((r) => setTimeout(r, 300));
 
   // ── Second send: same bash command → no permission event expected. ──
-  const events2 = await collectSSE(id, (evts) => evts.some((e) => (e as { type: string }).type === "turn_end"),
+  const _events2 = await collectSSE(
+    id,
+    (evts) => evts.some((e) => (e as { type: string }).type === "turn_end"),
     // Start second send after short delay so SSE is open.
-    1 // timeout handled outside
+    1, // timeout handled outside
   );
 
   // Start the second send while SSE is collecting.
   await post(`/api/sessions/${id}/send`, { text: "push again please" });
 
   // Collect properly with a fresh connection.
-  const events2b = await collectSSE(id, (evts) => evts.some((e) => (e as { type: string }).type === "turn_end"));
-  assert.ok(!events2b.find((e) => (e as { type: string }).type === "permission"),
-    "second send with allow-always should not emit another permission event");
+  const events2b = await collectSSE(id, (evts) =>
+    evts.some((e) => (e as { type: string }).type === "turn_end"),
+  );
+  assert.ok(
+    !events2b.find((e) => (e as { type: string }).type === "permission"),
+    "second send with allow-always should not emit another permission event",
+  );
 });
 
 test("POST interrupt ends a pending permission prompt", async () => {
   // The model returns a guarded bash call; we interrupt before answering.
-  const gitPushCall = { id: "tc1", type: "function" as const, function: { name: "bash", arguments: JSON.stringify({ command: "git push" }) } };
+  const gitPushCall = {
+    id: "tc1",
+    type: "function" as const,
+    function: { name: "bash", arguments: JSON.stringify({ command: "git push" }) },
+  };
   script.push({ tool_calls: [gitPushCall] });
 
   const { id } = await post("/api/sessions", {}).then((r) => r.json());
 
-  const events = await collectSSE(id, (evts) => {
+  const _events = await collectSSE(id, (evts) => {
     const hasPermission = evts.some((e) => (e as { type: string }).type === "permission");
     const hasEnd = evts.some((e) => (e as { type: string }).type === "turn_end");
     return hasPermission && hasEnd;
@@ -485,7 +535,9 @@ test("POST interrupt ends a pending permission prompt", async () => {
   await post(`/api/sessions/${id}/send`, { text: "push please" });
 
   // Wait for the permission event, then interrupt.
-  const waitForPerm = collectSSE(id, (evts) => evts.some((e) => (e as { type: string }).type === "permission"));
+  const waitForPerm = collectSSE(id, (evts) =>
+    evts.some((e) => (e as { type: string }).type === "permission"),
+  );
   const pEvents = await waitForPerm;
   const hasPermission = pEvents.some((e) => (e as { type: string }).type === "permission");
   assert.ok(hasPermission, "expected permission event before interrupt");
@@ -494,8 +546,12 @@ test("POST interrupt ends a pending permission prompt", async () => {
   await post(`/api/sessions/${id}/interrupt`, {});
 
   // Turn should end (with cancellation).
-  const afterInterrupt = await collectSSE(id, (evts) => evts.some((e) => (e as { type: string }).type === "turn_end"));
-  const turnEnd = afterInterrupt.find((e) => (e as { type: string }).type === "turn_end") as { termination?: string } | undefined;
+  const afterInterrupt = await collectSSE(id, (evts) =>
+    evts.some((e) => (e as { type: string }).type === "turn_end"),
+  );
+  const turnEnd = afterInterrupt.find((e) => (e as { type: string }).type === "turn_end") as
+    | { termination?: string }
+    | undefined;
   assert.ok(turnEnd, "expected turn_end after interrupt");
   assert.equal(turnEnd!.termination, "cancelled");
 });
@@ -507,7 +563,9 @@ test("session is saved to disk after a turn completes", async () => {
   const { id } = await post("/api/sessions", {}).then((r) => r.json());
 
   // Run a turn.
-  const events = await collectSSE(id, (evts) => evts.some((e) => (e as { type: string }).type === "turn_end"));
+  const _events = await collectSSE(id, (evts) =>
+    evts.some((e) => (e as { type: string }).type === "turn_end"),
+  );
 
   await new Promise((r) => setTimeout(r, 80));
   await post(`/api/sessions/${id}/send`, { text: "hello" });
@@ -521,7 +579,10 @@ test("session is saved to disk after a turn completes", async () => {
 
   // The store list should include this session.
   const data = await getWithToken("/api/status").then((r) => r.json());
-  assert.ok(data.sessions.some((s: { id: string }) => s.id === id), "saved session should appear in sidebar list");
+  assert.ok(
+    data.sessions.some((s: { id: string }) => s.id === id),
+    "saved session should appear in sidebar list",
+  );
 });
 
 // ── Undo while running ────────────────────────────────────────────────────────
@@ -529,7 +590,9 @@ test("session is saved to disk after a turn completes", async () => {
 test("POST undo while session is busy returns 409", async () => {
   // The model blocks indefinitely so the session stays busy.
   let unblock: () => void;
-  const blocked = new Promise<void>((r) => { unblock = r; });
+  const blocked = new Promise<void>((r) => {
+    unblock = r;
+  });
   script.push(() => {
     // Don't respond until unblocked.
     blocked.then(() => {}); // keep reference alive but don't await (unreachable in test)
@@ -574,7 +637,10 @@ test("send is refused with 409 when session file was modified externally", async
   const r = await post(`/api/sessions/${id}/send`, { text: "second" });
   assert.equal(r.status, 409);
   const data = await r.json();
-  assert.ok(data.error.toLowerCase().includes("modified"), "error message should mention modification");
+  assert.ok(
+    data.error.toLowerCase().includes("modified"),
+    "error message should mention modification",
+  );
 });
 
 test("SSE reconnect to idle session reloads externally modified file and broadcasts session_updated", async () => {
@@ -590,26 +656,39 @@ test("SSE reconnect to idle session reloads externally modified file and broadca
   const store = new Store(tmp);
   const sessionFile = path.join(store.folder, "sessions", id + ".json");
   const raw = JSON.parse(fs.readFileSync(sessionFile, "utf8"));
-  raw.messages.push({ role: "user", finish: undefined, parts: [{ type: "text", text: "injected by terminal" }] });
+  raw.messages.push({
+    role: "user",
+    finish: undefined,
+    parts: [{ type: "text", text: "injected by terminal" }],
+  });
   raw.turns++;
   raw.updated = new Date().toISOString();
   fs.writeFileSync(sessionFile, JSON.stringify(raw));
 
   // Connect a new SSE client — the server should detect the stale mtime and broadcast session_updated.
-  const events = await collectSSE(id, (evts) => {
-    const hasConnected = evts.some((e) => (e as { type: string }).type === "connected");
-    const hasUpdated = evts.some((e) => (e as { type: string }).type === "session_updated");
-    return hasConnected && hasUpdated;
-  }, 3000);
+  const events = await collectSSE(
+    id,
+    (evts) => {
+      const hasConnected = evts.some((e) => (e as { type: string }).type === "connected");
+      const hasUpdated = evts.some((e) => (e as { type: string }).type === "session_updated");
+      return hasConnected && hasUpdated;
+    },
+    3000,
+  );
 
-  assert.ok(events.some((e) => (e as { type: string }).type === "session_updated"),
-    "expected session_updated event when file changed externally");
+  assert.ok(
+    events.some((e) => (e as { type: string }).type === "session_updated"),
+    "expected session_updated event when file changed externally",
+  );
 
   // History should now include the injected message.
   const hist = await getWithToken(`/api/sessions/${id}/history`).then((r) => r.json());
-  assert.ok(hist.messages.some((m: { parts: { text: string }[] }) =>
-    m.parts.some((p) => p.text === "injected by terminal")),
-    "reloaded history should include the externally injected message");
+  assert.ok(
+    hist.messages.some((m: { parts: { text: string }[] }) =>
+      m.parts.some((p) => p.text === "injected by terminal"),
+    ),
+    "reloaded history should include the externally injected message",
+  );
 });
 
 // ── Global session list ───────────────────────────────────────────────────────
@@ -625,17 +704,276 @@ test("status returns sessions from all project folders", async () => {
   // Write a minimal saved session directly into the other project's folder.
   const otherId = "20261223-9999-abcdef";
   const otherSession = {
-    version: 1, id: otherId, folder: otherDir, title: "Other project session",
-    created: new Date().toISOString(), updated: new Date().toISOString(),
-    turns: 1, messages: [],
+    version: 1,
+    id: otherId,
+    folder: otherDir,
+    title: "Other project session",
+    created: new Date().toISOString(),
+    updated: new Date().toISOString(),
+    turns: 1,
+    messages: [],
   };
-  fs.writeFileSync(path.join(otherStore.file("sessions"), otherId + ".json"), JSON.stringify(otherSession));
+  fs.writeFileSync(
+    path.join(otherStore.file("sessions"), otherId + ".json"),
+    JSON.stringify(otherSession),
+  );
 
   const data = await getWithToken("/api/status").then((r) => r.json());
-  assert.ok(data.sessions.some((s: { id: string }) => s.id === otherId),
-    "status should list sessions from other project folders");
+  assert.ok(
+    data.sessions.some((s: { id: string }) => s.id === otherId),
+    "status should list sessions from other project folders",
+  );
 
   fs.rmSync(otherDir, { recursive: true, force: true });
+});
+
+// ── Cross-folder sessions ─────────────────────────────────────────────────────
+
+test("GET history works for a session in a second folder", async () => {
+  const otherDir = fs.mkdtempSync(path.join(os.tmpdir(), "keel-other2-"));
+  try {
+    execFileSync("git", ["init"], { cwd: otherDir });
+    const otherStore = new Store(otherDir);
+    fs.mkdirSync(otherStore.file("sessions"), { recursive: true });
+    const otherId = "20261223-cf01-aabbcc";
+    const msg = { role: "user", parts: [{ type: "text", text: "hello from other" }] };
+    fs.writeFileSync(
+      path.join(otherStore.file("sessions"), otherId + ".json"),
+      JSON.stringify({
+        version: 1,
+        id: otherId,
+        folder: otherDir,
+        title: "Cross folder test",
+        created: new Date().toISOString(),
+        updated: new Date().toISOString(),
+        turns: 1,
+        messages: [msg],
+      }),
+    );
+
+    const data = await getWithToken(`/api/sessions/${otherId}/history`).then((r) => r.json());
+    assert.ok(
+      data.messages?.length === 1,
+      "history should return the message from the other folder",
+    );
+    assert.equal(data.messages[0].role, "user");
+  } finally {
+    fs.rmSync(otherDir, { recursive: true, force: true });
+  }
+});
+
+test("POST open and send work for a session in a second folder", async () => {
+  const otherDir = fs.mkdtempSync(path.join(os.tmpdir(), "keel-other3-"));
+  try {
+    execFileSync("git", ["init"], { cwd: otherDir });
+    execFileSync("git", ["config", "user.email", "test@test"], { cwd: otherDir });
+    execFileSync("git", ["config", "user.name", "Test"], { cwd: otherDir });
+    const otherStore = new Store(otherDir);
+    fs.mkdirSync(otherStore.file("sessions"), { recursive: true });
+    // Write the same profile so the server can open a Chat.
+    fs.writeFileSync(
+      otherStore.file("profile.json"),
+      JSON.stringify({ model: "test-model", features: { native_tools: true }, maxSteps: 5 }),
+    );
+    const otherId = "20261223-cf02-ddeeff";
+    fs.writeFileSync(
+      path.join(otherStore.file("sessions"), otherId + ".json"),
+      JSON.stringify({
+        version: 1,
+        id: otherId,
+        folder: otherDir,
+        title: "Open+send from other folder",
+        created: new Date().toISOString(),
+        updated: new Date().toISOString(),
+        turns: 0,
+        messages: [],
+      }),
+    );
+
+    const openRes = await post(`/api/sessions/${otherId}/open`, {});
+    assert.equal(openRes.status, 200, "open should succeed for a cross-folder session");
+
+    // Send a message.
+    script.push({ content: "reply from other folder" });
+    await post(`/api/sessions/${otherId}/send`, { text: "ping" });
+    const events = await collectSSE(otherId, (evts) =>
+      evts.some((e) => (e as { type: string }).type === "turn_end"),
+    );
+    const turnEnd = events.find((e) => (e as { type: string }).type === "turn_end");
+    assert.ok(turnEnd, "should receive turn_end for cross-folder session");
+  } finally {
+    fs.rmSync(otherDir, { recursive: true, force: true });
+  }
+});
+
+test("Allow always in folder A does not carry over to folder B", async () => {
+  // Set up folder B with its own store and profile.
+  const folderB = fs.mkdtempSync(path.join(os.tmpdir(), "keel-folderB-"));
+  try {
+    execFileSync("git", ["init"], { cwd: folderB });
+    execFileSync("git", ["config", "user.email", "test@test"], { cwd: folderB });
+    execFileSync("git", ["config", "user.name", "Test"], { cwd: folderB });
+    const storeB = new Store(folderB);
+    fs.mkdirSync(storeB.file("sessions"), { recursive: true });
+    fs.writeFileSync(
+      storeB.file("profile.json"),
+      JSON.stringify({ model: "test-model", features: { native_tools: true }, maxSteps: 5 }),
+    );
+
+    // Create a session in folder A (the default test folder) and Allow always a command.
+    const gitPushCall = {
+      id: "tc1",
+      type: "function" as const,
+      function: { name: "bash", arguments: JSON.stringify({ command: "git push" }) },
+    };
+    script.push({ tool_calls: [gitPushCall] });
+    script.push({ content: "pushed" });
+
+    const { id: idA } = await post("/api/sessions", {}).then((r) => r.json());
+    // Start the SSE, then send.
+    const ssePromise = collectSSE(idA, (evts) =>
+      evts.some((e) => (e as { type: string }).type === "permission"),
+    );
+    await new Promise((r) => setTimeout(r, 60));
+    await post(`/api/sessions/${idA}/send`, { text: "push please" });
+    const aEvents = await ssePromise;
+
+    const permEvent = aEvents.find((e) => (e as { type: string }).type === "permission") as
+      | { id: string }
+      | undefined;
+    assert.ok(permEvent, "expected permission event in folder A");
+
+    // Allow always in folder A.
+    await post(`/api/sessions/${idA}/permission`, {
+      promptId: permEvent!.id,
+      allow: true,
+      always: true,
+    });
+    // Let the first turn finish.
+    await collectSSE(idA, (evts) => evts.some((e) => (e as { type: string }).type === "turn_end"));
+
+    // Now create a session in folder B and send the same command.
+    const idBStr = "20261223-iso-aabbcc";
+    fs.writeFileSync(
+      path.join(storeB.file("sessions"), idBStr + ".json"),
+      JSON.stringify({
+        version: 1,
+        id: idBStr,
+        folder: folderB,
+        title: "Isolation test B",
+        created: new Date().toISOString(),
+        updated: new Date().toISOString(),
+        turns: 0,
+        messages: [],
+      }),
+    );
+    await post(`/api/sessions/${idBStr}/open`, {});
+
+    script.push({ tool_calls: [{ ...gitPushCall, id: "tc2" }] });
+    script.push({ content: "pushed B" });
+
+    const sseBPromise = collectSSE(idBStr, (evts) => {
+      const hasPerm = evts.some((e) => (e as { type: string }).type === "permission");
+      const hasEnd = evts.some((e) => (e as { type: string }).type === "turn_end");
+      return hasPerm || hasEnd;
+    });
+    await new Promise((r) => setTimeout(r, 60));
+    await post(`/api/sessions/${idBStr}/send`, { text: "push please" });
+    const bEvents = await sseBPromise;
+
+    // Folder B should still ask for permission — it has its own Guard.
+    const bPermEvent = bEvents.find((e) => (e as { type: string }).type === "permission");
+    assert.ok(
+      bPermEvent,
+      "folder B should still prompt for permission — Allow always from A must not carry over",
+    );
+    // Clean up: deny the pending permission so the session ends cleanly.
+    const permB = bPermEvent as { id: string };
+    await post(`/api/sessions/${idBStr}/permission`, { promptId: permB.id, allow: false });
+  } finally {
+    fs.rmSync(folderB, { recursive: true, force: true });
+  }
+});
+
+// ── Terminal concurrent modification ─────────────────────────────────────────
+
+test("second Chat instance detects concurrent modification and throws", async () => {
+  // Open the same session with two Chat instances; the second save should fail.
+  const { Chat } = await import("../cli/chat.ts");
+
+  const testDir = fs.mkdtempSync(path.join(os.tmpdir(), "keel-concurrent-"));
+  try {
+    const testStore = new Store(testDir);
+    fs.mkdirSync(testStore.file("sessions"), { recursive: true });
+    const sessId = "20261223-cc01-112233";
+    const savedData = {
+      version: 1 as const,
+      id: sessId,
+      folder: testDir,
+      title: "Concurrent test",
+      created: new Date().toISOString(),
+      updated: new Date().toISOString(),
+      turns: 0,
+      messages: [] as import("../messages.ts").Message[],
+    };
+    testStore.save(savedData);
+
+    const dummyConfig = {
+      model: "test",
+      features: { native_tools: true },
+      steps: 5,
+      options: {},
+    } as import("../cli/chat.ts").Config;
+
+    // Open two Chat instances from the same saved session.
+    const chat1 = new Chat(dummyConfig, testStore, {}, testStore.load(sessId));
+    const chat2 = new Chat(dummyConfig, testStore, {}, testStore.load(sessId));
+
+    // chat1 saves a change first.
+    chat1.saved.title = "Updated by chat1";
+    chat1.save();
+
+    // chat2 (loaded before chat1 saved) should now detect the conflict.
+    chat2.saved.title = "Updated by chat2";
+    assert.throws(
+      () => chat2.save(),
+      (e: Error) => e.message.includes("modified by another instance"),
+      "second Chat instance should throw on concurrent save",
+    );
+  } finally {
+    fs.rmSync(testDir, { recursive: true, force: true });
+  }
+});
+
+// ── New session with folder ───────────────────────────────────────────────────
+
+test("POST /api/sessions with an invalid folder returns 400", async () => {
+  const r = await post("/api/sessions", { folder: "/this/path/does/not/exist/9999" });
+  assert.equal(r.status, 400, "invalid folder should return 400");
+});
+
+test("POST /api/sessions with a valid second folder creates a session in that folder", async () => {
+  const folderC = fs.mkdtempSync(path.join(os.tmpdir(), "keel-folderC-"));
+  try {
+    execFileSync("git", ["init"], { cwd: folderC });
+    const storeC = new Store(folderC);
+    fs.mkdirSync(storeC.folder, { recursive: true });
+    fs.writeFileSync(
+      storeC.file("profile.json"),
+      JSON.stringify({ model: "test-model", features: { native_tools: true }, maxSteps: 5 }),
+    );
+
+    const data = await post("/api/sessions", { folder: folderC }).then((r) => r.json());
+    assert.ok(data.id, "should return a session id");
+
+    // The session should be listed under folder C in /api/status.
+    const status = await getWithToken("/api/status").then((r) => r.json());
+    const sess = status.sessions.find((s: { id: string }) => s.id === data.id);
+    assert.ok(sess, "new session should appear in status");
+    assert.equal(sess.folder, fs.realpathSync(folderC), "session should be in folder C");
+  } finally {
+    fs.rmSync(folderC, { recursive: true, force: true });
+  }
 });
 
 // ── Diff ──────────────────────────────────────────────────────────────────────

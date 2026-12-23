@@ -57,7 +57,11 @@ export class Store {
     return this.file(path.join("sessions", id + ".json"));
   }
   mtime(id: string): number | undefined {
-    try { return fs.statSync(this.session(id)).mtimeMs; } catch { return undefined; }
+    try {
+      return fs.statSync(this.session(id)).mtimeMs;
+    } catch {
+      return undefined;
+    }
   }
   save(saved: Saved) {
     writePrivate(this.session(saved.id), JSON.stringify(saved));

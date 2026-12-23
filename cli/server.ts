@@ -15,8 +15,8 @@ import { loadConfig, loadSettings } from "./config.ts";
 import { Guard, KEEL_ENV, readable, type Answer, type Question } from "./guard.ts";
 import { Snapshots } from "./snapshots.ts";
 import { Toolbox } from "./toolbox.ts";
-import { Store, type Listed } from "./store.ts";
-import { textOf, type Message } from "../messages.ts";
+import { Store } from "./store.ts";
+import type { Message } from "../messages.ts";
 import type { Signal } from "../features/lifecycle.ts";
 
 export type ServerSession = {
@@ -84,7 +84,9 @@ function validateFolder(folder: string): string {
   return real;
 }
 
-export async function startServer(cwd: string): Promise<{ port: number; url: string; close: () => Promise<void> }> {
+export async function startServer(
+  cwd: string,
+): Promise<{ port: number; url: string; close: () => Promise<void> }> {
   const store = new Store(cwd);
   const settings = loadSettings(store);
   const env = { ...process.env };
@@ -99,7 +101,9 @@ export async function startServer(cwd: string): Promise<{ port: number; url: str
   // Clean up all scratch directories on exit (one handler, not one per session).
   process.on("exit", () => {
     for (const sess of active.values()) {
-      try { fs.rmSync(sess.scratch, { recursive: true, force: true }); } catch {}
+      try {
+        fs.rmSync(sess.scratch, { recursive: true, force: true });
+      } catch {}
     }
   });
 
@@ -117,19 +121,19 @@ export async function startServer(cwd: string): Promise<{ port: number; url: str
   // DNS-rebinding protection: reject requests with a Host that is not ours.
   // A browser under DNS-rebinding attack sends the attacker's domain as Host.
   function hostOk(req: IncomingMessage): boolean {
-    const h = req.headers["host"] ?? "";
+    const h = req.headers.host ?? "";
     return h === `127.0.0.1:${port}`;
   }
 
   // Cross-site request protection: Origin (or Referer fallback) must match.
   function originOk(req: IncomingMessage): boolean {
-    const h = req.headers["origin"] ?? req.headers["referer"] ?? "";
+    const h = req.headers.origin ?? req.headers.referer ?? "";
     return !h || h === origin || h.startsWith(origin + "/");
   }
 
   // POST/state-changing token check (header).
   function tokenOk(req: IncomingMessage): boolean {
-    return req.headers["x-keel-token"] === token;
+    return req.headers["x-keel-token"] === token; // hyphenated: bracket notation required
   }
 
   // GET token check (URL query param — custom headers can't be set on EventSource or simple fetches).
@@ -141,14 +145,16 @@ export async function startServer(cwd: string): Promise<{ port: number; url: str
     return active.get(id);
   }
 
-  async function openSession(sessionId: string | undefined): Promise<ServerSession> {
+  async function openSession(
+    sessionId: string | undefined,
+    newFolder?: string,
+  ): Promise<ServerSession> {
     if (sessionId) {
       const existing = active.get(sessionId);
       if (existing) return existing;
     }
 
     // For sessions from other project folders, load their own Store/config/settings.
-    // A new session always uses the current cwd.
     let sessStore = store;
     let sessSettings = settings;
     let sessEnv = env;
@@ -162,7 +168,19 @@ export async function startServer(cwd: string): Promise<{ port: number; url: str
         sessStore = new Store(realFolder);
         sessSettings = loadSettings(sessStore);
         sessEnv = { ...process.env };
-        for (const name of KEEL_ENV) if (!sessSettings.permissions.passEnv?.includes(name)) delete sessEnv[name];
+        for (const name of KEEL_ENV)
+          if (!sessSettings.permissions.passEnv?.includes(name)) delete sessEnv[name];
+        sessConfig = loadConfig(sessStore);
+      }
+    } else if (newFolder) {
+      // New session in a caller-specified folder.
+      const realFolder = validateFolder(newFolder);
+      if (realFolder !== store.root) {
+        sessStore = new Store(realFolder);
+        sessSettings = loadSettings(sessStore);
+        sessEnv = { ...process.env };
+        for (const name of KEEL_ENV)
+          if (!sessSettings.permissions.passEnv?.includes(name)) delete sessEnv[name];
         sessConfig = loadConfig(sessStore);
       }
     }
@@ -170,7 +188,10 @@ export async function startServer(cwd: string): Promise<{ port: number; url: str
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "keel-ui-"));
 
     const clients = new Set<ServerResponse>();
-    const pendingPermissions = new Map<string, { question: Question; resolve: (answer: Answer) => void }>();
+    const pendingPermissions = new Map<
+      string,
+      { question: Question; resolve: (answer: Answer) => void }
+    >();
 
     const ask = (q: Question, signal?: AbortSignal): Promise<Answer> => {
       const id = randomBytes(4).toString("hex");
@@ -187,7 +208,12 @@ export async function startServer(cwd: string): Promise<{ port: number; url: str
     const guard = new Guard(sessStore.root, sessSettings.permissions, sessEnv, scratch, ask);
     const toolbox = new Toolbox(guard);
     if (sessSettings.web) toolbox.addWeb(sessConfig.options.connection === "claude-code");
-    await toolbox.connect(sessSettings.mcpServers, sessEnv, (msg) => console.error("[mcp]", msg), process.env);
+    await toolbox.connect(
+      sessSettings.mcpServers,
+      sessEnv,
+      (msg) => console.error("[mcp]", msg),
+      process.env,
+    );
 
     // Build per-session options so concurrent sessions don't share the mutable guard/toolbox.
     const sessionOptions = { ...sessConfig.options, guard, extra: toolbox };
@@ -207,13 +233,23 @@ export async function startServer(cwd: string): Promise<{ port: number; url: str
       hooks: [
         (sig: Signal) => {
           if (sig.phase === "before_model") broadcast(clients, { type: "thinking", value: true });
-          else if (sig.phase === "after_model" || sig.phase === "finish") broadcast(clients, { type: "thinking", value: false });
+          else if (sig.phase === "after_model" || sig.phase === "finish")
+            broadcast(clients, { type: "thinking", value: false });
         },
       ],
     };
 
     const chat = new Chat(sessionConfig, sessStore, listeners, saved, snapshots);
-    const sess: ServerSession = { chat, snapshots, guard, toolbox, scratch, clients, pendingPermissions, undone: [] };
+    const sess: ServerSession = {
+      chat,
+      snapshots,
+      guard,
+      toolbox,
+      scratch,
+      clients,
+      pendingPermissions,
+      undone: [],
+    };
     active.set(chat.saved.id, sess);
     return sess;
   }
@@ -231,7 +267,10 @@ export async function startServer(cwd: string): Promise<{ port: number; url: str
 
     // Serve UI.
     if (method === "GET" && parts.length === 0) {
-      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" });
+      res.writeHead(200, {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-cache",
+      });
       res.end(uiHtml());
       return;
     }
@@ -239,43 +278,71 @@ export async function startServer(cwd: string): Promise<{ port: number; url: str
     // All /api/* requests require matching Origin.
     if (!originOk(req)) return forbidden(res);
 
-    // GET /api/status — project name, model, session list (all projects).
+    // GET /api/status — project name, model, session list (all projects), known folders.
     if (method === "GET" && parts[0] === "api" && parts[1] === "status" && parts.length === 2) {
       if (!tokenOkGet(url)) return forbidden(res);
+      const sessions = Store.listAll();
+      // Distinct folders that already have sessions, plus the current folder.
+      const folders = [...new Set([store.root, ...sessions.map((s) => s.folder)])];
       return json(res, {
         project: path.basename(store.root),
         model: config.model,
-        sessions: Store.listAll(),
+        folder: store.root,
+        sessions,
+        folders,
       });
     }
 
     // GET /api/sessions/:id/history — load saved messages without opening a session.
-    if (method === "GET" && parts[0] === "api" && parts[1] === "sessions" && parts[3] === "history" && parts.length === 4) {
+    if (
+      method === "GET" &&
+      parts[0] === "api" &&
+      parts[1] === "sessions" &&
+      parts[3] === "history" &&
+      parts.length === 4
+    ) {
       if (!tokenOkGet(url)) return forbidden(res);
       const id = parts[2];
       // Check the active map first (a new session may not be on disk yet).
       const live = active.get(id);
       if (live) {
         return json(res, {
-          messages: live.chat.saved.messages.map((m) => ({ role: m.role, parts: m.parts.filter((p) => p.type !== "reasoning") })),
+          messages: live.chat.saved.messages.map((m) => ({
+            role: m.role,
+            parts: m.parts.filter((p) => p.type !== "reasoning"),
+          })),
         });
       }
       try {
-        const saved = store.load(id);
-        return json(res, { messages: saved.messages.map((m) => ({ role: m.role, parts: m.parts.filter((p) => p.type !== "reasoning") })) });
+        const folder = Store.findFolder(id);
+        const sessStore =
+          folder && folder !== store.root ? new Store(validateFolder(folder)) : store;
+        const saved = sessStore.load(id);
+        return json(res, {
+          messages: saved.messages.map((m) => ({
+            role: m.role,
+            parts: m.parts.filter((p) => p.type !== "reasoning"),
+          })),
+        });
       } catch {
         return notFound(res);
       }
     }
 
     // GET /api/sessions/:id/events — SSE stream.
-    if (method === "GET" && parts[0] === "api" && parts[1] === "sessions" && parts[3] === "events" && parts.length === 4) {
+    if (
+      method === "GET" &&
+      parts[0] === "api" &&
+      parts[1] === "sessions" &&
+      parts[3] === "events" &&
+      parts.length === 4
+    ) {
       if (!tokenOkGet(url)) return forbidden(res);
       const id = parts[2];
       res.writeHead(200, {
         "Content-Type": "text/event-stream",
         "Cache-Control": "no-cache",
-        "Connection": "keep-alive",
+        Connection: "keep-alive",
         "X-Accel-Buffering": "no",
       });
       res.write("\n");
@@ -317,12 +384,29 @@ export async function startServer(cwd: string): Promise<{ port: number; url: str
     // POST /api/sessions — start a new session.
     if (method === "POST" && parts[0] === "api" && parts[1] === "sessions" && parts.length === 2) {
       if (!tokenOk(req)) return forbidden(res);
-      const sess = await openSession(undefined);
-      return json(res, { id: sess.chat.saved.id });
+      let body: { folder?: string } = {};
+      try {
+        body = JSON.parse(await readBody(req));
+      } catch {}
+      const folder = typeof body.folder === "string" ? body.folder : undefined;
+      try {
+        const sess = await openSession(undefined, folder);
+        // Persist immediately so the session is discoverable by listAll.
+        sess.chat.save();
+        return json(res, { id: sess.chat.saved.id });
+      } catch (e) {
+        return json(res, { error: (e as Error).message }, 400);
+      }
     }
 
     // POST /api/sessions/:id/open — open (resume) an existing session.
-    if (method === "POST" && parts[0] === "api" && parts[1] === "sessions" && parts[3] === "open" && parts.length === 4) {
+    if (
+      method === "POST" &&
+      parts[0] === "api" &&
+      parts[1] === "sessions" &&
+      parts[3] === "open" &&
+      parts.length === 4
+    ) {
       if (!tokenOk(req)) return forbidden(res);
       const id = parts[2];
       try {
@@ -334,7 +418,13 @@ export async function startServer(cwd: string): Promise<{ port: number; url: str
     }
 
     // POST /api/sessions/:id/send — send a message.
-    if (method === "POST" && parts[0] === "api" && parts[1] === "sessions" && parts[3] === "send" && parts.length === 4) {
+    if (
+      method === "POST" &&
+      parts[0] === "api" &&
+      parts[1] === "sessions" &&
+      parts[3] === "send" &&
+      parts.length === 4
+    ) {
       if (!tokenOk(req)) return forbidden(res);
       const id = parts[2];
       const sess = getSession(id);
@@ -342,8 +432,18 @@ export async function startServer(cwd: string): Promise<{ port: number; url: str
       if (sess.chat.busy) return json(res, { error: "busy" }, 409);
       // Refuse to overwrite if another instance saved this session since we loaded it.
       const currentMtime = sess.chat.store.mtime(sess.chat.saved.id);
-      if (sess.chat.knownMtime !== undefined && currentMtime !== undefined && currentMtime !== sess.chat.knownMtime) {
-        return json(res, { error: "Session was modified by another instance of Keel. Reload the page to continue." }, 409);
+      if (
+        sess.chat.knownMtime !== undefined &&
+        currentMtime !== undefined &&
+        currentMtime !== sess.chat.knownMtime
+      ) {
+        return json(
+          res,
+          {
+            error: "Session was modified by another instance of Keel. Reload the page to continue.",
+          },
+          409,
+        );
       }
       let body: { text?: string } = {};
       try {
@@ -361,9 +461,12 @@ export async function startServer(cwd: string): Promise<{ port: number; url: str
         try {
           sess.undone = [];
           const turn = await sess.chat.send(text);
-          const diff = turn.change && sess.snapshots
-            ? await sess.snapshots.diff(turn.change.before, turn.change.after, true).catch(() => "")
-            : "";
+          const diff =
+            turn.change && sess.snapshots
+              ? await sess.snapshots
+                  .diff(turn.change.before, turn.change.after, true)
+                  .catch(() => "")
+              : "";
           broadcast(sess.clients, {
             type: "turn_end",
             termination: turn.termination,
@@ -375,13 +478,25 @@ export async function startServer(cwd: string): Promise<{ port: number; url: str
           });
         } catch (e) {
           broadcast(sess.clients, { type: "error", message: (e as Error).message });
+          // Broadcast turn_end so the UI exits busy state even when save failed.
+          broadcast(sess.clients, {
+            type: "turn_end",
+            termination: "error",
+            sessions: Store.listAll(),
+          });
         }
       })();
       return;
     }
 
     // POST /api/sessions/:id/interrupt — stop.
-    if (method === "POST" && parts[0] === "api" && parts[1] === "sessions" && parts[3] === "interrupt" && parts.length === 4) {
+    if (
+      method === "POST" &&
+      parts[0] === "api" &&
+      parts[1] === "sessions" &&
+      parts[3] === "interrupt" &&
+      parts.length === 4
+    ) {
       if (!tokenOk(req)) return forbidden(res);
       const id = parts[2];
       const sess = getSession(id);
@@ -391,7 +506,13 @@ export async function startServer(cwd: string): Promise<{ port: number; url: str
     }
 
     // POST /api/sessions/:id/permission — answer a permission prompt.
-    if (method === "POST" && parts[0] === "api" && parts[1] === "sessions" && parts[3] === "permission" && parts.length === 4) {
+    if (
+      method === "POST" &&
+      parts[0] === "api" &&
+      parts[1] === "sessions" &&
+      parts[3] === "permission" &&
+      parts.length === 4
+    ) {
       if (!tokenOk(req)) return forbidden(res);
       const id = parts[2];
       const sess = getSession(id);
@@ -403,13 +524,21 @@ export async function startServer(cwd: string): Promise<{ port: number; url: str
       const entry = body.promptId ? sess.pendingPermissions.get(body.promptId) : undefined;
       if (!entry) return json(res, { error: "unknown prompt" }, 404);
       sess.pendingPermissions.delete(body.promptId!);
-      const answer: Answer = body.allow ? { allow: true, always: body.always } : { allow: false, message: body.message };
+      const answer: Answer = body.allow
+        ? { allow: true, always: body.always }
+        : { allow: false, message: body.message };
       entry.resolve(answer);
       return json(res, { ok: true });
     }
 
     // POST /api/sessions/:id/undo and /redo
-    if (method === "POST" && parts[0] === "api" && parts[1] === "sessions" && parts.length === 4 && (parts[3] === "undo" || parts[3] === "redo")) {
+    if (
+      method === "POST" &&
+      parts[0] === "api" &&
+      parts[1] === "sessions" &&
+      parts.length === 4 &&
+      (parts[3] === "undo" || parts[3] === "redo")
+    ) {
       if (!tokenOk(req)) return forbidden(res);
       const id = parts[2];
       const sess = getSession(id);
@@ -421,14 +550,18 @@ export async function startServer(cwd: string): Promise<{ port: number; url: str
       const change = list.at(-1);
       if (!change) return json(res, { error: "nothing to " + name }, 400);
       try {
-        const { files, edited } = name === "undo"
-          ? await sess.snapshots.restore(change.before, change.after)
-          : await sess.snapshots.restore(change.after, change.before);
-        if (edited.length) return json(res, { error: "files changed since: " + edited.join(", ") }, 409);
+        const { files, edited } =
+          name === "undo"
+            ? await sess.snapshots.restore(change.before, change.after)
+            : await sess.snapshots.restore(change.after, change.before);
+        if (edited.length)
+          return json(res, { error: "files changed since: " + edited.join(", ") }, 409);
         list.pop();
         (name === "undo" ? sess.undone : sess.chat.changes).push(change);
         sess.chat.save();
-        sess.chat.tell(`The developer ${name === "undo" ? "undid" : "brought back"} the file changes made for: ${JSON.stringify(change.request)}`);
+        sess.chat.tell(
+          `The developer ${name === "undo" ? "undid" : "brought back"} the file changes made for: ${JSON.stringify(change.request)}`,
+        );
         return json(res, { ok: true, files });
       } catch (e) {
         return json(res, { error: (e as Error).message }, 500);
@@ -436,13 +569,21 @@ export async function startServer(cwd: string): Promise<{ port: number; url: str
     }
 
     // POST /api/sessions/:id/diff
-    if (method === "POST" && parts[0] === "api" && parts[1] === "sessions" && parts[3] === "diff" && parts.length === 4) {
+    if (
+      method === "POST" &&
+      parts[0] === "api" &&
+      parts[1] === "sessions" &&
+      parts[3] === "diff" &&
+      parts.length === 4
+    ) {
       if (!tokenOk(req)) return forbidden(res);
       const id = parts[2];
       const sess = getSession(id);
       if (!sess || !sess.snapshots) return json(res, { diff: "" });
       let body: { all?: boolean } = {};
-      try { body = JSON.parse(await readBody(req)); } catch {}
+      try {
+        body = JSON.parse(await readBody(req));
+      } catch {}
       const change = body.all ? sess.chat.changes[0] : sess.chat.changes.at(-1);
       const last = sess.chat.changes.at(-1);
       if (!change || !last) return json(res, { diff: "" });
