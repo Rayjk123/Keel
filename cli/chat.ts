@@ -34,6 +34,8 @@ export class Chat {
   private kept?: Conversation["unverified"];
   private news = "";
   missed?: "last" | "earlier"; // a message whose changes were not recorded
+  // Mtime of the session file at last load or save; used to detect concurrent writes.
+  knownMtime: number | undefined;
 
   constructor(
     config: Config,
@@ -56,6 +58,7 @@ export class Chat {
       turns: 0,
       messages: [],
     };
+    this.knownMtime = store.mtime(this.saved.id);
     this.changes = this.saved.changes ??= [];
     this.conversation = {
       messages: this.saved.messages,
@@ -76,6 +79,11 @@ export class Chat {
       finish,
       parts: parts.filter((p) => p.type !== "reasoning"),
     }));
+    // Detect concurrent writes: if another process saved since we last loaded, refuse.
+    const currentMtime = this.store.mtime(this.saved.id);
+    if (this.knownMtime !== undefined && currentMtime !== undefined && currentMtime !== this.knownMtime) {
+      throw new Error("session modified by another instance of Keel — reload to continue");
+    }
     this.saved.updated = stamp();
     if (this.kept !== this.conversation.unverified)
       this.store.saveUnverified(this.saved.id, (this.kept = this.conversation.unverified));
@@ -84,6 +92,18 @@ export class Chat {
       coding: this.conversation.coding && { ...this.conversation.coding, graph: undefined },
       messages,
     });
+    this.knownMtime = this.store.mtime(this.saved.id);
+  }
+
+  // Update in-memory state from a freshly loaded Saved (while idle).
+  reloadFrom(newSaved: Saved) {
+    const msgs = this.conversation.messages;
+    msgs.splice(0, msgs.length, ...newSaved.messages);
+    this.saved.title = newSaved.title;
+    this.saved.updated = newSaved.updated;
+    this.saved.turns = newSaved.turns;
+    this.changes.splice(0, this.changes.length, ...(newSaved.changes ?? []));
+    this.knownMtime = this.store.mtime(newSaved.id);
   }
   // Something the model should hear with your next message.
   tell(news: string) {

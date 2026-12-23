@@ -56,6 +56,9 @@ export class Store {
     if (!/^[\w-]{1,64}$/.test(id)) throw Error("invalid session id " + JSON.stringify(id));
     return this.file(path.join("sessions", id + ".json"));
   }
+  mtime(id: string): number | undefined {
+    try { return fs.statSync(this.session(id)).mtimeMs; } catch { return undefined; }
+  }
   save(saved: Saved) {
     writePrivate(this.session(saved.id), JSON.stringify(saved));
   }
@@ -111,5 +114,51 @@ export class Store {
       } catch {}
     }
     return found.sort((a, b) => b.updated.localeCompare(a.updated));
+  }
+
+  // All sessions from all project folders in ~/.keel/projects/, newest first.
+  // Uses raw JSON reads to avoid constructing a Store for every project.
+  static listAll(): Listed[] {
+    const projectsDir = path.join(home(), "projects");
+    if (!fs.existsSync(projectsDir)) return [];
+    const all: Listed[] = [];
+    for (const proj of fs.readdirSync(projectsDir)) {
+      const sessDir = path.join(projectsDir, proj, "sessions");
+      if (!fs.existsSync(sessDir)) continue;
+      for (const name of fs.readdirSync(sessDir)) {
+        if (!name.endsWith(".json")) continue;
+        try {
+          const raw = JSON.parse(fs.readFileSync(path.join(sessDir, name), "utf8"));
+          if (
+            raw?.version === 1 &&
+            typeof raw.id === "string" &&
+            typeof raw.folder === "string" &&
+            typeof raw.title === "string" &&
+            typeof raw.updated === "string"
+          ) {
+            const { messages: _m, changes: _c, coding: _co, ...rest } = raw;
+            all.push(rest as Listed);
+          }
+        } catch {}
+      }
+    }
+    return all.sort((a, b) => b.updated.localeCompare(a.updated));
+  }
+
+  // Find which on-disk project folder a session id lives in.
+  static findFolder(id: string): string | undefined {
+    if (!/^[\w-]{1,64}$/.test(id)) return undefined;
+    const projectsDir = path.join(home(), "projects");
+    if (!fs.existsSync(projectsDir)) return undefined;
+    for (const proj of fs.readdirSync(projectsDir)) {
+      const f = path.join(projectsDir, proj, "sessions", id + ".json");
+      if (fs.existsSync(f)) {
+        try {
+          const raw = JSON.parse(fs.readFileSync(f, "utf8"));
+          if (typeof raw?.folder === "string") return raw.folder;
+        } catch {}
+      }
+    }
+    return undefined;
   }
 }

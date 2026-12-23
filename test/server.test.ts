@@ -524,6 +524,120 @@ test("session is saved to disk after a turn completes", async () => {
   assert.ok(data.sessions.some((s: { id: string }) => s.id === id), "saved session should appear in sidebar list");
 });
 
+// ── Undo while running ────────────────────────────────────────────────────────
+
+test("POST undo while session is busy returns 409", async () => {
+  // The model blocks indefinitely so the session stays busy.
+  let unblock: () => void;
+  const blocked = new Promise<void>((r) => { unblock = r; });
+  script.push(() => {
+    // Don't respond until unblocked.
+    blocked.then(() => {}); // keep reference alive but don't await (unreachable in test)
+  });
+
+  const { id } = await post("/api/sessions", {}).then((r) => r.json());
+  // Start a turn (will hang).
+  post(`/api/sessions/${id}/send`, { text: "hang" });
+  // Give the server a moment to start processing.
+  await new Promise((r) => setTimeout(r, 150));
+  // Try undo while busy.
+  const r = await post(`/api/sessions/${id}/undo`, {});
+  assert.equal(r.status, 409);
+  // Clean up: interrupt the stuck turn.
+  await post(`/api/sessions/${id}/interrupt`, {});
+  unblock!();
+  script.length = 0; // discard any queued replies
+});
+
+// ── Concurrent session detection ──────────────────────────────────────────────
+
+test("send is refused with 409 when session file was modified externally", async () => {
+  script.push({ content: "first reply" });
+  const { id } = await post("/api/sessions", {}).then((r) => r.json());
+
+  // Run one turn so the session file exists on disk.
+  await new Promise((r) => setTimeout(r, 60));
+  await post(`/api/sessions/${id}/send`, { text: "first" });
+  await collectSSE(id, (evts) => evts.some((e) => (e as { type: string }).type === "turn_end"));
+  await new Promise((r) => setTimeout(r, 200));
+
+  // Simulate an external write (another process saved to the same file).
+  const store = new Store(tmp);
+  const sessionFile = path.join(store.folder, "sessions", id + ".json");
+  const raw = JSON.parse(fs.readFileSync(sessionFile, "utf8"));
+  raw.updated = new Date().toISOString();
+  raw.turns++;
+  fs.writeFileSync(sessionFile, JSON.stringify(raw));
+
+  // Now try to send — the server should detect the stale mtime and refuse.
+  script.push({ content: "would-overwrite" });
+  const r = await post(`/api/sessions/${id}/send`, { text: "second" });
+  assert.equal(r.status, 409);
+  const data = await r.json();
+  assert.ok(data.error.toLowerCase().includes("modified"), "error message should mention modification");
+});
+
+test("SSE reconnect to idle session reloads externally modified file and broadcasts session_updated", async () => {
+  script.push({ content: "original reply" });
+  const { id } = await post("/api/sessions", {}).then((r) => r.json());
+
+  await new Promise((r) => setTimeout(r, 60));
+  await post(`/api/sessions/${id}/send`, { text: "original" });
+  await collectSSE(id, (evts) => evts.some((e) => (e as { type: string }).type === "turn_end"));
+  await new Promise((r) => setTimeout(r, 200));
+
+  // Simulate an external write to the session file.
+  const store = new Store(tmp);
+  const sessionFile = path.join(store.folder, "sessions", id + ".json");
+  const raw = JSON.parse(fs.readFileSync(sessionFile, "utf8"));
+  raw.messages.push({ role: "user", finish: undefined, parts: [{ type: "text", text: "injected by terminal" }] });
+  raw.turns++;
+  raw.updated = new Date().toISOString();
+  fs.writeFileSync(sessionFile, JSON.stringify(raw));
+
+  // Connect a new SSE client — the server should detect the stale mtime and broadcast session_updated.
+  const events = await collectSSE(id, (evts) => {
+    const hasConnected = evts.some((e) => (e as { type: string }).type === "connected");
+    const hasUpdated = evts.some((e) => (e as { type: string }).type === "session_updated");
+    return hasConnected && hasUpdated;
+  }, 3000);
+
+  assert.ok(events.some((e) => (e as { type: string }).type === "session_updated"),
+    "expected session_updated event when file changed externally");
+
+  // History should now include the injected message.
+  const hist = await getWithToken(`/api/sessions/${id}/history`).then((r) => r.json());
+  assert.ok(hist.messages.some((m: { parts: { text: string }[] }) =>
+    m.parts.some((p) => p.text === "injected by terminal")),
+    "reloaded history should include the externally injected message");
+});
+
+// ── Global session list ───────────────────────────────────────────────────────
+
+test("status returns sessions from all project folders", async () => {
+  // Create a session in a second project folder.
+  const otherDir = fs.mkdtempSync(path.join(os.tmpdir(), "keel-other-"));
+  execFileSync("git", ["init"], { cwd: otherDir });
+  execFileSync("git", ["config", "user.email", "test@test"], { cwd: otherDir });
+  execFileSync("git", ["config", "user.name", "Test"], { cwd: otherDir });
+  const otherStore = new Store(otherDir);
+  fs.mkdirSync(otherStore.file("sessions"), { recursive: true });
+  // Write a minimal saved session directly into the other project's folder.
+  const otherId = "20261223-9999-abcdef";
+  const otherSession = {
+    version: 1, id: otherId, folder: otherDir, title: "Other project session",
+    created: new Date().toISOString(), updated: new Date().toISOString(),
+    turns: 1, messages: [],
+  };
+  fs.writeFileSync(path.join(otherStore.file("sessions"), otherId + ".json"), JSON.stringify(otherSession));
+
+  const data = await getWithToken("/api/status").then((r) => r.json());
+  assert.ok(data.sessions.some((s: { id: string }) => s.id === otherId),
+    "status should list sessions from other project folders");
+
+  fs.rmSync(otherDir, { recursive: true, force: true });
+});
+
 // ── Diff ──────────────────────────────────────────────────────────────────────
 
 test("POST diff on session with no changes returns empty diff", async () => {

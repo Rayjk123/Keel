@@ -77,6 +77,13 @@ function forbidden(res: ServerResponse) {
 // ID of a session within the store (also used as a key in our map).
 // A "new" session does not exist in the store yet; we create a Chat and
 // add it to the map once the first message is sent.
+function validateFolder(folder: string): string {
+  if (!path.isAbsolute(folder)) throw new Error("folder must be an absolute path");
+  const real = fs.realpathSync(folder);
+  if (!fs.statSync(real).isDirectory()) throw new Error("not a directory: " + real);
+  return real;
+}
+
 export async function startServer(cwd: string): Promise<{ port: number; url: string; close: () => Promise<void> }> {
   const store = new Store(cwd);
   const settings = loadSettings(store);
@@ -104,7 +111,7 @@ export async function startServer(cwd: string): Promise<{ port: number; url: str
   const uiHtml = () => {
     const src = fs.readFileSync(uiPath, "utf8");
     // Inject the token so the page can authenticate requests.
-    return src.replace("__KEEL_TOKEN__", token).replace("__KEEL_PORT__", String(port));
+    return src.replace("__KEEL_TOKEN__", token);
   };
 
   // DNS-rebinding protection: reject requests with a Host that is not ours.
@@ -140,6 +147,26 @@ export async function startServer(cwd: string): Promise<{ port: number; url: str
       if (existing) return existing;
     }
 
+    // For sessions from other project folders, load their own Store/config/settings.
+    // A new session always uses the current cwd.
+    let sessStore = store;
+    let sessSettings = settings;
+    let sessEnv = env;
+    let sessConfig = config;
+
+    if (sessionId) {
+      const folder = Store.findFolder(sessionId);
+      if (!folder) throw new Error("session not found: " + sessionId);
+      const realFolder = validateFolder(folder);
+      if (realFolder !== store.root) {
+        sessStore = new Store(realFolder);
+        sessSettings = loadSettings(sessStore);
+        sessEnv = { ...process.env };
+        for (const name of KEEL_ENV) if (!sessSettings.permissions.passEnv?.includes(name)) delete sessEnv[name];
+        sessConfig = loadConfig(sessStore);
+      }
+    }
+
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "keel-ui-"));
 
     const clients = new Set<ServerResponse>();
@@ -157,17 +184,17 @@ export async function startServer(cwd: string): Promise<{ port: number; url: str
       });
     };
 
-    const guard = new Guard(store.root, settings.permissions, env, scratch, ask);
+    const guard = new Guard(sessStore.root, sessSettings.permissions, sessEnv, scratch, ask);
     const toolbox = new Toolbox(guard);
-    if (settings.web) toolbox.addWeb(config.options.connection === "claude-code");
-    await toolbox.connect(settings.mcpServers, env, (msg) => console.error("[mcp]", msg), process.env);
+    if (sessSettings.web) toolbox.addWeb(sessConfig.options.connection === "claude-code");
+    await toolbox.connect(sessSettings.mcpServers, sessEnv, (msg) => console.error("[mcp]", msg), process.env);
 
     // Build per-session options so concurrent sessions don't share the mutable guard/toolbox.
-    const sessionOptions = { ...config.options, guard, extra: toolbox };
-    const sessionConfig = { ...config, options: sessionOptions };
+    const sessionOptions = { ...sessConfig.options, guard, extra: toolbox };
+    const sessionConfig = { ...sessConfig, options: sessionOptions };
 
-    const snapshots = Snapshots.open(store.root, store.file("snapshots"));
-    const saved = sessionId ? store.load(sessionId) : undefined;
+    const snapshots = Snapshots.open(sessStore.root, sessStore.file("snapshots"));
+    const saved = sessionId ? sessStore.load(sessionId) : undefined;
 
     const listeners = {
       onMessage: (m: Message) => {
@@ -185,7 +212,7 @@ export async function startServer(cwd: string): Promise<{ port: number; url: str
       ],
     };
 
-    const chat = new Chat(sessionConfig, store, listeners, saved, snapshots);
+    const chat = new Chat(sessionConfig, sessStore, listeners, saved, snapshots);
     const sess: ServerSession = { chat, snapshots, guard, toolbox, scratch, clients, pendingPermissions, undone: [] };
     active.set(chat.saved.id, sess);
     return sess;
@@ -212,13 +239,13 @@ export async function startServer(cwd: string): Promise<{ port: number; url: str
     // All /api/* requests require matching Origin.
     if (!originOk(req)) return forbidden(res);
 
-    // GET /api/status — project name, model, session list.
+    // GET /api/status — project name, model, session list (all projects).
     if (method === "GET" && parts[0] === "api" && parts[1] === "status" && parts.length === 2) {
       if (!tokenOkGet(url)) return forbidden(res);
       return json(res, {
         project: path.basename(store.root),
         model: config.model,
-        sessions: store.list(),
+        sessions: Store.listAll(),
       });
     }
 
@@ -271,6 +298,18 @@ export async function startServer(cwd: string): Promise<{ port: number; url: str
       for (const [permId, { question }] of sess.pendingPermissions) {
         sse(res, { type: "permission", id: permId, question });
       }
+      // Idle session: check if it was modified externally (e.g. by terminal).
+      // Do this after adding the client so the new client gets the notification too.
+      if (!sess.chat.busy) {
+        const currentMtime = sess.chat.store.mtime(sess.chat.saved.id);
+        if (currentMtime !== undefined && currentMtime !== sess.chat.knownMtime) {
+          try {
+            const newSaved = sess.chat.store.load(sess.chat.saved.id);
+            sess.chat.reloadFrom(newSaved);
+            broadcast(sess.clients, { type: "session_updated" });
+          } catch {}
+        }
+      }
       req.on("close", () => sess!.clients.delete(res));
       return;
     }
@@ -301,6 +340,11 @@ export async function startServer(cwd: string): Promise<{ port: number; url: str
       const sess = getSession(id);
       if (!sess) return notFound(res);
       if (sess.chat.busy) return json(res, { error: "busy" }, 409);
+      // Refuse to overwrite if another instance saved this session since we loaded it.
+      const currentMtime = sess.chat.store.mtime(sess.chat.saved.id);
+      if (sess.chat.knownMtime !== undefined && currentMtime !== undefined && currentMtime !== sess.chat.knownMtime) {
+        return json(res, { error: "Session was modified by another instance of Keel. Reload the page to continue." }, 409);
+      }
       let body: { text?: string } = {};
       try {
         body = JSON.parse(await readBody(req));
@@ -327,7 +371,7 @@ export async function startServer(cwd: string): Promise<{ port: number; url: str
             diff: diff ? readable(diff.trimEnd()) : undefined,
             skipped: sess.snapshots?.skipped ?? [],
             nested: turn.nested ?? [],
-            sessions: store.list(),
+            sessions: Store.listAll(),
           });
         } catch (e) {
           broadcast(sess.clients, { type: "error", message: (e as Error).message });
@@ -370,6 +414,7 @@ export async function startServer(cwd: string): Promise<{ port: number; url: str
       const id = parts[2];
       const sess = getSession(id);
       if (!sess) return notFound(res);
+      if (sess.chat.busy) return json(res, { error: "session is busy" }, 409);
       const name = parts[3] as "undo" | "redo";
       if (!sess.snapshots) return json(res, { error: "no git repository" }, 400);
       const list = name === "undo" ? sess.chat.changes : sess.undone;
