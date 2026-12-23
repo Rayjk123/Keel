@@ -86,6 +86,8 @@ export class Server {
       return;
     }
     if (typeof m.id !== "number") return;
+    // A valid JSON-RPC response must carry either result or error; a log/event line may share the id.
+    if (!("result" in m) && !("error" in m)) return;
     const done = this.waiting.get(m.id);
     this.waiting.delete(m.id);
     done?.(m);

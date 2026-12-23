@@ -143,6 +143,8 @@ ${opened.length ? `(allow file-read-data ${paths(opened)})` : ""}
 (deny file-read-data file-write* ${paths(secret)})
 ; Commands on your PATH still have to start.
 ${tools.some((p) => !within(p, home())) ? `(allow file-read-data ${paths(tools.filter((p) => !within(p, home())))})` : ""}
+; PATH dirs inside the project are allowed above, but their secret files must stay closed.
+${tools.some((p) => within(p, around)) ? `(deny file-read-data (regex #"${below(around)}(${SECRETS})$"))` : ""}
 (allow file-read-data file-write* ${paths([scratch])})
 ${partial ? `(deny file-read-data (regex #"^${literal(scratch).replace(/"/g, ".")}(/.*)?/(${SECRETS})$"))` : ""}
 ${

@@ -311,6 +311,7 @@ async function main() {
       else if (name === "new") {
         chat = pick();
         undone = [];
+        guard.clearApprovals();
         note("new session");
       } else if (name === "resume") {
         const id = rest?.trim() || store.list().find((s) => s.id !== chat.saved.id)?.id;
@@ -318,6 +319,7 @@ async function main() {
         else {
           chat = pick(id);
           undone = [];
+          guard.clearApprovals();
           resumed();
         }
       } else if (name === "status")

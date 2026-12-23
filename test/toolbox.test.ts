@@ -185,3 +185,19 @@ s.start(400, 100).catch(() => s.stop());`;
   const r = await command([process.execPath, file], 15_000);
   assert.equal(r.status, 0, r.stderr);
 });
+
+test("a JSON log line with a matching id does not falsely complete a pending tool call", async () => {
+  // Before fix: receive() dispatched any message with a numeric id, including log-style
+  // messages that are not JSON-RPC responses. A log line like {"id":1,"log":"..."} would
+  // complete the pending call with id 1 as if it were a successful (no output) result.
+  const server = new Server("s", settings("modern"), process.env);
+  try {
+    const tools = await server.start(5000, 200);
+    assert.ok(tools.length > 0, "server started");
+    // Call a tool and verify the result is the actual response, not a spurious log match.
+    const result = await server.call("echo.it", { a: "log-test" });
+    assert.ok(result.output.includes("log-test"), "got real response: " + result.output);
+  } finally {
+    server.stop();
+  }
+});

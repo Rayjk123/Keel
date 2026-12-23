@@ -103,18 +103,25 @@ export function risk(command: string): string | undefined {
       if (rest.slice(i + 1).some((w) => isSecretFile(w.slice(w.lastIndexOf(":") + 1)))) return "it uses a file that may hold secrets";
       if (sub === "branch" || sub === "remote" || sub === "tag" || sub === "stash" || sub === "worktree" || sub === "config") {
         const after = rest.slice(i + 1);
-        if (after.every((w) => ["-a", "-r", "-v", "-vv", "--all", "--list", "list", "-l", "--show-current", "--get", "show"].includes(w) || (sub === "config" && after[0]?.startsWith("--get"))) && !(sub === "stash" && !after.length)) continue;
+        // "list" without dashes creates a branch or tag named "list"; only stash, worktree, and remote treat it as a subcommand.
+        const listOk = sub !== "branch" && sub !== "tag";
+        if (after.every((w) => ["-a", "-r", "-v", "-vv", "--all", "--list", "-l", "--show-current", "--get", "show", ...(listOk ? ["list"] : [])].includes(w) || (sub === "config" && after[0]?.startsWith("--get"))) && !(sub === "stash" && !after.length)) continue;
         return "it changes the Git repository";
       }
       if (sub && !READ_GIT.includes(sub)) return ["push", "pull", "fetch", "clone"].includes(sub) ? "it contacts a remote repository" : "it changes the Git repository";
       continue;
     }
     if (NETWORK.test(name)) return "it reaches outside this computer or project";
-    const sub = rest.find((w) => !w.startsWith("-"));
+    // Skip option=value pairs (like --prefix dir) so the actual subcommand is found.
+    const args = [...rest];
+    for (let i = args.length - 2; i >= 0; i--) {
+      if (/^--(?:prefix|workspace|filter|scope|cwd)$/.test(args[i]) || args[i] === "-w") args.splice(i, 2);
+    }
+    const sub = args.find((w) => !w.startsWith("-"));
     if (sub && INSTALL[name]?.test(sub)) return "it installs or publishes packages";
     if ((name === "python" || name === "python3") && rest[0] === "-m" && rest[1] === "pip") return "it installs or publishes packages";
     if (name === "npx" && rest.some((w) => w === "-y" || w === "--yes")) return "it downloads and runs a package";
-    if (name === "rm" && rest.some((w) => /^-\w*[rR]|^--recursive/.test(w)) && rest.some((w) => /^(?:\.{0,2}|~|\/|\$\w+|\$\{\w+\})?\/?\*?$/.test(w) && w !== "" || w.startsWith("/") || w.startsWith("~") || w.startsWith("..")))
+    if (name === "rm" && rest.some((w) => /^-\w*[rR]|^--recursive/.test(w)) && rest.some((w) => !w.startsWith("-")))
       return "it deletes a whole folder";
     if (name === "find" && rest.includes("-delete")) return "it deletes files in bulk";
     if (/^(?:kill|killall|pkill|shutdown|reboot|dd|diskutil|mkfs|launchctl|osascript|open|security|crontab)$/.test(name)) return "it acts on this computer, not the project";
@@ -177,6 +184,9 @@ export class Guard {
         : rule === command,
     );
   }
+  clearApprovals() {
+    this.approved.clear();
+  }
   async question(key: string, q: Question, signal?: AbortSignal): Promise<string | undefined> {
     if (this.approved.has(key)) return;
     if (!this.ask)
@@ -233,7 +243,7 @@ export class Guard {
     let why: string | undefined;
     if (!within(at, this.root)) why = "it is outside the project";
     else if (action === "change" && parts.some((p) => p.toLowerCase() === ".git")) why = "it is part of the Git repository's own files";
-    else if (isSecretFile(at)) why = "it may hold secrets";
+    else if (isSecretFile(at) || isSecretFile(path.resolve(this.root, file))) why = "it may hold secrets";
     else if (action === "change" && (fs.statSync(at, { throwIfNoEntry: false })?.nlink ?? 1) > 1 && fs.statSync(at).isFile())
       why = "the same file also exists somewhere else";
     if (!why) return;

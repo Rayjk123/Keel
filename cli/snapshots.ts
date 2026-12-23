@@ -215,7 +215,12 @@ export class Snapshots {
   }
   private remove(file: string) {
     const at = path.join(this.root, file);
-    if (!within(real(path.dirname(at)), this.root)) return;
+    // Use the literal path (not symlink-resolved) to prevent traversal through symlinks the model placed.
+    if (!within(at, this.root)) return;
+    // Refuse to remove files through any symlinked parent directory.
+    for (let dir = path.dirname(at); within(dir, this.root) && dir !== this.root; dir = path.dirname(dir)) {
+      if (fs.lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()) return;
+    }
     const st = stat(at);
     if (!st || st.isDirectory()) return;
     fs.rmSync(at, { force: true });

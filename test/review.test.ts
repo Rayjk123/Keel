@@ -281,3 +281,22 @@ test("commit points out your later edits, skips files ignored by now, and names 
   assert.match(git("status", "--porcelain"), /\?\? new\.ts/);
   await commit(root, p.files, "x");
 });
+
+test("staged changes mark a file as mixed so the developer's index is not silently overwritten", async () => {
+  // Scenario: developer stages "staged-version" of a.txt (index ≠ HEAD) and restores
+  // the working tree to HEAD content, then Keel edits a.txt. plan() must mark it mixed.
+  // Before fix: only working-tree changes between messages were checked; staged-only
+  // changes (index ≠ HEAD, working tree = HEAD) were invisible to plan().
+  const before = await snaps.take();            // HEAD has a.txt = "a\n"
+  // Developer stages their own version
+  put("a.txt", "staged-version");
+  execFileSync("git", ["-C", root, "add", "a.txt"]);
+  put("a.txt", "a\n");  // restore working tree to HEAD (staged change remains in index)
+  // Keel then edits the file
+  put("a.txt", "keel-edit");
+  const after = await snaps.take();
+  const p = await plan(root, snaps, [{ before, after, request: "edit" }]);
+  // a.txt must be in files (Keel changed it) and marked mixed (developer has content staged)
+  assert.ok(p.files.includes("a.txt"), "a.txt must be in plan files");
+  assert.ok(p.mixed.includes("a.txt"), "a.txt with staged change must be mixed: " + JSON.stringify(p));
+});

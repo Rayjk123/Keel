@@ -40,6 +40,11 @@ export async function plan(root: string, snapshots: Snapshots, changes: Change[]
     const dirty = new Set(await snapshots.changed(base, before));
     add(files.filter((f) => first.get(f) === before && dirty.has(f)));
   }
+  // A file staged in the index (index ≠ HEAD) holds the developer's own work, even if the working tree was later changed back.
+  if (files.length && head) {
+    const staged = new Set(split(await git(root, ["diff", "--name-only", "--cached", "-z"], [0, 1])));
+    files.filter((f) => staged.has(f)).forEach((f) => mixed.add(f));
+  }
   return { files, mixed: [...mixed].sort(), hooks: await hooks(root) };
 }
 

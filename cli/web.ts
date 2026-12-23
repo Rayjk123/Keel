@@ -83,13 +83,17 @@ function get(url: URL, allow: (address: string) => boolean, signal?: AbortSignal
         const stream = packed === "gzip" ? res.pipe(zlib.createGunzip()) : packed === "br" ? res.pipe(zlib.createBrotliDecompress()) : res;
         const chunks: Buffer[] = [];
         let size = 0;
+        let capped = false;
         const done = () => resolve({ status: res.statusCode ?? 0, type: res.headers["content-type"] ?? "", location: res.headers.location, body: Buffer.concat(chunks) });
         res.on("error", reject);
         stream.on("error", reject);
         stream.on("data", (b: Buffer) => {
+          if (capped) return;
           chunks.push(b);
           if ((size += b.length) > MAX_BYTES) {
+            capped = true;
             done();
+            res.destroy();
             request.destroy();
           }
         });
