@@ -4,7 +4,11 @@ import { claudeCode } from "./claude-code.ts";
 import type { Features } from "./features/index.ts";
 import { readReply, streamFields, type WireReply } from "./features/streaming.ts";
 
-export type WireCall = { id?: string; type?: string; function: { name: string; arguments: unknown } };
+export type WireCall = {
+  id?: string;
+  type?: string;
+  function: { name: string; arguments: unknown };
+};
 export type WireMessage = {
   role: "system" | "user" | "assistant" | "tool";
   content: string | null;

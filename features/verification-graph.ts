@@ -64,7 +64,12 @@ export type Result = {
   state?: Record<string, Scalar>;
   usage?: ReviewUsage;
 };
-export type ReviewUsage = { model: string; requests: number; input_tokens: number; output_tokens: number };
+export type ReviewUsage = {
+  model: string;
+  requests: number;
+  input_tokens: number;
+  output_tokens: number;
+};
 export type End = { result: "passed" | "failed" | "error" | "limit"; reason: string };
 export type State = {
   node: string;
@@ -85,7 +90,8 @@ export type State = {
 
 const NAME = /^[a-z][a-z0-9_-]{0,63}$/i;
 const COMMAND = ["pass", "fail", "timeout", "error"];
-const own = <T>(o: Record<string, T> | undefined, k: string) => (o && Object.hasOwn(o, k) ? o[k] : undefined);
+const own = <T>(o: Record<string, T> | undefined, k: string) =>
+  o && Object.hasOwn(o, k) ? o[k] : undefined;
 
 function fail(where: string, why: string): never {
   throw Error("verification graph: " + (where ? where + ": " : "") + why);
@@ -101,7 +107,11 @@ function whole(v: unknown, min: number, max: number, where: string) {
   return v as number;
 }
 function strings(v: unknown, where: string, empty = false) {
-  if (!Array.isArray(v) || (!v.length && !empty) || v.some((x) => typeof x !== "string" || !x || x.includes("\0")))
+  if (
+    !Array.isArray(v) ||
+    (!v.length && !empty) ||
+    v.some((x) => typeof x !== "string" || !x || x.includes("\0"))
+  )
     fail(where, "must be a list of nonempty strings");
   return v as string[];
 }
@@ -111,14 +121,25 @@ function patterns(v: unknown, where: string, empty = false) {
   for (const p of list) {
     if (p !== p.trim()) fail(where, JSON.stringify(p) + " has a space at one end");
     if (/^\/|\/$|\\|^!|(^|\/)\.{1,2}(\/|$)|\/\//.test(p))
-      fail(where, JSON.stringify(p) + " must be a path inside the project, such as src/** or **/*.ts");
-    if (/[[\]]/.test(p)) fail(where, JSON.stringify(p) + " uses [ or ], which is not supported. Use ? to match one character");
-    if (/[{}]/.test(p.replace(/\{[^{},]*(,[^{},]*)+\}/g, ""))) fail(where, JSON.stringify(p) + " has an unfinished or nested {a,b} group");
+      fail(
+        where,
+        JSON.stringify(p) + " must be a path inside the project, such as src/** or **/*.ts",
+      );
+    if (/[[\]]/.test(p))
+      fail(
+        where,
+        JSON.stringify(p) + " uses [ or ], which is not supported. Use ? to match one character",
+      );
+    if (/[{}]/.test(p.replace(/\{[^{},]*(,[^{},]*)+\}/g, "")))
+      fail(where, JSON.stringify(p) + " has an unfinished or nested {a,b} group");
   }
   return list;
 }
 export const scalar = (v: unknown): v is Scalar =>
-  v === null || typeof v === "boolean" || Number.isFinite(v) || (typeof v === "string" && v.length <= 500);
+  v === null ||
+  typeof v === "boolean" ||
+  Number.isFinite(v) ||
+  (typeof v === "string" && v.length <= 500);
 export const named = (k: string) => NAME.test(k);
 function scalars(v: unknown, where: string) {
   const o = object(v, Object.keys(v ?? {}), where);
@@ -132,22 +153,52 @@ export const outcomes = (n: CommandNode) => [
 // A timeout takes the fail edge unless it has its own. Anything else without an edge ends the graph.
 export function edge(node: GraphNode, outcome: string) {
   if (!("on" in node)) return;
-  return own(node.on, outcome) ?? (node.type === "command" && outcome === "timeout" ? node.on.fail : undefined);
+  return (
+    own(node.on, outcome) ??
+    (node.type === "command" && outcome === "timeout" ? node.on.fail : undefined)
+  );
 }
 
 const CONNECTIONS = ["openai", "anthropic", "claude-code"] satisfies ConnectionName[];
 export function parseReview(v: unknown, where: string): Review {
-  const r = object(v, ["model", "connection", "baseUrl", "apiKeyEnv", "effort", "contextWindow", "steps", "instructions"], where);
+  const r = object(
+    v,
+    [
+      "model",
+      "connection",
+      "baseUrl",
+      "apiKeyEnv",
+      "effort",
+      "contextWindow",
+      "steps",
+      "instructions",
+    ],
+    where,
+  );
   if (!("model" in r)) fail(where, "needs a model");
   for (const k of ["model", "effort", "instructions"])
-    if (k in r && (typeof r[k] !== "string" || !r[k].trim() || r[k].length > 4000 || r[k].includes("\0"))) fail(where, k + " must be text");
-  if ("connection" in r && !CONNECTIONS.includes(r.connection as ConnectionName)) fail(where, "connection must be " + CONNECTIONS.join(", "));
+    if (
+      k in r &&
+      (typeof r[k] !== "string" || !r[k].trim() || r[k].length > 4000 || r[k].includes("\0"))
+    )
+      fail(where, k + " must be text");
+  if ("connection" in r && !CONNECTIONS.includes(r.connection as ConnectionName))
+    fail(where, "connection must be " + CONNECTIONS.join(", "));
   if ("baseUrl" in r) {
     const u = typeof r.baseUrl === "string" ? URL.parse(r.baseUrl) : null;
-    if (!u || !["http:", "https:"].includes(u.protocol) || u.username || u.password || u.search || u.hash) fail(where, "baseUrl must be a plain web address");
+    if (
+      !u ||
+      !["http:", "https:"].includes(u.protocol) ||
+      u.username ||
+      u.password ||
+      u.search ||
+      u.hash
+    )
+      fail(where, "baseUrl must be a plain web address");
     if (r.connection === "claude-code") fail(where, "connection claude-code takes no baseUrl");
   }
-  if ("apiKeyEnv" in r && (typeof r.apiKeyEnv !== "string" || !/^[A-Za-z_]\w*$/.test(r.apiKeyEnv))) fail(where, "apiKeyEnv must name an environment variable");
+  if ("apiKeyEnv" in r && (typeof r.apiKeyEnv !== "string" || !/^[A-Za-z_]\w*$/.test(r.apiKeyEnv)))
+    fail(where, "apiKeyEnv must name an environment variable");
   if ("contextWindow" in r) whole(r.contextWindow, 1000, 10_000_000, where + ".contextWindow");
   if ("steps" in r) whole(r.steps, 1, 100, where + ".steps");
   return r as Review;
@@ -169,37 +220,67 @@ function parseNode(name: string, v: unknown): GraphNode {
     edges(name, n.on, ["matched", "unmatched"], ["matched", "unmatched"]);
   } else if (type === "repair") {
     const n = object(v, ["type", "message", "max", "on"], name);
-    if ("message" in n && (typeof n.message !== "string" || !n.message.trim() || n.message.length > 2000))
+    if (
+      "message" in n &&
+      (typeof n.message !== "string" || !n.message.trim() || n.message.length > 2000)
+    )
       fail(name, "message must be up to 2000 characters");
     if ("max" in n) whole(n.max, 1, 20, name + ".max");
     edges(name, n.on, ["changed", "unchanged", "exhausted"], ["changed"]);
   } else if (type === "command") {
     const n = object(
       v,
-      ["type", "argv", "review", "cwd", "env", "seconds", "retry", "exits", "result", "outcomes", "private", "advisory", "on"],
+      [
+        "type",
+        "argv",
+        "review",
+        "cwd",
+        "env",
+        "seconds",
+        "retry",
+        "exits",
+        "result",
+        "outcomes",
+        "private",
+        "advisory",
+        "on",
+      ],
       name,
     );
     if ("review" in n) {
       parseReview(n.review, name + ".review");
-      for (const k of ["argv", "cwd", "env", "exits", "result", "outcomes"]) if (k in n) fail(name, "a reviewer takes no " + k);
-    } else if (!Array.isArray(n.argv) || !n.argv[0] || n.argv.some((x) => typeof x !== "string" || x.includes("\0")))
+      for (const k of ["argv", "cwd", "env", "exits", "result", "outcomes"])
+        if (k in n) fail(name, "a reviewer takes no " + k);
+    } else if (
+      !Array.isArray(n.argv) ||
+      !n.argv[0] ||
+      n.argv.some((x) => typeof x !== "string" || x.includes("\0"))
+    )
       fail(name, "argv must list the program and its arguments");
     if (
       "cwd" in n &&
-      (typeof n.cwd !== "string" || !n.cwd || /^([\\/]|[a-z]:)/i.test(n.cwd) || n.cwd.split(/[\\/]/).includes(".."))
+      (typeof n.cwd !== "string" ||
+        !n.cwd ||
+        /^([\\/]|[a-z]:)/i.test(n.cwd) ||
+        n.cwd.split(/[\\/]/).includes(".."))
     )
       fail(name, "cwd must be a folder inside the workspace");
     if ("env" in n)
       for (const [k, x] of Object.entries(object(n.env, Object.keys(n.env ?? {}), name + ".env")))
-        if (!/^[A-Za-z_]\w*$/.test(k) || typeof x !== "string" || x.includes("\0")) fail(name, "invalid env " + k);
+        if (!/^[A-Za-z_]\w*$/.test(k) || typeof x !== "string" || x.includes("\0"))
+          fail(name, "invalid env " + k);
     if ("seconds" in n) whole(n.seconds, 1, 86400, name + ".seconds");
-    if ("result" in n && n.result !== "exit" && n.result !== "json") fail(name, "result must be exit or json");
-    for (const k of ["private", "advisory"]) if (k in n && typeof n[k] !== "boolean") fail(name, k + " must be true or false");
+    if ("result" in n && n.result !== "exit" && n.result !== "json")
+      fail(name, "result must be exit or json");
+    for (const k of ["private", "advisory"])
+      if (k in n && typeof n[k] !== "boolean") fail(name, k + " must be true or false");
     const custom = (x: unknown) => {
       if (typeof x !== "string" || !named(x)) fail(name, "invalid outcome name");
     };
     if ("exits" in n)
-      for (const [code, x] of Object.entries(object(n.exits, Object.keys(n.exits ?? {}), name + ".exits"))) {
+      for (const [code, x] of Object.entries(
+        object(n.exits, Object.keys(n.exits ?? {}), name + ".exits"),
+      )) {
         if (!/^\d{1,3}$/.test(code) || Number(code) > 255 || String(Number(code)) !== code)
           fail(name, "exits needs exit codes from 0 to 255");
         custom(x);
@@ -215,18 +296,28 @@ function parseNode(name: string, v: unknown): GraphNode {
         fail(name, "retry.on must name outcomes other than pass");
       whole(r.max, 1, 5, name + ".retry.max");
     }
-    edges(name, n.on, known, known.filter((x) => x !== "timeout" && x !== "error"));
+    edges(
+      name,
+      n.on,
+      known,
+      known.filter((x) => x !== "timeout" && x !== "error"),
+    );
   } else fail(name, "type must be command, branch, repair, success or failure");
   return structuredClone(v) as GraphNode;
 }
 function edges(name: string, v: unknown, allowed: string[], needed: string[]) {
   const on = object(v, allowed, name + ".on");
   for (const k of needed) if (!Object.hasOwn(on, k)) fail(name, "needs an edge for " + k);
-  for (const x of Object.values(on)) if (typeof x !== "string") fail(name, "edges must name a node");
+  for (const x of Object.values(on))
+    if (typeof x !== "string") fail(name, "edges must name a node");
 }
 
 // Every node that can follow these, not going past the ones where `stop` says so.
-function follow(nodes: Graph["nodes"], from: string[], stop: (name: string) => boolean = () => false) {
+function follow(
+  nodes: Graph["nodes"],
+  from: string[],
+  stop: (name: string) => boolean = () => false,
+) {
   const seen = new Set(from);
   for (const name of seen) {
     const n = nodes[name];
@@ -259,12 +350,15 @@ export function parseGraph(input: unknown): Graph {
     nodes,
   };
   const names = Object.keys(nodes);
-  if (typeof graph.entry !== "string" || !own(nodes, graph.entry)) fail("entry", "must name a node");
+  if (typeof graph.entry !== "string" || !own(nodes, graph.entry))
+    fail("entry", "must name a node");
   for (const [name, n] of Object.entries(nodes)) {
     if ("on" in n)
-      for (const [k, to] of Object.entries(n.on)) if (!own(nodes, to)) fail(name, `edge ${k} goes to unknown node ${to}`);
+      for (const [k, to] of Object.entries(n.on))
+        if (!own(nodes, to)) fail(name, `edge ${k} goes to unknown node ${to}`);
     if (n.type === "branch")
-      for (const x of n.when.failed ?? []) if (own(nodes, x)?.type !== "command") fail(name, x + " is not a command");
+      for (const x of n.when.failed ?? [])
+        if (own(nodes, x)?.type !== "command") fail(name, x + " is not a command");
   }
   for (const name of graph.required) {
     const n = own(nodes, name);
@@ -279,22 +373,34 @@ export function parseGraph(input: unknown): Graph {
   if (!succeeds(all)) fail("", "no path reaches a success node");
   // Success is refused while a check's last result is not a pass, so the shapes to reject here are the ones that
   // skip a check altogether. Changed files void earlier results, so every repair counts as a fresh start.
-  const starts = [graph.entry, ...Object.values(nodes).flatMap((n) => (n.type === "repair" ? [n.on.changed] : []))];
+  const starts = [
+    graph.entry,
+    ...Object.values(nodes).flatMap((n) => (n.type === "repair" ? [n.on.changed] : [])),
+  ];
   for (const start of starts) {
-    if (succeeds(reach([start], (x) => nodes[x].type === "command" && !(nodes[x] as CommandNode).advisory)))
+    if (
+      succeeds(
+        reach([start], (x) => nodes[x].type === "command" && !(nodes[x] as CommandNode).advisory),
+      )
+    )
       fail(start, "can reach success without running a check");
     for (const name of graph.required)
-      if (succeeds(reach([start], (x) => x === name))) fail(start, "can reach success without required check " + name);
+      if (succeeds(reach([start], (x) => x === name)))
+        fail(start, "can reach success without required check " + name);
   }
   for (const [name, n] of Object.entries(nodes))
     if (n.type === "command" && !n.advisory)
       for (const [k, to] of Object.entries(n.on))
-        if (k !== "pass" && nodes[to].type === "success") fail(name, k + " must not lead straight to success");
+        if (k !== "pass" && nodes[to].type === "success")
+          fail(name, k + " must not lead straight to success");
   for (const [name, n] of Object.entries(nodes)) {
     if (n.type !== "command" || !n.private) continue;
     const after = Object.entries(n.on).flatMap(([k, to]) => (k === "pass" ? [] : [to]));
     if ([...reach(after)].some((x) => nodes[x].type === "repair"))
-      fail(name, "a private check that does not pass must not lead to a repair, because that tells the model about it");
+      fail(
+        name,
+        "a private check that does not pass must not lead to a repair, because that tells the model about it",
+      );
   }
   return graph;
 }
@@ -317,7 +423,14 @@ export const initial = (g: Graph): State => ({
 
 // `*` stays inside one folder, `**` crosses folders and `{a,b}` matches either. Dotfiles match like any other file.
 export function glob(file: string, pattern: string) {
-  const known: Record<string, string> = { "**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]", "{": "(?:", "}": ")" };
+  const known: Record<string, string> = {
+    "**/": "(?:.*/)?",
+    "**": ".*",
+    "*": "[^/]*",
+    "?": "[^/]",
+    "{": "(?:",
+    "}": ")",
+  };
   let group = false;
   const source = pattern.replace(/\*\*\/|[*]{1,2}|[?{},.+^$()|]/g, (x) => {
     if (x === "{" || x === "}") group = x === "{";
@@ -350,14 +463,20 @@ export function advance(g: Graph, old: State, outcome: string, result?: Result):
   s.path.push(name + ":" + outcome);
   delete s.waiting;
   // Shared state describes the files before the repair.
-  if (node.type === "repair" && outcome === "changed") ((s.data = {}), (s.from = {}));
+  if (node.type === "repair" && outcome === "changed") (s.data = {}), (s.from = {});
   // After a repair, the changed files can take the walk away from a check that failed before. The graph has then
   // decided that the check no longer applies, so its old failure must not block success or start another repair.
   if (node.type === "branch" && node.when.changed && s.repairs) {
-    const past = (from?: string) => follow(g.nodes, from ? [from] : [], (x) => g.nodes[x].type === "repair");
+    const past = (from?: string) =>
+      follow(g.nodes, from ? [from] : [], (x) => g.nodes[x].type === "repair");
     const ahead = past(edge(node, outcome));
     for (const x of past(edge(node, outcome === "matched" ? "unmatched" : "matched")))
-      if (!ahead.has(x) && !g.required.includes(x) && (own(s.results, x)?.round ?? Infinity) < s.repairs) delete s.results[x];
+      if (
+        !ahead.has(x) &&
+        !g.required.includes(x) &&
+        (own(s.results, x)?.round ?? Infinity) < s.repairs
+      )
+        delete s.results[x];
   }
   let retry = false;
   if (node.type === "command") {
@@ -366,10 +485,14 @@ export function advance(g: Graph, old: State, outcome: string, result?: Result):
     s.ms += result.ms;
     s.results[name] = { ...kept, round: s.repairs };
     // Values from an earlier run of this check would otherwise outlive a run that failed to set them.
-    for (const [k, from] of Object.entries(s.from)) if (from === name) (delete s.data[k], delete s.from[k]);
-    for (const [k, v] of Object.entries(state ?? {})) ((s.data[k] = v), (s.from[k] = name));
+    for (const [k, from] of Object.entries(s.from))
+      if (from === name) delete s.data[k], delete s.from[k];
+    for (const [k, v] of Object.entries(state ?? {})) (s.data[k] = v), (s.from[k] = name);
     // Another try is only a retry if the first one left the files alone.
-    retry = !!node.retry?.on.includes(outcome) && s.attempt < node.retry.max && result.revision === result.after;
+    retry =
+      !!node.retry?.on.includes(outcome) &&
+      s.attempt < node.retry.max &&
+      result.revision === result.after;
     if (outcome === "pass" && s.attempt && !s.flaky.includes(name)) s.flaky.push(name);
   }
   const target = retry ? name : edge(node, outcome);
@@ -387,8 +510,10 @@ export function advance(g: Graph, old: State, outcome: string, result?: Result):
   s.node = target;
   const kind = g.nodes[target].type;
   if (kind === "success" || kind === "failure") return s;
-  if (s.ms >= g.limits.seconds * 1000) return end("limit", `checks used their ${g.limits.seconds} seconds`);
-  if (s.transitions >= g.limits.transitions) return end("limit", `the graph took its ${g.limits.transitions} steps`);
+  if (s.ms >= g.limits.seconds * 1000)
+    return end("limit", `checks used their ${g.limits.seconds} seconds`);
+  if (s.transitions >= g.limits.transitions)
+    return end("limit", `the graph took its ${g.limits.transitions} steps`);
   return s;
 }
 // Arriving at a repair either spends one and waits for the model, or takes the exhausted edge.
@@ -416,7 +541,8 @@ export function blockers(g: Graph, s: State, revision: string) {
 export function finish(g: Graph, old: State, revision: string): State {
   const s = structuredClone(old);
   const node = g.nodes[s.node];
-  if (node.type === "failure") s.end = { result: "failed", reason: node.message || "reached " + s.node };
+  if (node.type === "failure")
+    s.end = { result: "failed", reason: node.message || "reached " + s.node };
   else if (node.type === "success") {
     const why = blockers(g, s, revision);
     s.end = why.length

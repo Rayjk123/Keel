@@ -6,7 +6,13 @@ import { Session } from "../../reliability.ts";
 import { allowed, canonical, set } from "../design.ts";
 import { checkModes, type CheckMode } from "./checks.ts";
 
-export type Setup = { name: string; levels?: number[]; profile: Profile; checks?: CheckMode; keel?: string };
+export type Setup = {
+  name: string;
+  levels?: number[];
+  profile: Profile;
+  checks?: CheckMode;
+  keel?: string;
+};
 export type Limits = { requests: number; tools: number; milliseconds: number };
 export type Price = { input: number; output: number };
 export type Trial = { model: string; task: string; round: number; setup: string };
@@ -78,12 +84,18 @@ export function shuffle<T>(items: T[], next: () => number): T[] {
   return out;
 }
 
-export function resolveProfile(p: Profile): { features: Features; options: Options; session: Session } {
+export function resolveProfile(p: Profile): {
+  features: Features;
+  options: Options;
+  session: Session;
+} {
   const env: NodeJS.ProcessEnv = {};
   const c = configure([], env, p);
   const features = parseFeatures(c.features);
-  if (features.test_feedback) throw Error("test_feedback needs a test command per task, which is not supported yet");
-  if (features.verification_graph) throw Error("Use checks to give each task its own verification graph");
+  if (features.test_feedback)
+    throw Error("test_feedback needs a test command per task, which is not supported yet");
+  if (features.verification_graph)
+    throw Error("Use checks to give each task its own verification graph");
   const session = new Session(newUsage(), features, c.options, "preflight", "scripted");
   return { features, options: c.options, session };
 }
@@ -105,11 +117,18 @@ function effective(p: Profile) {
   const coding = session.coding.policies;
   const memory = coding.working_memory;
   return [
-    Object.fromEntries(Object.entries(features).filter(([name, on]) => on && !INERT.includes(name))),
+    Object.fromEntries(
+      Object.entries(features).filter(([name, on]) => on && !INERT.includes(name)),
+    ),
     {
       ...others,
       context: contextOf(session.control.policy),
-      coding: { ...coding, ...(memory && memory.control !== "harness" ? { working_memory: { architecture: "pinned", capacity: 12, ...memory } } : {}) },
+      coding: {
+        ...coding,
+        ...(memory && memory.control !== "harness"
+          ? { working_memory: { architecture: "pinned", capacity: 12, ...memory } }
+          : {}),
+      },
       completionPolicy: session.completion,
       resourceFeedback: options.resourceFeedback ?? false,
       systemPrompt: features.native_tools && prompt === "shared" ? "default" : prompt,
@@ -153,7 +172,10 @@ export function coverPairs(sizes: number[], valid: (row: number[]) => boolean, s
     pairsOf(row).forEach((k) => missing.delete(k));
   };
   if (sizes.length === 1)
-    return { rows: Array.from({ length: sizes[0] }, (_, level) => [level]).filter(valid), impossible };
+    return {
+      rows: Array.from({ length: sizes[0] }, (_, level) => [level]).filter(valid),
+      impossible,
+    };
   const start = sizes.map(() => 0);
   if (valid(start)) add(start);
   while (missing.size) {
@@ -163,8 +185,11 @@ export function coverPairs(sizes: number[], valid: (row: number[]) => boolean, s
     const free = sizes.flatMap((size, k) =>
       k === i || k === j ? [] : Array.from({ length: size }, (_, level) => [k, level] as const),
     );
-    const put = (row: number[], k: number, level: number) => row.map((x, at) => (at === k ? level : x));
-    const total = free.length ? sizes.reduce((n, size, k) => (k === i || k === j ? n : n * size), 1) : 1;
+    const put = (row: number[], k: number, level: number) =>
+      row.map((x, at) => (at === k ? level : x));
+    const total = free.length
+      ? sizes.reduce((n, size, k) => (k === i || k === j ? n : n * size), 1)
+      : 1;
     const near = function* () {
       yield pinned;
       for (const [k, level] of free) yield put(pinned, k, level);
@@ -197,7 +222,10 @@ export function coverPairs(sizes: number[], valid: (row: number[]) => boolean, s
       continue;
     }
     const gain = (r: number[]) => pairsOf(r).filter((k) => missing.has(k)).length;
-    for (const k of shuffle([...sizes.keys()].filter((k) => k !== i && k !== j), next))
+    for (const k of shuffle(
+      [...sizes.keys()].filter((k) => k !== i && k !== j),
+      next,
+    ))
       for (let level = 0; level < sizes[k]; level++) {
         const tried = put(row, k, level);
         if (gain(tried) > gain(row) && valid(tried)) row = tried;
@@ -208,21 +236,30 @@ export function coverPairs(sizes: number[], valid: (row: number[]) => boolean, s
   return { rows, impossible: impossible.filter((pair) => !made.has(key(...pair))) };
 }
 
-const positive = (x: unknown, max: number): x is number => Number.isSafeInteger(x) && Number(x) > 0 && Number(x) <= max;
-const object = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
+const positive = (x: unknown, max: number): x is number =>
+  Number.isSafeInteger(x) && Number(x) > 0 && Number(x) <= max;
+const object = (x: unknown): x is Record<string, unknown> =>
+  !!x && typeof x === "object" && !Array.isArray(x);
 
 export function makePlan(input: unknown, tasks: string[], models?: string[]): Plan {
   if (!object(input)) throw Error("An eval file must be a JSON object");
   const unknown = Object.keys(input).filter((k) => !KEYS.includes(k));
   if (unknown.length) throw Error("Unknown eval settings: " + unknown.join(", "));
-  if (input.version !== 1 || typeof input.name !== "string" || !/^[a-z][a-z0-9-]{0,63}$/.test(input.name))
+  if (
+    input.version !== 1 ||
+    typeof input.name !== "string" ||
+    !/^[a-z][a-z0-9-]{0,63}$/.test(input.name)
+  )
     throw Error("An eval needs version 1 and a lowercase name");
   const chosen = models?.length ? models : input.models;
   if (
     !Array.isArray(chosen) ||
     !chosen.length ||
     new Set(chosen).size !== chosen.length ||
-    chosen.some((m) => typeof m !== "string" || !MODEL.test(m) || (m.startsWith("ollama/") && /cloud/i.test(m)))
+    chosen.some(
+      (m) =>
+        typeof m !== "string" || !MODEL.test(m) || (m.startsWith("ollama/") && /cloud/i.test(m)),
+    )
   )
     throw Error("models must list scripted/NAME, ollama/TAG or hosted/ID");
   const base = (input.base ?? {}) as Profile;
@@ -238,27 +275,49 @@ export function makePlan(input: unknown, tasks: string[], models?: string[]): Pl
   if (!Number.isSafeInteger(input.seed ?? 42)) throw Error("Invalid seed");
   const seed = Number(input.seed ?? 42);
   if (input.setups) {
-    if (!object(input.setups) || coverage === "pairs") throw Error("setups is an object, and pairs needs a sweep");
+    if (!object(input.setups) || coverage === "pairs")
+      throw Error("setups is an object, and pairs needs a sweep");
     setups = Object.entries(input.setups).map(([name, change]) => {
-      if (!/^[a-z][a-z0-9-]{0,39}$/.test(name) || !object(change)) throw Error("Invalid setup " + name);
+      if (!/^[a-z][a-z0-9-]{0,39}$/.test(name) || !object(change))
+        throw Error("Invalid setup " + name);
       const { checks, keel, ...settings } = change;
-      if (checks !== undefined && !checkModes.includes(checks as CheckMode)) throw Error(`${name}: checks must be ${checkModes.join(", ")}`);
-      if (keel !== undefined && (typeof keel !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._/~^@-]*$/.test(keel))) throw Error(`${name}: keel must be a Git commit, tag or branch`);
+      if (checks !== undefined && !checkModes.includes(checks as CheckMode))
+        throw Error(`${name}: checks must be ${checkModes.join(", ")}`);
+      if (
+        keel !== undefined &&
+        (typeof keel !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._/~^@-]*$/.test(keel))
+      )
+        throw Error(`${name}: keel must be a Git commit, tag or branch`);
       const bad = Object.keys(settings).find((path) => !allowed(path));
       if (bad) throw Error(`${name}: ${bad} is not a registered setting`);
-      return { name, profile: build(base, Object.entries(settings)), ...(checks ? { checks: checks as CheckMode } : {}), ...(keel ? { keel: keel as string } : {}) };
+      return {
+        name,
+        profile: build(base, Object.entries(settings)),
+        ...(checks ? { checks: checks as CheckMode } : {}),
+        ...(keel ? { keel: keel as string } : {}),
+      };
     });
   } else {
     if (!object(input.sweep)) throw Error("Invalid sweep");
     for (const path of Object.keys(input.sweep).sort()) {
       const values = input.sweep[path];
-      if (!allowed(path) || !Array.isArray(values) || values.length < 2 || new Set(values.map(canonical)).size !== values.length)
+      if (
+        !allowed(path) ||
+        !Array.isArray(values) ||
+        values.length < 2 ||
+        new Set(values.map(canonical)).size !== values.length
+      )
         throw Error("Invalid axis " + path);
       axes.push({ path, values });
     }
     if (!axes.length || axes.length > 40) throw Error("Use 1 to 40 axes");
-    if (axes.some((a) => axes.some((b) => b.path.startsWith(a.path + ".")))) throw Error("Overlapping axes");
-    const make = (row: number[]) => build(base, axes.map((a, i) => [a.path, a.values[row[i]]]));
+    if (axes.some((a) => axes.some((b) => b.path.startsWith(a.path + "."))))
+      throw Error("Overlapping axes");
+    const make = (row: number[]) =>
+      build(
+        base,
+        axes.map((a, i) => [a.path, a.values[row[i]]]),
+      );
     let rows: number[][];
     if (coverage === "pairs") {
       const covered = coverPairs(
@@ -285,37 +344,54 @@ export function makePlan(input: unknown, tasks: string[], models?: string[]): Pl
           `${axes[i].path}=${JSON.stringify(axes[i].values[a])} with ${axes[j].path}=${JSON.stringify(axes[j].values[b])}`,
         );
     } else {
-      if (axes.reduce((n, a) => n * a.values.length, 1) > 256) throw Error("Over 256 setups. Use coverage pairs");
-      rows = axes.reduce<number[][]>((acc, a) => acc.flatMap((r) => a.values.map((_, i) => [...r, i])), [[]]);
+      if (axes.reduce((n, a) => n * a.values.length, 1) > 256)
+        throw Error("Over 256 setups. Use coverage pairs");
+      rows = axes.reduce<number[][]>(
+        (acc, a) => acc.flatMap((r) => a.values.map((_, i) => [...r, i])),
+        [[]],
+      );
     }
-    setups = rows.map((levels) => ({ name: "s" + levels.join("-"), levels, profile: make(levels) }));
+    setups = rows.map((levels) => ({
+      name: "s" + levels.join("-"),
+      levels,
+      profile: make(levels),
+    }));
   }
   if (!setups.length) throw Error("No setups");
   const seen = new Map<string, string>();
   for (const s of setups) {
     const key = canonical([effective(s.profile), s.checks ?? null, s.keel ?? null]);
-    if (coverage === "full" && seen.has(key)) throw Error(`${s.name} and ${seen.get(key)} are the same setup`);
+    if (coverage === "full" && seen.has(key))
+      throw Error(`${s.name} and ${seen.get(key)} are the same setup`);
     seen.set(key, s.name);
   }
 
   if (coverage === "full") {
     const chosen = setups.map((s) => resolveProfile(s.profile).features);
     if (new Set(chosen.map((f) => f.streaming)).size > 1)
-      throw Error("Setups that differ in streaming cannot be compared here, because replies are never streamed");
-    if (chosen.some((f) => !f.execution_budgets)) throw Error("Keep execution_budgets on, so every setup has the same limits");
+      throw Error(
+        "Setups that differ in streaming cannot be compared here, because replies are never streamed",
+      );
+    if (chosen.some((f) => !f.execution_budgets))
+      throw Error("Keep execution_budgets on, so every setup has the same limits");
   }
 
   const names = setups.map((s) => s.name);
   const compare = (input.compare ?? []) as [string, string][];
   if (
     !Array.isArray(compare) ||
-    compare.some((p) => !Array.isArray(p) || p.length !== 2 || p[0] === p[1] || p.some((n) => !names.includes(n)))
+    compare.some(
+      (p) =>
+        !Array.isArray(p) || p.length !== 2 || p[0] === p[1] || p.some((n) => !names.includes(n)),
+    )
   )
     throw Error("compare must list pairs of setup names: " + names.join(", "));
-  if (coverage === "pairs" && compare.length) throw Error("A pairs run finds breakage and cannot compare setups");
+  if (coverage === "pairs" && compare.length)
+    throw Error("A pairs run finds breakage and cannot compare setups");
   if (new Set(compare.map((p) => [...p].sort().join())).size !== compare.length)
     throw Error("compare lists the same pair twice");
-  const square = coverage === "full" && axes.length === 2 && axes.every((a) => a.values.length === 2);
+  const square =
+    coverage === "full" && axes.length === 2 && axes.every((a) => a.values.length === 2);
 
   const limits = input.limits as Limits;
   if (
@@ -333,13 +409,18 @@ export function makePlan(input: unknown, tasks: string[], models?: string[]): Pl
   if (!positive(contextWindow, 2_000_000) || !positive(maxReplyTokens, 200_000))
     throw Error("Invalid contextWindow or maxReplyTokens");
   const temperature = input.temperature;
-  if (temperature !== undefined && (typeof temperature !== "number" || !(temperature >= 0 && temperature <= 2)))
+  if (
+    temperature !== undefined &&
+    (typeof temperature !== "number" || !(temperature >= 0 && temperature <= 2))
+  )
     throw Error("Invalid temperature");
-  if (repetitions > 1 && temperature === 0) throw Error("Repeats at temperature 0 are near copies. Raise it or run once");
+  if (repetitions > 1 && temperature === 0)
+    throw Error("Repeats at temperature 0 are near copies. Raise it or run once");
 
   const prices = (input.prices ?? {}) as Record<string, Price>;
   const maxSpendUsd = Number(input.maxSpendUsd ?? 0);
-  if (!object(prices) || !Number.isFinite(maxSpendUsd) || maxSpendUsd < 0) throw Error("Invalid prices or maxSpendUsd");
+  if (!object(prices) || !Number.isFinite(maxSpendUsd) || maxSpendUsd < 0)
+    throw Error("Invalid prices or maxSpendUsd");
   for (const model of chosen.filter((m) => m.startsWith("hosted/"))) {
     const p = prices[model];
     if (!p || ![p.input, p.output].every((n) => Number.isFinite(n) && n > 0) || !maxSpendUsd)

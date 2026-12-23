@@ -23,11 +23,19 @@ const server = http.createServer(async (req, res) => {
   for await (const chunk of req) raw += chunk;
   requests.push(JSON.parse(raw));
   const next = script.shift() ?? { content: "script exhausted" };
-  res.end(JSON.stringify({ choices: [{ message: { role: "assistant", content: null, ...next }, finish_reason: "stop" }] }));
+  res.end(
+    JSON.stringify({
+      choices: [{ message: { role: "assistant", content: null, ...next }, finish_reason: "stop" }],
+    }),
+  );
 });
-const use = (name: string, args: unknown, id: string): Reply => ({ tool_calls: [{ id, type: "function", function: { name, arguments: JSON.stringify(args) } }] });
+const use = (name: string, args: unknown, id: string): Reply => ({
+  tool_calls: [{ id, type: "function", function: { name, arguments: JSON.stringify(args) } }],
+});
 let dir: string, root: string, store: Store;
-const start = process.cwd(), saved = { ...process.env }, quiet = console.error;
+const start = process.cwd(),
+  saved = { ...process.env },
+  quiet = console.error;
 const restore = () => {
   for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
   Object.assign(process.env, saved);
@@ -63,8 +71,14 @@ const put = (files: Record<string, string>) => {
 test("finds the usual test command", () => {
   const cases: [Record<string, string>, string | undefined][] = [
     [{ "readme.md": "" }, undefined],
-    [{ "package.json": '{"scripts":{"test":"echo \\"Error: no test specified\\" && exit 1"}}' }, undefined],
-    [{ "package.json": "not json", Makefile: "build:\n\ttrue\ntest: build\n\ttrue\n" }, "make test"],
+    [
+      { "package.json": '{"scripts":{"test":"echo \\"Error: no test specified\\" && exit 1"}}' },
+      undefined,
+    ],
+    [
+      { "package.json": "not json", Makefile: "build:\n\ttrue\ntest: build\n\ttrue\n" },
+      "make test",
+    ],
     [{ "package.json": '{"scripts":{"test":"vitest"}}' }, "npm test"],
     [{ "package.json": '{"scripts":{"test":"vitest"}}', "pnpm-lock.yaml": "" }, "pnpm test"],
     [{ "Cargo.toml": "" }, "cargo test"],
@@ -80,7 +94,11 @@ test("finds the usual test command", () => {
   put({ "tests/test_a.py": "" });
   assert.match(findTests(root)!.join(" "), /^python3 -m (pytest -q|unittest discover -s tests)$/);
   if (findTests(root)!.includes("unittest")) {
-    put({ "app.py": "x = 1", "tests/test_a.py": "import unittest, app\nclass T(unittest.TestCase):\n  def test_a(self): self.assertEqual(app.x, 1)\n" });
+    put({
+      "app.py": "x = 1",
+      "tests/test_a.py":
+        "import unittest, app\nclass T(unittest.TestCase):\n  def test_a(self): self.assertEqual(app.x, 1)\n",
+    });
     const [program, ...args] = findTests(root)!;
     execFileSync(program, args, { cwd: root, stdio: "ignore" });
   }
@@ -91,7 +109,11 @@ test("finds the usual test command", () => {
 
 test("looking for tests runs nothing from the project", () => {
   const trap = path.join(dir, "trap");
-  put({ "test_a.py": "", "pytest.py": `open(${JSON.stringify(trap)}, "w")`, "importlib.py": `open(${JSON.stringify(trap)}, "w")` });
+  put({
+    "test_a.py": "",
+    "pytest.py": `open(${JSON.stringify(trap)}, "w")`,
+    "importlib.py": `open(${JSON.stringify(trap)}, "w")`,
+  });
   findTests(root);
   put({ ".venv/bin/python": `#!/bin/sh\ntouch '${trap}'\n` });
   fs.chmodSync(".venv/bin/python", 0o755);
@@ -105,11 +127,24 @@ test("without limits the checks need a yes, and a declined command starts none",
   put({ "a.txt": "bad\n", "check.sh": "echo ran >> ../runs" });
   setUp(store, { test: ["bash", "check.sh"] });
   const file = store.file("profile.json");
-  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), model: "fake", connection: "openai" }));
+  fs.writeFileSync(
+    file,
+    JSON.stringify({
+      ...JSON.parse(fs.readFileSync(file, "utf8")),
+      model: "fake",
+      connection: "openai",
+    }),
+  );
   const config = loadConfig(store);
   const asked: string[] = [];
   let allow = false;
-  config.options.guard = new Guard(root, { sandbox: false }, process.env, dir, async (q) => (asked.push(q.detail), { allow }));
+  config.options.guard = new Guard(
+    root,
+    { sandbox: false },
+    process.env,
+    dir,
+    async (q) => (asked.push(q.detail), { allow }),
+  );
   const chat = new Chat(config, store, {});
   script = [use("bash", { command: "echo hi" }, "1"), { content: "ok" }];
   await chat.send("one");
@@ -128,9 +163,13 @@ test("without limits the checks need a yes, and a declined command starts none",
 test("search and Git output leave secret files out", async () => {
   const { workspace, GitTools } = await import("../features/workspace.ts");
   put({ "credentials.json": "TOPSECRET=1\n", "a.txt": "TOPSECRET used here\n" });
-  const git = (...a: string[]) => execFileSync("git", ["-c", "user.name=x", "-c", "user.email=x@x.invalid", ...a], { stdio: "ignore" });
+  const git = (...a: string[]) =>
+    execFileSync("git", ["-c", "user.name=x", "-c", "user.email=x@x.invalid", ...a], {
+      stdio: "ignore",
+    });
   git("init", "-q"), git("add", "."), git("commit", "-qm", "x");
-  const find = (secret?: typeof isSecretFile) => workspace("code_search", { query: "TOPSECRET" }, undefined, {}, secret);
+  const find = (secret?: typeof isSecretFile) =>
+    workspace("code_search", { query: "TOPSECRET" }, undefined, {}, secret);
   assert.match(await find(), /credentials/);
   assert.doesNotMatch(await find(isSecretFile), /credentials/);
   assert.match(await find(isSecretFile), /a\.txt/);
@@ -148,7 +187,10 @@ test("setup keeps your edits, updates the checks, and explains itself", () => {
   let p = setUp(store);
   assert.equal(p.testCommand, undefined);
   assert.match(summary(store, p), /none found/);
-  fs.writeFileSync(store.file("profile.json"), JSON.stringify({ ...p, effort: "high", features: { ...p.features, planning: true } }));
+  fs.writeFileSync(
+    store.file("profile.json"),
+    JSON.stringify({ ...p, effort: "high", features: { ...p.features, planning: true } }),
+  );
   put({ "package.json": '{"scripts":{"test":"x"}}', "AGENTS.md": "Be kind" });
   p = setUp(store);
   assert.equal(p.effort, "high");
@@ -160,7 +202,12 @@ test("setup keeps your edits, updates the checks, and explains itself", () => {
 });
 
 test("bad settings are refused instead of ignored", () => {
-  for (const bad of [{ permission: {} }, { permissions: { sandbx: false } }, { permissions: { network: "yes" } }, { permissions: { allow: "npm" } }]) {
+  for (const bad of [
+    { permission: {} },
+    { permissions: { sandbx: false } },
+    { permissions: { network: "yes" } },
+    { permissions: { allow: "npm" } },
+  ]) {
     fs.mkdirSync(store.folder, { recursive: true });
     fs.writeFileSync(store.file("settings.json"), JSON.stringify(bad));
     assert.throws(() => loadSettings(store), /setting|invalid/);
@@ -173,7 +220,11 @@ test("bad settings are refused instead of ignored", () => {
 
 for (const git of [true, false])
   test(`checks run after a change and not after a question ${git ? "in" : "outside"} Git`, async () => {
-    put({ "a.txt": "bad\n", "CLAUDE.md": "RULE ONE", "check.sh": "echo ran >> ../runs; grep -q good a.txt" });
+    put({
+      "a.txt": "bad\n",
+      "CLAUDE.md": "RULE ONE",
+      "check.sh": "echo ran >> ../runs; grep -q good a.txt",
+    });
     if (git) execFileSync("git", ["init", "-q"]);
     setUp(store, { test: ["bash", "check.sh"] });
     const profileFile = store.file("profile.json");
@@ -184,7 +235,8 @@ for (const git of [true, false])
     const snapshots = Snapshots.open(root, store.file("snapshots"));
     assert.equal(!!snapshots, git);
     const chat = new Chat(loadConfig(store), store, {}, undefined, snapshots);
-    const runs = () => (fs.existsSync("../runs") ? fs.readFileSync("../runs", "utf8").split("\n").length - 1 : 0);
+    const runs = () =>
+      fs.existsSync("../runs") ? fs.readFileSync("../runs", "utf8").split("\n").length - 1 : 0;
     script = [use("read", { path: "a.txt" }, "1"), { content: "It is bad." }];
     await chat.send("What is it?");
     assert.equal(runs(), 0);
@@ -206,7 +258,8 @@ test("AGENTS.md wins over CLAUDE.md, and a link falls back to the real file", as
   put({ "AGENTS.md": "A", "CLAUDE.md": "C", "sub/CLAUDE.md": "SUB" });
   const { guidance } = await import("../features/workspace.ts");
   const both = { files: ["AGENTS.md", "CLAUDE.md"] };
-  const found = async (at: string, o = {}) => (await guidance(at, undefined, o)).map((l) => JSON.parse(l).content);
+  const found = async (at: string, o = {}) =>
+    (await guidance(at, undefined, o)).map((l) => JSON.parse(l).content);
   assert.deepEqual(await found("sub", both), ["A", "SUB"]);
   assert.deepEqual(await found("sub"), ["A"]);
   fs.rmSync("AGENTS.md");
@@ -214,10 +267,18 @@ test("AGENTS.md wins over CLAUDE.md, and a link falls back to the real file", as
   assert.deepEqual(await found("", both), ["C"]);
 });
 
-const graph = (file = "check.sh") => JSON.stringify({
-  version: 1, entry: "tests", required: ["tests"], limits: { repairs: 1 },
-  nodes: { tests: { type: "command", argv: ["bash", file], on: { pass: "done", fail: "repair" } }, repair: { type: "repair", on: { changed: "tests" } }, done: { type: "success" } },
-});
+const graph = (file = "check.sh") =>
+  JSON.stringify({
+    version: 1,
+    entry: "tests",
+    required: ["tests"],
+    limits: { repairs: 1 },
+    nodes: {
+      tests: { type: "command", argv: ["bash", file], on: { pass: "done", fail: "repair" } },
+      repair: { type: "repair", on: { changed: "tests" } },
+      done: { type: "success" },
+    },
+  });
 test("setup uses a verification graph while its file exists", () => {
   put({ "package.json": '{"scripts":{"test":"x"}}', "checks.json": '{"not":"a graph"}' });
   assert.deepEqual(setUp(store).testCommand, ["npm", "test"]);
@@ -236,7 +297,10 @@ test("setup uses a verification graph while its file exists", () => {
   fs.rmSync("checks.json");
   assert.throws(() => loadConfig(store), /keel setup/);
   p = setUp(store);
-  assert.deepEqual([p.verificationGraph, p.testCommand, p.features!.verification_graph], [undefined, ["npm", "test"], undefined]);
+  assert.deepEqual(
+    [p.verificationGraph, p.testCommand, p.features!.verification_graph],
+    [undefined, ["npm", "test"], undefined],
+  );
   assert.throws(() => setUp(store, { graph: "missing.json" }));
   put({ "checks.json": graph() });
   fs.rmSync(store.file("profile.json"));
@@ -246,21 +310,43 @@ test("setup uses a verification graph while its file exists", () => {
 });
 
 test("a graph in a conversation skips questions, repairs, and remembers unchecked changes", async () => {
-  put({ "a.txt": "bad\n", "checks.json": graph(), "check.sh": 'echo "ran $MY_TOKEN" >> ../runs; grep -q good a.txt' });
+  put({
+    "a.txt": "bad\n",
+    "checks.json": graph(),
+    "check.sh": 'echo "ran $MY_TOKEN" >> ../runs; grep -q good a.txt',
+  });
   setUp(store, { graph: "checks.json" });
   const file = store.file("profile.json");
-  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), model: "fake", connection: "openai" }));
+  fs.writeFileSync(
+    file,
+    JSON.stringify({
+      ...JSON.parse(fs.readFileSync(file, "utf8")),
+      model: "fake",
+      connection: "openai",
+    }),
+  );
   const config = loadConfig(store);
-  config.options.guard = new Guard(root, { write: [".."] }, { ...process.env, MY_TOKEN: "leak" }, path.join(dir, "home"), async () => ({ allow: true }));
+  config.options.guard = new Guard(
+    root,
+    { write: [".."] },
+    { ...process.env, MY_TOKEN: "leak" },
+    path.join(dir, "home"),
+    async () => ({ allow: true }),
+  );
   const chat = new Chat(config, store, {});
-  const runs = () => (fs.existsSync("../runs") ? fs.readFileSync("../runs", "utf8") : "").split("\n").length - 1;
-  const write = (content: string, id: string) => use("bash", { command: `echo ${content} > a.txt` }, id);
+  const runs = () =>
+    (fs.existsSync("../runs") ? fs.readFileSync("../runs", "utf8") : "").split("\n").length - 1;
+  const write = (content: string, id: string) =>
+    use("bash", { command: `echo ${content} > a.txt` }, id);
   script = [{ content: "A file." }];
   await chat.send("What is this?");
   assert.equal(runs(), 0);
   script = [write("worse", "1"), { content: "Done." }, write("good", "2"), { content: "Fixed." }];
   let turn = await chat.send("Fix it");
-  assert.deepEqual([turn.termination, turn.output, turn.graph?.repairs, runs()], ["model_finished", "Fixed.", 1, 2]);
+  assert.deepEqual(
+    [turn.termination, turn.output, turn.graph?.repairs, runs()],
+    ["model_finished", "Fixed.", 1, 2],
+  );
   assert.doesNotMatch(fs.readFileSync("../runs", "utf8"), /leak/);
   script = [write("bad", "3"), { content: "Done." }, { content: "Still done." }];
   turn = await chat.send("Change it");
@@ -271,12 +357,18 @@ test("a graph in a conversation skips questions, repairs, and remembers unchecke
   assert.equal((await chat.send("Why?")).termination, "model_finished");
   assert.equal(runs(), before);
   assert.ok(chat.conversation.unverified);
-  assert.deepEqual(new Chat(config, store, {}, store.load(chat.saved.id)).conversation.unverified, chat.conversation.unverified);
+  assert.deepEqual(
+    new Chat(config, store, {}, store.load(chat.saved.id)).conversation.unverified,
+    chat.conversation.unverified,
+  );
   script = [write("good", "4"), { content: "Good now." }];
   assert.equal((await chat.send("Fix it")).termination, "model_finished");
   assert.equal(chat.conversation.unverified, undefined);
   assert.equal(store.loadUnverified(chat.saved.id), undefined);
-  assert.doesNotMatch(fs.readFileSync(path.join(store.folder, "sessions", chat.saved.id + ".json"), "utf8"), /baseline/);
+  assert.doesNotMatch(
+    fs.readFileSync(path.join(store.folder, "sessions", chat.saved.id + ".json"), "utf8"),
+    /baseline/,
+  );
 });
 
 test("a graph that only watches can't stop a message", async () => {
@@ -298,7 +390,9 @@ test("a graph that only watches can't stop a message", async () => {
 
 test("a file that is not valid JSON is named, with what the parser said", () => {
   put({ "bad.json": "{oops", "good.json": '{"model":"fake"}' });
-  const named = (file: string) => (e: Error) => e.message.includes(file + " is not valid JSON: ") && /JSON at position 1|Expected property name/.test(e.message);
+  const named = (file: string) => (e: Error) =>
+    e.message.includes(file + " is not valid JSON: ") &&
+    /JSON at position 1|Expected property name/.test(e.message);
   const bad = path.join(root, "bad.json");
   assert.throws(() => configure(["--config", "bad.json"], {}), named("bad.json")); // agent.ts --config
   assert.throws(() => configure(["--graph", "bad.json"], {}), named(bad)); // agent.ts --graph

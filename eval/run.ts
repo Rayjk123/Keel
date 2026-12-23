@@ -41,11 +41,15 @@ const { values: args } = parseArgs({
   },
 });
 const live = args.model;
-if (live !== undefined && (!["qwen", "devstral", "gpt-oss"].includes(live) || args.tier !== "E1" || !args.task))
+if (
+  live !== undefined &&
+  (!["qwen", "devstral", "gpt-oss"].includes(live) || args.tier !== "E1" || !args.task)
+)
   throw Error("Live evaluation requires --tier E1 --task NAME --model qwen|devstral|gpt-oss");
 function positive(raw: string, max: number) {
   const n = Number(raw);
-  if (!Number.isSafeInteger(n) || n < 1 || n > max) throw Error("Expected a count from 1 to " + max);
+  if (!Number.isSafeInteger(n) || n < 1 || n > max)
+    throw Error("Expected a count from 1 to " + max);
   return n;
 }
 const variants = positive(args.variants ?? (live ? "1" : "5"), 5);
@@ -55,10 +59,14 @@ const cases = (
     ? codingCases(variants)
     : [
         ...mechanics(),
-        ...Array.from({ length: variants }, (_, i) => behaviors.flatMap((n) => behavioral(i + 1, n))).flat(),
+        ...Array.from({ length: variants }, (_, i) =>
+          behaviors.flatMap((n) => behavioral(i + 1, n)),
+        ).flat(),
       ]
 ).filter(
-  (c) => (args.tier === undefined || args.tier === c.tier) && (args.task === undefined || args.task === c.name),
+  (c) =>
+    (args.tier === undefined || args.tier === c.tier) &&
+    (args.task === undefined || args.task === c.name),
 );
 if (!cases.length) throw Error("No matching cases");
 const plan = Array.from({ length: repeats }, (_, i) =>
@@ -82,7 +90,10 @@ for (const key of [
 const profile = live ? join(root, "profiles", live + ".json") : undefined;
 const { features, options } = configure(profile ? ["--config", profile] : []);
 const flags = parseFeatures(features);
-if (live && (!flags.native_tools || process.env.BASE_URL !== "http://127.0.0.1:11434/v1" || options.verify))
+if (
+  live &&
+  (!flags.native_tools || process.env.BASE_URL !== "http://127.0.0.1:11434/v1" || options.verify)
+)
   throw Error("Requires a local native Ollama profile");
 if (!live)
   Object.assign(process.env, {
@@ -213,7 +224,11 @@ async function trial(c: Case, round: number): Promise<Row> {
         guard(c, calls);
         for (const t of calls)
           if (t.name === "read") {
-            const { path, offset, limit } = t.args as { path: string; offset?: unknown; limit?: unknown };
+            const { path, offset, limit } = t.args as {
+              path: string;
+              offset?: unknown;
+              limit?: unknown;
+            };
             reads.push(path);
             ranges.push({ offset, limit });
           }

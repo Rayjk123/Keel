@@ -13,33 +13,39 @@ for (const [name, answer] of [
   ["control", "COPPER-8472"],
   ["retry", "Recovered."],
 ]) {
-  test(name + " replays identical outputs, usage and event order without network access", async (t) => {
-    const env = { ...process.env };
-    const tmp = mkdtempSync(join(tmpdir(), "keel-replay-"));
-    t.after(() => {
-      process.env = env;
-      rmSync(tmp, { recursive: true, force: true });
-    });
-    delete process.env.USAGE_FILE;
-    Object.assign(process.env, { TRACE: "metrics", BASE_URL: "http://localhost:11434/v1" });
-    const network = t.mock.method(globalThis, "fetch", async () => {
-      throw Error("unexpected network");
-    });
-    const replay = "fixtures/" + name + ".json";
-    const data = readFixture(replay);
-    async function once(n: number) {
-      const dir = join(tmp, String(n));
-      process.env.TRACE_DIR = dir;
-      const result = await execute(nativeAdapter(data.model), data.task, 12, ALL, { replay });
-      assert.equal(result.output, answer);
-      assert.equal(result.termination, "model_finished");
-      const [trace] = await load(dir);
-      assert.ok(trace.complete);
-      return { result, events: trace.events.map((e: { name: string; step: number }) => [e.name, e.step]) };
-    }
-    assert.deepEqual(await once(1), await once(2));
-    assert.equal(network.mock.callCount(), 0);
-  });
+  test(
+    name + " replays identical outputs, usage and event order without network access",
+    async (t) => {
+      const env = { ...process.env };
+      const tmp = mkdtempSync(join(tmpdir(), "keel-replay-"));
+      t.after(() => {
+        process.env = env;
+        rmSync(tmp, { recursive: true, force: true });
+      });
+      delete process.env.USAGE_FILE;
+      Object.assign(process.env, { TRACE: "metrics", BASE_URL: "http://localhost:11434/v1" });
+      const network = t.mock.method(globalThis, "fetch", async () => {
+        throw Error("unexpected network");
+      });
+      const replay = "fixtures/" + name + ".json";
+      const data = readFixture(replay);
+      async function once(n: number) {
+        const dir = join(tmp, String(n));
+        process.env.TRACE_DIR = dir;
+        const result = await execute(nativeAdapter(data.model), data.task, 12, ALL, { replay });
+        assert.equal(result.output, answer);
+        assert.equal(result.termination, "model_finished");
+        const [trace] = await load(dir);
+        assert.ok(trace.complete);
+        return {
+          result,
+          events: trace.events.map((e: { name: string; step: number }) => [e.name, e.step]),
+        };
+      }
+      assert.deepEqual(await once(1), await once(2));
+      assert.equal(network.mock.callCount(), 0);
+    },
+  );
 }
 for (const mutation of ["truncate", "extra", "reorder", "changed args"]) {
   test("replay refuses " + mutation, async (t) => {

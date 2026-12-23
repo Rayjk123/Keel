@@ -4,12 +4,19 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { runBash, textAdapter } from "../text-mode.ts";
 
-type WireMessage = { role: string; content: string; reasoning?: string; reasoning_details?: unknown };
+type WireMessage = {
+  role: string;
+  content: string;
+  reasoning?: string;
+  reasoning_details?: unknown;
+};
 type Wire = { model: string; messages: WireMessage[]; reasoning_effort?: string };
 
 const DONE = "COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT";
 
-type Reply = string | { content: string; finish_reason: string; reasoning?: string; reasoning_details?: unknown };
+type Reply =
+  | string
+  | { content: string; finish_reason: string; reasoning?: string; reasoning_details?: unknown };
 
 let script: Reply[] = [];
 let requests: Wire[] = [];
@@ -21,9 +28,14 @@ const server = http.createServer(async (req, res) => {
   requests.push(JSON.parse(raw));
   connections.push(req.headers.connection);
   const next = script.shift() ?? "script exhausted";
-  const { content, finish_reason, ...extra } = typeof next === "string" ? { content: next, finish_reason: "stop" } : next;
+  const { content, finish_reason, ...extra } =
+    typeof next === "string" ? { content: next, finish_reason: "stop" } : next;
   res.writeHead(200, { "Content-Type": "application/json" });
-  res.end(JSON.stringify({ choices: [{ message: { role: "assistant", content, ...extra }, finish_reason }] }));
+  res.end(
+    JSON.stringify({
+      choices: [{ message: { role: "assistant", content, ...extra }, finish_reason }],
+    }),
+  );
 });
 
 let keel: typeof import("../agent.ts");
@@ -103,7 +115,12 @@ describe("bad replies", () => {
   });
 
   test("a cut-off reply is not run, and the model is told it was cut off", async () => {
-    const result = await run([{ content: reply("rm -rf /"), finish_reason: "length" }, "none", "none again", submit("ok")]);
+    const result = await run([
+      { content: reply("rm -rf /"), finish_reason: "length" },
+      "none",
+      "none again",
+      submit("ok"),
+    ]);
     assert.equal(result, "ok");
     assert.match(requests[1].messages.at(-1)!.content, /output token limit and was cut off/);
     assert.ok(requests[1].messages.every((m) => !m.content.includes("rm -rf")));
@@ -134,8 +151,16 @@ describe("history", () => {
 });
 
 describe("reasoning", () => {
-  const details = [{ type: "reasoning.text", text: "Think.", signature: "sig" }, { type: "reasoning.encrypted", data: "AAEC" }];
-  const thinking = (content: string, reasoning: string) => ({ content, finish_reason: "stop", reasoning, reasoning_details: details });
+  const details = [
+    { type: "reasoning.text", text: "Think.", signature: "sig" },
+    { type: "reasoning.encrypted", data: "AAEC" },
+  ];
+  const thinking = (content: string, reasoning: string) => ({
+    content,
+    finish_reason: "stop",
+    reasoning,
+    reasoning_details: details,
+  });
 
   test("is replayed unchanged on the assistant message with the command", async () => {
     await run([thinking(reply("echo hi"), "Think."), submit("ok")]);
@@ -146,24 +171,34 @@ describe("reasoning", () => {
   });
 
   test("a bash block in the reasoning is not run", async () => {
-    await run([thinking("No block.", reply("echo from-reasoning")), thinking(reply("echo from-reply"), reply("echo nope")), submit("ok")]);
+    await run([
+      thinking("No block.", reply("echo from-reasoning")),
+      thinking(reply("echo from-reply"), reply("echo nope")),
+      submit("ok"),
+    ]);
     assert.match(lastWire(1).content, /^No bash command found/);
     assert.equal(lastWire(2).content, "exit=0\nfrom-reply\n");
   });
 
   test("is dropped with a reply that has no command", async () => {
     await run([thinking("No block here.", "lost"), submit("ok")]);
-    assert.ok(requests[1].messages.every((m) => !("reasoning" in m) && !("reasoning_details" in m)));
+    assert.ok(
+      requests[1].messages.every((m) => !("reasoning" in m) && !("reasoning_details" in m)),
+    );
   });
 
   test("a cut-off reply's reasoning is not replayed", async () => {
     await run([{ ...thinking(reply("echo hi"), "lost"), finish_reason: "length" }, submit("ok")]);
-    assert.ok(requests[1].messages.every((m) => !("reasoning" in m) && !("reasoning_details" in m)));
+    assert.ok(
+      requests[1].messages.every((m) => !("reasoning" in m) && !("reasoning_details" in m)),
+    );
   });
 
   test("a reply without reasoning sends no reasoning fields", async () => {
     await run([reply("echo hi"), submit("ok")]);
-    assert.ok(requests[1].messages.every((m) => !("reasoning" in m) && !("reasoning_details" in m)));
+    assert.ok(
+      requests[1].messages.every((m) => !("reasoning" in m) && !("reasoning_details" in m)),
+    );
   });
 });
 

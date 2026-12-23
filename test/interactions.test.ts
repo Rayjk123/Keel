@@ -16,7 +16,11 @@ test("all feature configurations finish a deterministic exchange in the selected
   t.after(() => {
     process.env = before;
   });
-  Object.assign(process.env, { TRACE: "off", MODEL: "mock", BASE_URL: "http://localhost:11434/v1" });
+  Object.assign(process.env, {
+    TRACE: "off",
+    MODEL: "mock",
+    BASE_URL: "http://localhost:11434/v1",
+  });
   delete process.env.USAGE_FILE;
   delete process.env.CONTEXT_WINDOW;
   let online = 0;
@@ -36,7 +40,11 @@ test("all feature configurations finish a deterministic exchange in the selected
   const tool = { kind: "tool", ...call, output: "ok" };
   for (const native of [true, false]) {
     const first = native
-      ? { tool_calls: [{ id: "t", function: { name: call.name, arguments: JSON.stringify(call.args) } }] }
+      ? {
+          tool_calls: [
+            { id: "t", function: { name: call.name, arguments: JSON.stringify(call.args) } },
+          ],
+        }
       : { content: "```bash\nfixture-only\n```" };
     const finish = native
       ? [model({ content: "done" }), model({ content: "done" })]
@@ -46,13 +54,20 @@ test("all feature configurations finish a deterministic exchange in the selected
         ];
     writeFileSync(
       join(root, String(native)),
-      JSON.stringify({ version: 1, task: "task", model: "mock", entries: [model(first), tool, ...finish] }),
+      JSON.stringify({
+        version: 1,
+        task: "task",
+        model: "mock",
+        entries: [model(first), tool, ...finish],
+      }),
     );
   }
   const names = Object.keys(FEATURES);
   assert.equal(names.length, 12);
   for (let mask = 0; mask < 2 ** names.length; mask++) {
-    const flags = Object.fromEntries(names.map((name, i) => [name, !!(mask & (1 << i))])) as Features;
+    const flags = Object.fromEntries(
+      names.map((name, i) => [name, !!(mask & (1 << i))]),
+    ) as Features;
     const r = await execute(adapterFor(flags, "mock"), "task", 4, flags, {
       limits: { requests: 4, tools: 2, tokens: 1000 },
       replay: join(root, String(flags.native_tools)),

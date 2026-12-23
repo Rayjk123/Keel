@@ -5,13 +5,29 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
-import { ALL, FEATURES, describeFeatures, parseFeatures, type Features } from "../features/index.ts";
+import {
+  ALL,
+  FEATURES,
+  describeFeatures,
+  parseFeatures,
+  type Features,
+} from "../features/index.ts";
 import { adapterFor, nativeAdapter, nativeLoop } from "../features/native-tools.ts";
 import { textAdapter, textLoop } from "../text-mode.ts";
 
-type WireMessage = { role: string; content: string | null; reasoning?: string; tool_call_id?: string };
+type WireMessage = {
+  role: string;
+  content: string | null;
+  reasoning?: string;
+  tool_call_id?: string;
+};
 type Wire = { messages: WireMessage[]; stream?: boolean; stream_options?: unknown };
-type Reply = { content?: string | null; tool_calls?: unknown[]; finish_reason?: string; reasoning?: string };
+type Reply = {
+  content?: string | null;
+  tool_calls?: unknown[];
+  finish_reason?: string;
+  reasoning?: string;
+};
 
 let script: Reply[] = [];
 let requests: Wire[] = [];
@@ -22,7 +38,11 @@ const server = http.createServer(async (req, res) => {
   requests.push(JSON.parse(raw));
   const { finish_reason = "stop", ...message } = script.shift() ?? { content: "script exhausted" };
   res.writeHead(200, { "Content-Type": "application/json" });
-  res.end(JSON.stringify({ choices: [{ message: { role: "assistant", content: null, ...message }, finish_reason }] }));
+  res.end(
+    JSON.stringify({
+      choices: [{ message: { role: "assistant", content: null, ...message }, finish_reason }],
+    }),
+  );
 });
 
 let keel: typeof import("../agent.ts");
@@ -41,7 +61,10 @@ before(async () => {
 
 after(() => server.close());
 
-const without = (...off: (keyof Features)[]): Features => ({ ...ALL, ...Object.fromEntries(off.map((n) => [n, false])) });
+const without = (...off: (keyof Features)[]): Features => ({
+  ...ALL,
+  ...Object.fromEntries(off.map((n) => [n, false])),
+});
 const say = (content: string, extra: Partial<Reply> = {}): Reply => ({ content, ...extra });
 
 function run(replies: Reply[], features: Features, native = true) {
@@ -59,7 +82,10 @@ describe("parseFeatures", () => {
 
   test("switches single features off and on", () => {
     assert.deepEqual(parseFeatures("-streaming"), without("streaming"));
-    assert.deepEqual(parseFeatures("-streaming, -reasoning_replay"), without("streaming", "reasoning_replay"));
+    assert.deepEqual(
+      parseFeatures("-streaming, -reasoning_replay"),
+      without("streaming", "reasoning_replay"),
+    );
     assert.deepEqual(parseFeatures("-streaming,+streaming"), ALL);
   });
 
@@ -71,12 +97,18 @@ describe("parseFeatures", () => {
   });
 
   test("rejects a feature it doesn't know and lists the ones it does", () => {
-    assert.throws(() => parseFeatures("-streamng"), /unknown feature "streamng".*native_tools, streaming/);
+    assert.throws(
+      () => parseFeatures("-streamng"),
+      /unknown feature "streamng".*native_tools, streaming/,
+    );
   });
 
   test("describes what is off", () => {
     assert.equal(describeFeatures(ALL), "features: all on");
-    assert.equal(describeFeatures(without("streaming", "cut_off_retry")), "features: all on except streaming, cut_off_retry");
+    assert.equal(
+      describeFeatures(without("streaming", "cut_off_retry")),
+      "features: all on except streaming, cut_off_retry",
+    );
   });
 
   test("every feature has a description", () => {
@@ -86,29 +118,53 @@ describe("parseFeatures", () => {
 
 describe("parseArgs", () => {
   test("takes every word as the task when there are no options", () => {
-    assert.deepEqual(keel.parseArgs(["fix", "the", "tests"], ""), { task: "fix the tests", features: ALL });
+    assert.deepEqual(keel.parseArgs(["fix", "the", "tests"], ""), {
+      task: "fix the tests",
+      features: ALL,
+    });
   });
 
   test("turns off the features named in --disable-features, with a space or an equals sign", () => {
     const off = without("streaming", "cut_off_retry");
-    assert.deepEqual(keel.parseArgs(["--disable-features", "streaming,cut_off_retry", "fix it"], ""), { task: "fix it", features: off });
-    assert.deepEqual(keel.parseArgs(["--disable-features=streaming", "--disable-features=cut_off_retry", "fix it"], ""), { task: "fix it", features: off });
+    assert.deepEqual(
+      keel.parseArgs(["--disable-features", "streaming,cut_off_retry", "fix it"], ""),
+      { task: "fix it", features: off },
+    );
+    assert.deepEqual(
+      keel.parseArgs(
+        ["--disable-features=streaming", "--disable-features=cut_off_retry", "fix it"],
+        "",
+      ),
+      { task: "fix it", features: off },
+    );
   });
 
   test("applies on top of FEATURES", () => {
-    assert.deepEqual(keel.parseArgs(["--disable-features", "streaming", "x"], "-reasoning_replay").features, without("reasoning_replay", "streaming"));
+    assert.deepEqual(
+      keel.parseArgs(["--disable-features", "streaming", "x"], "-reasoning_replay").features,
+      without("reasoning_replay", "streaming"),
+    );
   });
 
   test("stops reading options at the task, or at --", () => {
-    assert.equal(keel.parseArgs(["fix", "--disable-features", "streaming"], "").task, "fix --disable-features streaming");
+    assert.equal(
+      keel.parseArgs(["fix", "--disable-features", "streaming"], "").task,
+      "fix --disable-features streaming",
+    );
     assert.equal(keel.parseArgs(["--", "--weird task"], "").task, "--weird task");
   });
 
   test("rejects unknown options, unknown features, a missing list and signed names", () => {
     assert.throws(() => keel.parseArgs(["--fast", "x"], ""), /unknown option --fast/);
-    assert.throws(() => keel.parseArgs(["--disable-features", "streamng", "x"], ""), /unknown feature "streamng"/);
+    assert.throws(
+      () => keel.parseArgs(["--disable-features", "streamng", "x"], ""),
+      /unknown feature "streamng"/,
+    );
     assert.throws(() => keel.parseArgs(["--disable-features"], ""), /needs a list/);
-    assert.throws(() => keel.parseArgs(["--disable-features", "+streaming", "x"], ""), /plain names/);
+    assert.throws(
+      () => keel.parseArgs(["--disable-features", "+streaming", "x"], ""),
+      /plain names/,
+    );
   });
 });
 
@@ -138,7 +194,10 @@ describe("reasoning_replay", () => {
 
   test("sends reasoning back when on", async () => {
     await run(replies(), ALL);
-    assert.equal(requests[1].messages.find((m) => m.role === "assistant")?.reasoning, "secret plan");
+    assert.equal(
+      requests[1].messages.find((m) => m.role === "assistant")?.reasoning,
+      "secret plan",
+    );
   });
 
   test("drops reasoning from the history when off", async () => {
@@ -151,13 +210,19 @@ describe("reasoning_replay", () => {
 
 describe("cut_off_retry", () => {
   test("tells the model it was cut off when on", async () => {
-    const result = await run([say("half a summ", { finish_reason: "length" }), say("done"), say("done")], ALL);
+    const result = await run(
+      [say("half a summ", { finish_reason: "length" }), say("done"), say("done")],
+      ALL,
+    );
     assert.equal(result, "done");
     assert.match(requests[1].messages.at(-1)!.content!, /cut off/);
   });
 
   test("takes a cut-off reply as a normal one when off", async () => {
-    const result = await run([say("half a summ", { finish_reason: "length" }), say("done")], without("cut_off_retry"));
+    const result = await run(
+      [say("half a summ", { finish_reason: "length" }), say("done")],
+      without("cut_off_retry"),
+    );
     assert.equal(result, "done");
     assert.doesNotMatch(requests[1].messages.at(-1)!.content!, /cut off/);
   });

@@ -23,7 +23,9 @@ const evidence = (output: string): Evidence => ({
 test("the offline suite has distinct IDs and covers each behavior with five variants", () => {
   const cases = [
     ...mechanics(),
-    ...Array.from({ length: 5 }, (_, i) => behaviors.flatMap((name) => behavioral(i + 1, name))).flat(),
+    ...Array.from({ length: 5 }, (_, i) =>
+      behaviors.flatMap((name) => behavioral(i + 1, name)),
+    ).flat(),
   ];
   assert.equal(cases.length, 75);
   assert.equal(new Set(cases.map(id)).size, 75);
@@ -72,7 +74,12 @@ test("restore evidence must refer to the same observation in order", () => {
 });
 test("the live guard refuses out-of-scope calls before the batch", () => {
   const c = behavioral(1, "selection")[0];
-  const call = (name: string, path: string) => ({ type: "tool_call" as const, id: "a", name, args: { path } });
+  const call = (name: string, path: string) => ({
+    type: "tool_call" as const,
+    id: "a",
+    name,
+    args: { path },
+  });
   const read = call("read", "case-1.txt");
   guard(c, [read]);
   for (const bad of [
@@ -128,7 +135,10 @@ test("offline CLI ignores provider overrides, counterbalances pairs, retains fai
   );
   assert.equal(run("eval/report.ts", dir).status, 0);
   assert.notEqual(run(...args).status, 0);
-  assert.notEqual(run("eval/run.ts", "--model", "unknown", "--task", "discovery", "--tier", "E1").status, 0);
+  assert.notEqual(
+    run("eval/run.ts", "--model", "unknown", "--task", "discovery", "--tier", "E1").status,
+    0,
+  );
   assert.notEqual(run("eval/run.ts", "--task", "unknown").status, 0);
   rows[0].failed = ["answer mismatch"];
   writeFileSync(

@@ -25,10 +25,18 @@ export type Work = {
   files?: Record<string, string>; // every file that passed, with a hash of what was in it
 };
 // The files in the current folder, as the checks see them.
-export const filesNow = (graph: Graph, signal?: AbortSignal) => snapshot((f) => graph.ignore.some((g) => glob(f, g)), new Map(), signal);
+export const filesNow = (graph: Graph, signal?: AbortSignal) =>
+  snapshot((f) => graph.ignore.some((g) => glob(f, g)), new Map(), signal);
 export const PLEASE_RETRY = 75;
 // Ends that come from the connection, the plan or a check that could not run.
-const BLOCKED = ["rate_limit", "connection_error", "model_error", "provider_timeout", "verification_error", "cancelled"];
+const BLOCKED = [
+  "rate_limit",
+  "connection_error",
+  "model_error",
+  "provider_timeout",
+  "verification_error",
+  "cancelled",
+];
 
 const PROMPT = (folder: string) => `${chatPrompt(folder)}
 
@@ -39,10 +47,24 @@ Read the code around the change first, including what else calls it. If the proj
 If the task is already done, or is wrong about how the project works, change nothing and say so.`;
 
 // Works in the current folder.
-export async function work(file: string, task: string, signal?: AbortSignal, permissions: Permissions = {}): Promise<Work> {
+export async function work(
+  file: string,
+  task: string,
+  signal?: AbortSignal,
+  permissions: Permissions = {},
+): Promise<Work> {
   const root = realpathSync(process.cwd());
   // Settings meant for another run must not change this one.
-  for (const k of ["MODEL", "EFFORT", "FEATURES", "MAX_STEPS", "CONTEXT_WINDOW", "USAGE_FILE", "TRACEPARENT"]) delete process.env[k];
+  for (const k of [
+    "MODEL",
+    "EFFORT",
+    "FEATURES",
+    "MAX_STEPS",
+    "CONTEXT_WINDOW",
+    "USAGE_FILE",
+    "TRACEPARENT",
+  ])
+    delete process.env[k];
   process.env.TRACE = process.env.TRACE_DIR ? "full" : "off";
   const { features, steps, options } = configure(["--config", file]);
   const on = parseFeatures(features);
@@ -50,15 +72,23 @@ export async function work(file: string, task: string, signal?: AbortSignal, per
   if (!model) throw Error("the profile needs a model");
   if (!on.native_tools) throw Error("the profile needs native_tools switched on");
   const control = options.coding?.verification_graph?.control ?? "harness";
-  if (!options.verificationGraph || !on.verification_graph || !["harness", "hybrid"].includes(control))
-    throw Error("the profile needs a verification graph that Keel enforces, because nobody checks the work before it is handed over");
+  if (
+    !options.verificationGraph ||
+    !on.verification_graph ||
+    !["harness", "hybrid"].includes(control)
+  )
+    throw Error(
+      "the profile needs a verification graph that Keel enforces, because nobody checks the work before it is handed over",
+    );
   on.cancellation = true;
   const temp = realpathSync(mkdtempSync(path.join(tmpdir(), "keel-work-")));
   const scratch = path.join(temp, "scratch");
   mkdirSync(scratch);
   let guard: TrackingGuard | undefined;
   try {
-    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !KEEL_ENV.includes(k)));
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter(([k]) => !KEEL_ENV.includes(k)),
+    );
     guard = new TrackingGuard(root, permissions, env, scratch);
     guard.groups = path.join(temp, "groups"); // Its commands can only write in scratch.
     const r = await execute(nativeAdapter(model), task, steps, on, {
@@ -78,12 +108,23 @@ export async function work(file: string, task: string, signal?: AbortSignal, per
     const files = done && passed ? await filesNow(options.verificationGraph, signal) : undefined;
     const moved = !!files && revisionOf(files) !== r.graph!.revision;
     return {
-      state: files && !moved ? "finished" : BLOCKED.includes(r.termination) ? "blocked" : "unfinished",
-      reason: !done ? r.output : moved ? "files changed after the checks passed" : passed ? "" : "it changed nothing",
+      state:
+        files && !moved ? "finished" : BLOCKED.includes(r.termination) ? "blocked" : "unfinished",
+      reason: !done
+        ? r.output
+        : moved
+          ? "files changed after the checks passed"
+          : passed
+            ? ""
+            : "it changed nothing",
       answer: done ? r.output : "",
       path: r.graph?.path ?? [],
       repairs: r.graph?.repairs ?? 0,
-      usage: { requests: r.usage.steps, input: r.usage.input_tokens, output: r.usage.output_tokens },
+      usage: {
+        requests: r.usage.steps,
+        input: r.usage.input_tokens,
+        output: r.usage.output_tokens,
+      },
       reviews: r.graph?.reviews,
       files: files && Object.fromEntries(files),
     };
@@ -95,11 +136,15 @@ export async function work(file: string, task: string, signal?: AbortSignal, per
 
 async function main() {
   const [file, out] = process.argv.slice(2);
-  if (!file) throw Error("usage: node scripts/work.ts PROFILE.json [RESULT.json], with {\"task\": \"...\"} as input");
+  if (!file)
+    throw Error(
+      'usage: node scripts/work.ts PROFILE.json [RESULT.json], with {"task": "..."} as input',
+    );
   const { task } = JSON.parse(readFileSync(0, "utf8")) as { task?: unknown };
   if (typeof task !== "string" || !task.trim()) throw Error('expected {"task": "..."} as input');
   const stop = new AbortController();
-  for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(s, () => stop.abort(new Halt("cancelled")));
+  for (const s of ["SIGINT", "SIGTERM", "SIGHUP"])
+    process.on(s, () => stop.abort(new Halt("cancelled")));
   const done = await work(path.resolve(file), task, stop.signal);
   if (out) writeFileSync(out, JSON.stringify(done));
   if (done.reason) console.error(done.reason);

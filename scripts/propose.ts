@@ -12,7 +12,8 @@ const host = "http://127.0.0.1:11434";
 const tag = (await (await fetch(host + "/api/tags")).json()).models.find(
   (x: { name: string }) => x.name === model,
 );
-if (!tag?.digest || tag.remote_model || tag.remote_host) throw Error("Local installed model required");
+if (!tag?.digest || tag.remote_model || tag.remote_host)
+  throw Error("Local installed model required");
 const task = readFileSync(file, "utf8");
 const out = resolve(path);
 mkdirSync(out, { mode: 0o700 });
@@ -38,7 +39,8 @@ adapter.fromWire = (r) => {
   const m = parse(r);
   for (const c of toolCallsOf(m.parts)) {
     const path = (c.args as { path?: unknown })?.path;
-    if (!["read", "write", "edit"].includes(c.name) || path !== "candidate.ts") throw new Halt("guard_blocked");
+    if (!["read", "write", "edit"].includes(c.name) || path !== "candidate.ts")
+      throw new Halt("guard_blocked");
   }
   return m;
 };
@@ -59,7 +61,13 @@ const r = await execute(
 writeFileSync(
   "result.json",
   JSON.stringify(
-    { model, digest: tag.digest, termination: r.termination, usage: r.usage, resources: r.resources },
+    {
+      model,
+      digest: tag.digest,
+      termination: r.termination,
+      usage: r.usage,
+      resources: r.resources,
+    },
     null,
     2,
   ),

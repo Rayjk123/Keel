@@ -12,17 +12,34 @@ export function command(
   timeout: number,
   signal?: AbortSignal,
   input?: string,
-  extra: { env?: NodeJS.ProcessEnv; cwd?: string; onData?: () => void; onOutput?: (bytes: Buffer) => void; grace?: number } = {},
+  extra: {
+    env?: NodeJS.ProcessEnv;
+    cwd?: string;
+    onData?: () => void;
+    onOutput?: (bytes: Buffer) => void;
+    grace?: number;
+  } = {},
 ): Promise<Output> {
   signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
     const group = process.platform !== "win32";
     let child: ChildProcessWithoutNullStreams;
     try {
-      child = spawn(argv[0], argv.slice(1), { stdio: ["pipe", "pipe", "pipe"], detached: group, env: extra.env, cwd: extra.cwd });
+      child = spawn(argv[0], argv.slice(1), {
+        stdio: ["pipe", "pipe", "pipe"],
+        detached: group,
+        env: extra.env,
+        cwd: extra.cwd,
+      });
     } catch (e) {
       // Node throws for some of these, such as a path that runs through a file, instead of sending an error event.
-      return resolve({ stdout: "", stderr: "", status: null, signal: null, error: e as NodeJS.ErrnoException });
+      return resolve({
+        stdout: "",
+        stderr: "",
+        status: null,
+        signal: null,
+        error: e as NodeJS.ErrnoException,
+      });
     }
     child.stdin.on("error", () => {}); // Commands are allowed to exit without reading stdin.
     child.stdin.end(input);

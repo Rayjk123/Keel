@@ -31,7 +31,14 @@ type Entry =
       halt?: string;
       fault?: "disconnect" | "broken_stream" | "malformed" | "timeout";
     }
-  | { kind: "tool"; name: string; args: unknown; output: string; error?: boolean; submitted?: boolean };
+  | {
+      kind: "tool";
+      name: string;
+      args: unknown;
+      output: string;
+      error?: boolean;
+      submitted?: boolean;
+    };
 
 type Fixture = {
   version: 1;
@@ -130,8 +137,7 @@ export class Tape {
   response(purpose: string): Response {
     const e = this.next();
     if (e.kind === "fault") {
-      if (e.halt)
-        throw Object.assign(new Halt(e.halt), { usage: e.reply?.usage });
+      if (e.halt) throw Object.assign(new Halt(e.halt), { usage: e.reply?.usage });
       if (e.reply) return Response.json(e.reply, { headers: { "retry-after": "0" } });
       if (e.fault === "disconnect") throw new TypeError("injected disconnect");
       if (e.fault === "timeout") throw new DOMException("injected timeout", "TimeoutError");

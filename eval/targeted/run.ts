@@ -1,5 +1,13 @@
 // Command line for the targeted evals: check the tasks, plan a run, run it, and write one report.
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
@@ -27,7 +35,11 @@ const OLLAMA = "http://127.0.0.1:11434";
 const HERE = new URL("./", import.meta.url).pathname;
 const text = (b64: string) => Buffer.from(b64, "base64").toString("utf8");
 
-export async function inBatches<T, R>(items: T[], size: number, work: (item: T, i: number) => Promise<R>) {
+export async function inBatches<T, R>(
+  items: T[],
+  size: number,
+  work: (item: T, i: number) => Promise<R>,
+) {
   const out: R[] = Array(items.length);
   let next = 0;
   const lanes = await Promise.allSettled(
@@ -54,7 +66,10 @@ export async function checkTasks(tasks: Task[], workers: number) {
   );
   const found = await inBatches(cases, workers, async ({ task, side }) => {
     const visible = side !== "wrong answer" && Object.keys(task.checks).length > 0;
-    const files = { ...task.files, ...(side === "solution" ? task.solution : side === "wrong answer" ? task.wrong : {}) };
+    const files = {
+      ...task.files,
+      ...(side === "solution" ? task.solution : side === "wrong answer" ? task.wrong : {}),
+    };
     const g = await grade(task, files);
     if (g.broken) return `${task.id}: the grader broke on the ${side}: ${g.broken}`;
     if (g.passed !== (side === "solution"))
@@ -76,7 +91,11 @@ function events(trace: Record<string, string>) {
     .map((l) => JSON.parse(l) as { name: string; data: Record<string, unknown> });
 }
 
-export function report(plan: Plan, rows: Result[], extra: { lost?: Result[]; spent?: number } = {}) {
+export function report(
+  plan: Plan,
+  rows: Result[],
+  extra: { lost?: Result[]; spent?: number } = {},
+) {
   const lost = extra.lost ?? [];
   const pct = (x: number) => `${x > 0 ? "+" : ""}${Math.round(x * 100)}`;
   const models = [...new Set(plan.schedule.map((s) => s.model))];
@@ -112,7 +131,10 @@ export function report(plan: Plan, rows: Result[], extra: { lost?: Result[]; spe
     "|---|---|---:|---:|---|---|",
   );
   const tally = (xs: string[]) =>
-    [...new Set(xs)].sort().map((x) => `${x} ${xs.filter((y) => y === x).length}`).join(", ") || "none";
+    [...new Set(xs)]
+      .sort()
+      .map((x) => `${x} ${xs.filter((y) => y === x).length}`)
+      .join(", ") || "none";
   for (const model of models)
     for (const setup of plan.setups) {
       const group = rows.filter((r) => r.valid && r.model === model && r.setup === setup.name);
@@ -134,7 +156,8 @@ export function report(plan: Plan, rows: Result[], extra: { lost?: Result[]; spe
     for (const model of models)
       for (const setup of plan.setups.filter((s) => s.checks)) {
         const group = rows.filter((r) => r.valid && r.model === model && r.setup === setup.name);
-        const count = (test: (r: Result) => unknown) => `${group.filter(test).length}/${group.length}`;
+        const count = (test: (r: Result) => unknown) =>
+          `${group.filter(test).length}/${group.length}`;
         const finished = (r: Result) => r.termination === "model_finished";
         const stopped = (r: Result) => r.termination.startsWith("verification_");
         md.push(
@@ -143,9 +166,28 @@ export function report(plan: Plan, rows: Result[], extra: { lost?: Result[]; spe
       }
   }
   if (plan.axes.length)
-    md.push("", "Setup names give the position of each value, in this order:", "", ...plan.axes.map((a) => `- ${a.path}: ${a.values.map((v) => JSON.stringify(v)).join(", ")}`));
-  if (plan.impossible.length) md.push("", "Pairs with no working setup, after changing up to two other settings:", "", ...plan.impossible.map((x) => "- " + x));
-  md.push("", "## Tasks", "", "A task is useful for a model when it passes some runs and fails others.", "", "| Task | " + models.join(" | ") + " |", "|---|" + models.map(() => "---:|").join(""));
+    md.push(
+      "",
+      "Setup names give the position of each value, in this order:",
+      "",
+      ...plan.axes.map((a) => `- ${a.path}: ${a.values.map((v) => JSON.stringify(v)).join(", ")}`),
+    );
+  if (plan.impossible.length)
+    md.push(
+      "",
+      "Pairs with no working setup, after changing up to two other settings:",
+      "",
+      ...plan.impossible.map((x) => "- " + x),
+    );
+  md.push(
+    "",
+    "## Tasks",
+    "",
+    "A task is useful for a model when it passes some runs and fails others.",
+    "",
+    "| Task | " + models.join(" | ") + " |",
+    "|---|" + models.map(() => "---:|").join(""),
+  );
   for (const task of tasks)
     md.push(
       `| ${task} | ` +
@@ -160,22 +202,37 @@ export function report(plan: Plan, rows: Result[], extra: { lost?: Result[]; spe
   const bad = rows.filter((r) => !r.passed);
   if (bad.length) {
     md.push("", "## Runs that did not pass", "");
-    for (const r of bad.slice(0, 200)) md.push(`- ${r.n} · ${r.model} · ${r.setup} · ${r.task} · ${r.failed.join(", ")}`);
+    for (const r of bad.slice(0, 200))
+      md.push(`- ${r.n} · ${r.model} · ${r.setup} · ${r.task} · ${r.failed.join(", ")}`);
   }
   if (lost.length) {
     md.push("", "## Lost attempts", "");
-    for (const r of lost) md.push(`- ${r.n} · ${r.model} · ${r.setup} · ${r.task} · ${r.failed.join(", ")}`);
+    for (const r of lost)
+      md.push(`- ${r.n} · ${r.model} · ${r.setup} · ${r.task} · ${r.failed.join(", ")}`);
   }
-  if (extra.spent) md.push("", `Spent, counting unanswered requests at their full reserved cost: $${extra.spent.toFixed(4)}`);
+  if (extra.spent)
+    md.push(
+      "",
+      `Spent, counting unanswered requests at their full reserved cost: $${extra.spent.toFixed(4)}`,
+    );
   return md.join("\n") + "\n";
 }
 
 export function wellFormed(r: Result) {
-  const numbers = [r.requests, r.tools, r.commands, r.spent, r.ms, ...(r.tokens === null ? [] : [r.tokens])];
+  const numbers = [
+    r.requests,
+    r.tools,
+    r.commands,
+    r.spent,
+    r.ms,
+    ...(r.tokens === null ? [] : [r.tokens]),
+  ];
   return (
     typeof r.valid === "boolean" &&
     r.passed === (r.valid && Array.isArray(r.failed) && !r.failed.length) &&
-    [r.failed, r.rejected, r.extra].every((list) => Array.isArray(list) && list.every((x) => typeof x === "string")) &&
+    [r.failed, r.rejected, r.extra].every(
+      (list) => Array.isArray(list) && list.every((x) => typeof x === "string"),
+    ) &&
     typeof r.termination === "string" &&
     typeof r.classification === "string" &&
     numbers.every((n) => Number.isFinite(n) && n >= 0)
@@ -193,7 +250,11 @@ export function lock(path: string) {
     } catch (e) {
       alive = (e as NodeJS.ErrnoException).code !== "ESRCH";
     }
-    throw Error(alive ? "This run is already going in another process" : `The last run crashed. Delete ${path}, then pass --resume`);
+    throw Error(
+      alive
+        ? "This run is already going in another process"
+        : `The last run crashed. Delete ${path}, then pass --resume`,
+    );
   }
   return () => rmSync(path, { force: true });
 }
@@ -215,17 +276,23 @@ function readEval(o: Pick<RunOptions, "file" | "before" | "after">) {
   const input = JSON.parse(readFileSync(o.file, "utf8"));
   for (const side of ["before", "after"] as const) {
     if (!o[side]) continue;
-    if (!input.setups?.[side]) throw Error(`--${side} needs an eval file with a setup called ${side}`);
+    if (!input.setups?.[side])
+      throw Error(`--${side} needs an eval file with a setup called ${side}`);
     input.setups[side].keel = o[side];
   }
   return input;
 }
 export async function run(o: RunOptions) {
   const input = readEval(o);
-  for (const s of Object.values(input.setups ?? {}) as { keel?: unknown }[]) if (typeof s.keel === "string") s.keel = await commitOf(s.keel);
+  for (const s of Object.values(input.setups ?? {}) as { keel?: unknown }[])
+    if (typeof s.keel === "string") s.keel = await commitOf(s.keel);
   const { tasks: choice, ...rest } = input;
   const tasks = selectTasks(choice, !!o.held);
-  const plan = makePlan(rest, tasks.map((t) => t.id), o.models);
+  const plan = makePlan(
+    rest,
+    tasks.map((t) => t.id),
+    o.models,
+  );
   const bare = plan.setups.some((s) => s.checks) ? withoutChecks(tasks) : [];
   if (bare.length) throw Error("These tasks have no visible checks: " + bare.join(", "));
   const models = [...new Set(plan.schedule.map((s) => s.model))];
@@ -234,9 +301,11 @@ export async function run(o: RunOptions) {
   if ((local.length || paid.length) && !o.live) throw Error("Pass --live to call real models");
   if (paid.length && !o.hosted) throw Error("Pass --hosted to spend money on " + paid.join(", "));
   const endpoint = process.env.EVAL_BASE_URL;
-  if (paid.length && !endpoint) throw Error("Set EVAL_BASE_URL to an OpenAI-style endpoint for hosted models");
+  if (paid.length && !endpoint)
+    throw Error("Set EVAL_BASE_URL to an OpenAI-style endpoint for hosted models");
   const address = endpoint ? new URL(endpoint) : undefined;
-  if (address && (address.username || address.password || address.search)) throw Error("Put the key in EVAL_API_KEY, not in EVAL_BASE_URL");
+  if (address && (address.username || address.password || address.search))
+    throw Error("Put the key in EVAL_API_KEY, not in EVAL_BASE_URL");
   const digests = local.length ? await ollamaDigests(local, OLLAMA) : {};
   const image = await buildImage();
   const contract = digest({
@@ -247,7 +316,9 @@ export async function run(o: RunOptions) {
     image,
     endpoint: paid.length ? endpoint : undefined,
     keel: sourceDigest(),
-    runner: ["run", "plan", "tasks", "sandbox", "models", "verdict", "checks", "../design"].map((f) => readFileSync(join(HERE, f + ".ts"), "utf8")),
+    runner: ["run", "plan", "tasks", "sandbox", "models", "verdict", "checks", "../design"].map(
+      (f) => readFileSync(join(HERE, f + ".ts"), "utf8"),
+    ),
   });
   const out = resolve(o.out);
   const fresh = !existsSync(out);
@@ -263,7 +334,15 @@ export async function run(o: RunOptions) {
     const spend = join(out, "spend.json");
     if (fresh) {
       writeFileSync(spend, JSON.stringify({ usd: 0 }) + "\n", { flush: true });
-      const facts = { contract, digests, image, endpoint: paid.length ? endpoint : undefined, input, plan, started: new Date().toISOString() };
+      const facts = {
+        contract,
+        digests,
+        image,
+        endpoint: paid.length ? endpoint : undefined,
+        input,
+        plan,
+        started: new Date().toISOString(),
+      };
       writeFileSync(protocol, JSON.stringify(facts, null, 2) + "\n", { flush: true });
     } else if (JSON.parse(readFileSync(protocol, "utf8")).contract !== contract)
       throw Error("The eval, tasks, models, runner or Keel changed since this run started");
@@ -280,31 +359,50 @@ async function go(o: RunOptions, plan: Plan, tasks: Task[], out: string, endpoin
     const saved = existsSync(path) ? readFileSync(path, "utf8") : "";
     const whole = saved.slice(0, saved.lastIndexOf("\n") + 1);
     if (whole.length < saved.length) writeFileSync(path, whole, { flush: true });
-    const rows = whole.split("\n").filter(Boolean).map((l) => JSON.parse(l) as Result);
+    const rows = whole
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as Result);
     for (const r of rows) {
       if (!wellFormed(r)) throw Error("The saved results have a damaged row");
       const s = Number.isSafeInteger(r.n) ? plan.schedule[r.n] : undefined;
-      if (!s || s.model !== r.model || s.task !== r.task || s.round !== r.round || s.setup !== r.setup || r.valid !== (path === ledger))
+      if (
+        !s ||
+        s.model !== r.model ||
+        s.task !== r.task ||
+        s.round !== r.round ||
+        s.setup !== r.setup ||
+        r.valid !== (path === ledger)
+      )
         throw Error("The saved results do not match the schedule");
     }
     return rows;
   };
   const rows = load(ledger);
   const lostRows = load(lostFile);
-  if (new Set(rows.map((r) => r.n)).size !== rows.length) throw Error("The saved results list a run twice");
+  if (new Set(rows.map((r) => r.n)).size !== rows.length)
+    throw Error("The saved results list a run twice");
   const spendFile = join(out, "spend.json");
   const saveSpend = (usd: number) => {
     writeFileSync(spendFile + ".new", JSON.stringify({ usd }) + "\n", { flush: true });
     renameSync(spendFile + ".new", spendFile);
   };
-  const spending = new Spending(plan.maxSpendUsd, JSON.parse(readFileSync(spendFile, "utf8")).usd, saveSpend);
+  const spending = new Spending(
+    plan.maxSpendUsd,
+    JSON.parse(readFileSync(spendFile, "utf8")).usd,
+    saveSpend,
+  );
   const keels = new Map<string | undefined, Awaited<ReturnType<typeof stage>>>();
   for (const { keel } of plan.setups) if (!keels.has(keel)) keels.set(keel, await stage(keel));
   const byName = new Map(tasks.map((t) => [t.id, t]));
   const setups = new Map(plan.setups.map((s) => [s.name, s]));
   const finished = new Set(rows.map((r) => r.n));
-  const todo = plan.schedule.map((trial, n) => ({ ...trial, n })).filter(({ n }) => !finished.has(n));
-  const workers = plan.schedule.some((s) => !s.model.startsWith("scripted/")) ? 1 : (o.workers ?? 4);
+  const todo = plan.schedule
+    .map((trial, n) => ({ ...trial, n }))
+    .filter(({ n }) => !finished.has(n));
+  const workers = plan.schedule.some((s) => !s.model.startsWith("scripted/"))
+    ? 1
+    : (o.workers ?? 4);
   let lost = 0;
   let stopped: string | undefined;
   try {
@@ -320,7 +418,10 @@ async function go(o: RunOptions, plan: Plan, tasks: Task[], out: string, endpoin
           ? scripted(model, task)
           : provider === "ollama"
             ? live(OLLAMA + "/v1", undefined, plan)
-            : live(endpoint!, process.env.EVAL_API_KEY, plan, { price: plan.prices[trial.model], spending });
+            : live(endpoint!, process.env.EVAL_API_KEY, plan, {
+                price: plan.prices[trial.model],
+                spending,
+              });
       const setup = setups.get(trial.setup)!;
       const started = performance.now();
       const { result, log, error } = await runAgent(
@@ -330,7 +431,9 @@ async function go(o: RunOptions, plan: Plan, tasks: Task[], out: string, endpoin
           prompt: task.prompt,
           files: task.files,
           mayChange: task.mayChange,
-          profile: setup.checks ? withChecks(setup.profile, task.checks, setup.checks) : setup.profile,
+          profile: setup.checks
+            ? withChecks(setup.profile, task.checks, setup.checks)
+            : setup.profile,
           limits: plan.limits,
           model,
           provider,
@@ -346,10 +449,18 @@ async function go(o: RunOptions, plan: Plan, tasks: Task[], out: string, endpoin
       const graded = result ? await grade(task, result.files) : undefined;
       const seen = result ? events(result.trace) : [];
       const outage = exchanges.filter((e) => e.fault === "provider" || e.fault === "cap").at(-1);
-      const starved = ["request_limit", "step_limit", "time_limit"].includes(result?.termination ?? "");
+      const starved = ["request_limit", "step_limit", "time_limit"].includes(
+        result?.termination ?? "",
+      );
       const last = exchanges.at(-1);
       const lostTo =
-        result?.termination === "model_finished" ? undefined : starved ? outage : last === outage ? last : undefined;
+        result?.termination === "model_finished"
+          ? undefined
+          : starved
+            ? outage
+            : last === outage
+              ? last
+              : undefined;
       const fault = lostTo?.fault ?? (last?.fault === "model" ? "model" : undefined);
       const classification =
         !result || graded?.broken
@@ -364,7 +475,13 @@ async function go(o: RunOptions, plan: Plan, tasks: Task[], out: string, endpoin
         ...(error ? [error] : []),
         ...(graded?.broken ? ["the grader broke: " + graded.broken] : []),
         ...(graded && !graded.passed && !graded.broken ? ["hidden checks"] : []),
-        ...(lostTo ? [lostTo.fault === "cap" ? "spending cap" : `provider error ${lostTo.status || "with no reply"}`] : []),
+        ...(lostTo
+          ? [
+              lostTo.fault === "cap"
+                ? "spending cap"
+                : `provider error ${lostTo.status || "with no reply"}`,
+            ]
+          : []),
         ...(result?.lost ?? []).map((p) => "could not collect " + p),
         ...damaged.filter((p) => !result?.lost.includes(p)).map((p) => "changed " + p),
         ...(result && result.termination !== "model_finished" ? [result.termination] : []),
@@ -385,7 +502,9 @@ async function go(o: RunOptions, plan: Plan, tasks: Task[], out: string, endpoin
         classification,
         requests: exchanges.length,
         tools: Object.values(result?.resources ?? {}).reduce((n, r) => n + r.tools, 0),
-        commands: seen.filter((e) => e.name === "tool.started" && e.data.tool === "bash").length - submitted,
+        commands:
+          seen.filter((e) => e.name === "tool.started" && e.data.tool === "bash").length -
+          submitted,
         rejected: seen.filter((e) => e.name === "reply.rejected").map((e) => String(e.data.reason)),
         extra: [...extra, ...(result?.skipped ?? [])],
         tokens: result && !missing ? result.usage.input_tokens + result.usage.output_tokens : null,
@@ -393,28 +512,44 @@ async function go(o: RunOptions, plan: Plan, tasks: Task[], out: string, endpoin
         ...(setup.checks
           ? {
               right: !!graded?.passed && !damaged.length && !result?.lost.length,
-              checks: { first: verified?.first as string, result: verified?.result as string, repairs: Number(verified?.repairs ?? 0) },
+              checks: {
+                first: verified?.first as string,
+                result: verified?.result as string,
+                repairs: Number(verified?.repairs ?? 0),
+              },
             }
           : {}),
         ms,
       };
       let dir = join(out, "runs", String(trial.n));
-      for (let again = 1; existsSync(dir); again++) dir = join(out, "runs", `${trial.n}-retry-${again}`);
+      for (let again = 1; existsSync(dir); again++)
+        dir = join(out, "runs", `${trial.n}-retry-${again}`);
       mkdirSync(dir, { recursive: true, mode: 0o700 });
-      writeFileSync(join(dir, "exchanges.jsonl"), exchanges.map((e) => JSON.stringify(e) + "\n").join(""));
+      writeFileSync(
+        join(dir, "exchanges.jsonl"),
+        exchanges.map((e) => JSON.stringify(e) + "\n").join(""),
+      );
       writeFileSync(join(dir, "keel.txt"), log + (result ? result.output + "\n" : ""));
-      writeFileSync(join(dir, "check.txt"), (graded?.broken ?? graded?.detail ?? "not graded") + "\n");
-      for (const [folder, files] of [["files", result?.files], ["trace", result?.trace]] as const)
+      writeFileSync(
+        join(dir, "check.txt"),
+        (graded?.broken ?? graded?.detail ?? "not graded") + "\n",
+      );
+      for (const [folder, files] of [
+        ["files", result?.files],
+        ["trace", result?.trace],
+      ] as const)
         for (const [name, body] of Object.entries(files ?? {})) {
           const to = resolve(dir, folder, name);
-          if (!to.startsWith(join(dir, folder) + "/")) throw Error("Unsafe path from the container");
+          if (!to.startsWith(join(dir, folder) + "/"))
+            throw Error("Unsafe path from the container");
           mkdirSync(dirname(to), { recursive: true });
           writeFileSync(to, Buffer.from(body, "base64"));
         }
       (valid ? rows : lostRows).push(row);
       appendFileSync(valid ? ledger : lostFile, JSON.stringify(row) + "\n", { flush: true });
       lost = valid ? 0 : lost + 1;
-      if (exchanges.some((e) => e.fault === "cap")) stopped = "the next request could pass the spending cap";
+      if (exchanges.some((e) => e.fault === "cap"))
+        stopped = "the next request could pass the spending cap";
       else if (lost >= 3) stopped = "three runs in a row were lost";
     });
   } finally {
@@ -444,32 +579,51 @@ async function main() {
     },
   });
   const workers = values.workers === undefined ? undefined : Number(values.workers);
-  if (workers !== undefined && !(Number.isInteger(workers) && workers > 0 && workers <= 16)) throw Error("Invalid workers");
+  if (workers !== undefined && !(Number.isInteger(workers) && workers > 0 && workers <= 16))
+    throw Error("Invalid workers");
   if (values["check-tasks"]) {
     await buildImage();
     const tasks = (positionals.length ? positionals : taskNames()).map((id) => loadTask(id));
     const problems = await checkTasks(tasks, workers ?? 4);
-    console.log(problems.length ? problems.join("\n") : `${tasks.length} tasks: starting files fail, solutions pass, wrong answers fail`);
+    console.log(
+      problems.length
+        ? problems.join("\n")
+        : `${tasks.length} tasks: starting files fail, solutions pass, wrong answers fail`,
+    );
     if (problems.length) process.exitCode = 1;
     return;
   }
   const [file, out, ...extra] = positionals;
-  if (!file || extra.length || (!out && !values.plan)) throw Error("Use EVAL.json NEW_OUTPUT_FOLDER, or EVAL.json --plan");
+  if (!file || extra.length || (!out && !values.plan))
+    throw Error("Use EVAL.json NEW_OUTPUT_FOLDER, or EVAL.json --plan");
   if (values.plan) {
     const { tasks, ...rest } = readEval({ file, before: values.before, after: values.after });
-    const plan = makePlan(rest, selectTasks(tasks, !!values.held).map((t) => t.id), values.model);
+    const plan = makePlan(
+      rest,
+      selectTasks(tasks, !!values.held).map((t) => t.id),
+      values.model,
+    );
     console.log(`${plan.setups.length} setups, ${plan.schedule.length} runs`);
     for (const s of plan.setups) console.log(s.name, JSON.stringify(s.profile));
-    if (plan.impossible.length) console.log("No working setup has these pairs:\n" + plan.impossible.join("\n"));
+    if (plan.impossible.length)
+      console.log("No working setup has these pairs:\n" + plan.impossible.join("\n"));
     return;
   }
   const controller = new AbortController();
   process.once("SIGINT", () => controller.abort());
   process.once("SIGTERM", () => controller.abort());
-  const done = await run({ ...values, file, out, models: values.model, workers, signal: controller.signal });
+  const done = await run({
+    ...values,
+    file,
+    out,
+    models: values.model,
+    workers,
+    signal: controller.signal,
+  });
   console.log(done.md);
   const incomplete = done.rows.length < done.plan.schedule.length;
-  if (done.stopped) console.error("Stopped: " + done.stopped + ". Fix the cause, then pass --resume");
+  if (done.stopped)
+    console.error("Stopped: " + done.stopped + ". Fix the cause, then pass --resume");
   const solving = done.rows.filter((r) => r.model === "scripted/solve");
   if (incomplete || solving.some((r) => !r.passed)) process.exitCode = 1;
 }

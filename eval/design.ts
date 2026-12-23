@@ -48,7 +48,8 @@ export function set(target: Record<string, unknown>, path: string, value: unknow
   const parts = path.split(".");
   for (const key of parts.slice(0, -1)) {
     const obj = (target[key] ??= {});
-    if (typeof obj !== "object" || Array.isArray(obj)) throw Error("Cannot vary a subfield of " + key);
+    if (typeof obj !== "object" || Array.isArray(obj))
+      throw Error("Cannot vary a subfield of " + key);
     target = obj as Record<string, unknown>;
   }
   if (value === null) delete target[parts.at(-1)!];
@@ -59,7 +60,9 @@ export function design(input: unknown, cases?: ReadonlyMap<string, unknown>) {
   if (
     !d ||
     typeof d !== "object" ||
-    Object.keys(d).some((k) => !["base", "models", "tasks", "repetitions", "seed", "sweep"].includes(k))
+    Object.keys(d).some(
+      (k) => !["base", "models", "tasks", "repetitions", "seed", "sweep"].includes(k),
+    )
   )
     throw Error("Invalid experiment");
   if (
@@ -67,7 +70,10 @@ export function design(input: unknown, cases?: ReadonlyMap<string, unknown>) {
     !d.models.length ||
     !unique(d.models) ||
     d.models.some(
-      (m) => typeof m !== "string" || !/^(scripted|ollama\/[A-Za-z0-9._:/-]+)$/.test(m) || /cloud/i.test(m),
+      (m) =>
+        typeof m !== "string" ||
+        !/^(scripted|ollama\/[A-Za-z0-9._:/-]+)$/.test(m) ||
+        /cloud/i.test(m),
     )
   )
     throw Error("Invalid models");
@@ -109,7 +115,8 @@ export function design(input: unknown, cases?: ReadonlyMap<string, unknown>) {
     )
   )
     throw Error("Unsafe experiment base");
-  if (!d.sweep || Array.isArray(d.sweep) || typeof d.sweep !== "object") throw Error("Invalid sweep");
+  if (!d.sweep || Array.isArray(d.sweep) || typeof d.sweep !== "object")
+    throw Error("Invalid sweep");
   const axes = Object.keys(d.sweep).sort();
   let size = d.tasks.length * d.repetitions * d.models.length;
   if (axes.length > 10 || (!axes.length && !cases)) throw Error("Use 1–10 axes");
@@ -147,7 +154,10 @@ export function design(input: unknown, cases?: ReadonlyMap<string, unknown>) {
         throw Error("Lab requires native tools, budgets and no command execution");
       return { levels, profile: p };
     });
-  if (d.sweep.systemPrompt?.includes("shared") && d.sweep.systemPrompt.some((p) => p === "default" || p === null))
+  if (
+    d.sweep.systemPrompt?.includes("shared") &&
+    d.sweep.systemPrompt.some((p) => p === "default" || p === null)
+  )
     throw Error("default and shared are the same prompt with native tools");
   if (!unique(conditions.map((x) => x.profile))) throw Error("Duplicate conditions");
   let seed = d.seed;
@@ -168,7 +178,9 @@ export function design(input: unknown, cases?: ReadonlyMap<string, unknown>) {
 export function analysis(rows: Row[], plan: ReturnType<typeof design>) {
   const id = (r: Pick<Row, "model" | "task" | "round" | "levels">) =>
     JSON.stringify([r.model, r.task, r.round, r.levels]);
-  const expected = new Set(plan.schedule.map((x) => id({ ...x, levels: plan.conditions[x.index].levels })));
+  const expected = new Set(
+    plan.schedule.map((x) => id({ ...x, levels: plan.conditions[x.index].levels })),
+  );
   for (const r of rows)
     if (
       !expected.delete(id(r)) ||
@@ -200,8 +212,13 @@ export function analysis(rows: Row[], plan: ReturnType<typeof design>) {
         for (let j = i + 1; j < axes.length; j++) {
           const groups = [0, 1, 2, 3].map(() => [] as number[]);
           for (const r of selected)
-            if (r.levels[i] < 2 && r.levels[j] < 2) groups[r.levels[i] * 2 + r.levels[j]].push(+r.passed);
-          interactions.push({ axes: [axes[i], axes[j]], levels: [0, 1], difference: interaction(groups) });
+            if (r.levels[i] < 2 && r.levels[j] < 2)
+              groups[r.levels[i] * 2 + r.levels[j]].push(+r.passed);
+          interactions.push({
+            axes: [axes[i], axes[j]],
+            levels: [0, 1],
+            difference: interaction(groups),
+          });
         }
       results.push({ model, task, cells, interactions });
     }

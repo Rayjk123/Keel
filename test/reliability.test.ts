@@ -1,6 +1,14 @@
 import { after, afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync, existsSync, rmSync, mkdtempSync, readdirSync, statSync } from "node:fs";
+import {
+  readFileSync,
+  writeFileSync,
+  existsSync,
+  rmSync,
+  mkdtempSync,
+  readdirSync,
+  statSync,
+} from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -15,7 +23,12 @@ const tmp = mkdtempSync(join(tmpdir(), "keel-tests-"));
 const old = globalThis.fetch,
   env = { ...process.env };
 const reply = (content = "done", calls: unknown[] = [], finish = "stop") => ({
-  choices: [{ message: { content, tool_calls: calls, reasoning: "omitted-reasoning" }, finish_reason: finish }],
+  choices: [
+    {
+      message: { content, tool_calls: calls, reasoning: "omitted-reasoning" },
+      finish_reason: finish,
+    },
+  ],
   usage: { prompt_tokens: 10, completion_tokens: 3 },
 });
 const call = (command: string) => ({
@@ -122,7 +135,10 @@ test("replay never sends HTTP requests, executes recorded shell commands or laun
   writeFileSync(record, JSON.stringify(data));
   assert.equal((await run({ replay: record })).termination, "replay_mismatch");
   assert.equal((await run({ replay: fixture([]) })).termination, "replay_mismatch");
-  assert.equal((await run({ replay: fixture([answer, answer, answer]) })).termination, "replay_mismatch");
+  assert.equal(
+    (await run({ replay: fixture([answer, answer, answer]) })).termination,
+    "replay_mismatch",
+  );
 });
 
 test("CLI replay is offline, uses the fixture task and stops on unexpected actions", () => {
@@ -185,17 +201,29 @@ test("same command with changed results is progress, unchanged cycles stop", asy
   const repeated = fixture(actions(["a", "b", "a", "b"]));
   assert.equal((await run({ replay: repeated, loopRepeats: 2 })).termination, "loop_detected");
   assert.equal(
-    (await run({ replay: repeated, loopRepeats: 2, staleSteps: 2 }, 10, { ...ALL, loop_detection: false }))
-      .termination,
+    (
+      await run({ replay: repeated, loopRepeats: 2, staleSteps: 2 }, 10, {
+        ...ALL,
+        loop_detection: false,
+      })
+    ).termination,
     "no_progress",
   );
   assert.equal(
-    (await run({ replay: repeated }, 4, { ...ALL, loop_detection: false, progress_detection: false }))
-      .termination,
+    (
+      await run({ replay: repeated }, 4, {
+        ...ALL,
+        loop_detection: false,
+        progress_detection: false,
+      })
+    ).termination,
     "step_limit",
   );
   const changing = fixture([...actions(["a", "b", "c", "d"]), answer, answer]);
-  assert.equal((await run({ replay: changing, loopRepeats: 2, staleSteps: 1 })).termination, "model_finished");
+  assert.equal(
+    (await run({ replay: changing, loopRepeats: 2, staleSteps: 1 })).termination,
+    "model_finished",
+  );
 });
 
 test("request, tool, token and cost budgets prevent additional work", async () => {
@@ -203,7 +231,10 @@ test("request, tool, token and cost budgets prevent additional work", async () =
   assert.equal((await run({ limits: { requests: 1 } })).termination, "request_limit");
   serve(bash("true"), bash("true"));
   assert.equal((await run({ limits: { tools: 1 } })).termination, "tool_limit");
-  for (const limits of [{ tokens: 13 }, { costUsd: 0.00001, inputUsdPerMillion: 1, outputUsdPerMillion: 1 }]) {
+  for (const limits of [
+    { tokens: 13 },
+    { costUsd: 0.00001, inputUsdPerMillion: 1, outputUsdPerMillion: 1 },
+  ]) {
     serve(bash("touch " + join(tmp, "forbidden")));
     const result = await run({ limits });
     assert.equal(result.termination, limits.tokens ? "token_limit" : "cost_limit");
@@ -250,7 +281,10 @@ test("verification runs only after completion and is recorded separately", async
   assert.equal(failed.classification, "verification");
   const path = join(dir, readdirSync(dir)[0]);
   assert.equal(JSON.parse(readFileSync(join(path, "verification.json"), "utf8")).result, "failed");
-  assert.equal(JSON.parse(readFileSync(join(path, "summary.json"), "utf8")).classification, "verification");
+  assert.equal(
+    JSON.parse(readFileSync(join(path, "summary.json"), "utf8")).classification,
+    "verification",
+  );
   serve(reply(), reply());
   assert.equal((await run({ verify: ["true"] })).verification, "passed");
   serve(reply(), reply());
@@ -259,7 +293,10 @@ test("verification runs only after completion and is recorded separately", async
     "unverified",
   );
   serve(reply(), reply());
-  assert.equal((await run({ verify: ["keel-no-such-executable"] })).termination, "verification_error");
+  assert.equal(
+    (await run({ verify: ["keel-no-such-executable"] })).termination,
+    "verification_error",
+  );
   assert.equal(failureClass("other"), "unknown");
 });
 

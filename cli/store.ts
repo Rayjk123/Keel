@@ -41,7 +41,11 @@ export class Store {
   readonly folder: string;
   constructor(root: string) {
     this.root = fs.realpathSync(root);
-    const name = path.basename(this.root).replace(/[^\w.-]+/g, "-").slice(0, 40) || "root";
+    const name =
+      path
+        .basename(this.root)
+        .replace(/[^\w.-]+/g, "-")
+        .slice(0, 40) || "root";
     const digest = createHash("sha256").update(this.root).digest("hex").slice(0, 12);
     this.folder = path.join(home(), "projects", `${name}-${digest}`);
   }
@@ -74,12 +78,23 @@ export class Store {
   // Files from before the changes no check accepted yet. Kept apart, because the list can be long.
   saveUnverified(id: string, unverified: Conversation["unverified"]) {
     const file = this.session(id).replace(/json$/, "unverified");
-    if (unverified) writePrivate(file, JSON.stringify({ hash: unverified.hash, files: [...unverified.files], origin: unverified.origin, asked: unverified.asked }));
+    if (unverified)
+      writePrivate(
+        file,
+        JSON.stringify({
+          hash: unverified.hash,
+          files: [...unverified.files],
+          origin: unverified.origin,
+          asked: unverified.asked,
+        }),
+      );
     else fs.rmSync(file, { force: true });
   }
   loadUnverified(id: string): Conversation["unverified"] {
     try {
-      const { hash, files, origin, asked } = JSON.parse(fs.readFileSync(this.session(id).replace(/json$/, "unverified"), "utf8"));
+      const { hash, files, origin, asked } = JSON.parse(
+        fs.readFileSync(this.session(id).replace(/json$/, "unverified"), "utf8"),
+      );
       return { hash, files: new Map(files), origin, asked };
     } catch {}
   }

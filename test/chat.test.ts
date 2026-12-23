@@ -18,7 +18,10 @@ import { Store } from "../cli/store.ts";
 import { parseFeatures } from "../features/index.ts";
 import { settle, type Message } from "../messages.ts";
 
-type Wire = { messages: { role: string; content: string | null; tool_calls?: unknown[] }[]; tools?: unknown[] };
+type Wire = {
+  messages: { role: string; content: string | null; tool_calls?: unknown[] }[];
+  tools?: unknown[];
+};
 type Reply = { content?: string | null; tool_calls?: unknown[] } | (() => void);
 let script: Reply[] = [];
 let requests: Wire[] = [];
@@ -30,9 +33,18 @@ const server = http.createServer(async (req, res) => {
   if (typeof next === "function") return next();
   const message = { role: "assistant", content: null, ...next };
   res.writeHead(200, { "Content-Type": "application/json" });
-  res.end(JSON.stringify({ choices: [{ message, finish_reason: next.tool_calls ? "tool_calls" : "stop" }], usage: { prompt_tokens: 10, completion_tokens: 5 } }));
+  res.end(
+    JSON.stringify({
+      choices: [{ message, finish_reason: next.tool_calls ? "tool_calls" : "stop" }],
+      usage: { prompt_tokens: 10, completion_tokens: 5 },
+    }),
+  );
 });
-const call = (name: string, args: unknown, id: string) => ({ id, type: "function", function: { name, arguments: JSON.stringify(args) } });
+const call = (name: string, args: unknown, id: string) => ({
+  id,
+  type: "function",
+  function: { name, arguments: JSON.stringify(args) },
+});
 
 let dir: string;
 let store: Store;
@@ -92,7 +104,10 @@ test("a file changed between messages must be read again", async () => {
   script = [{ tool_calls: [call("read", { path: "a.txt" }, "r1")] }, { content: "ok" }];
   await chat.send("read");
   fs.writeFileSync("a.txt", "one more\n");
-  script = [{ tool_calls: [call("edit", { path: "a.txt", old_string: "one", new_string: "two" }, "e1")] }, { content: "ok" }];
+  script = [
+    { tool_calls: [call("edit", { path: "a.txt", old_string: "one", new_string: "two" }, "e1")] },
+    { content: "ok" },
+  ];
   await chat.send("edit");
   assert.match(requests.at(-1)!.messages.at(-1)!.content!, /has changed since/);
   assert.equal(fs.readFileSync("a.txt", "utf8"), "one more\n");
@@ -115,7 +130,10 @@ test("an interrupt during a command keeps earlier results and a valid history", 
   assert.equal((await turn).termination, "cancelled");
   script = [{ content: "Fine." }];
   assert.equal((await chat.send("go on")).output, "Fine.");
-  const results = requests.at(-1)!.messages.filter((m) => m.role === "tool").map((m) => m.content);
+  const results = requests
+    .at(-1)!
+    .messages.filter((m) => m.role === "tool")
+    .map((m) => m.content);
   assert.match(results[0]!, /^first/);
   assert.match(results[1]!, /may have run in part/);
   assert.match(results[2]!, /^Not run/);
@@ -128,11 +146,23 @@ test("an interrupt during a model request leaves the message in place", async ()
   assert.equal((await chat.send("one")).termination, "cancelled");
   script = [{ content: "Both." }];
   await chat.send("two");
-  assert.deepEqual(requests.at(-1)!.messages.slice(1).map((m) => m.content), ["one", "two"]);
+  assert.deepEqual(
+    requests
+      .at(-1)!
+      .messages.slice(1)
+      .map((m) => m.content),
+    ["one", "two"],
+  );
 });
 
 test("a message stopped before it reached the model is still in the conversation", async () => {
-  const chat = new Chat(config({ features: parseFeatures("+instructions"), options: { ...config().options, coding: { instructions: { control: "harness" } } } }), store);
+  const chat = new Chat(
+    config({
+      features: parseFeatures("+instructions"),
+      options: { ...config().options, coding: { instructions: { control: "harness" } } },
+    }),
+    store,
+  );
   execFileSync("git", ["init", "-q"]);
   fs.writeFileSync("AGENTS.md", "rules");
   chat.tell("The developer undid your changes");
@@ -148,7 +178,13 @@ test("a message stopped before it reached the model is still in the conversation
 
 test("one failed snapshot is reported, and the next message has undo again", async () => {
   let n = 0;
-  const snaps = { take: async () => { if (++n === 3) throw Error("busy"); return "t" + n; }, nested: async () => new Map() } as unknown as Snapshots;
+  const snaps = {
+    take: async () => {
+      if (++n === 3) throw Error("busy");
+      return "t" + n;
+    },
+    nested: async () => new Map(),
+  } as unknown as Snapshots;
   const chat = new Chat(config(), store, {}, undefined, snaps);
   script = [{ content: "1" }, { content: "2" }, { content: "3" }];
   await chat.send("one");
@@ -162,17 +198,49 @@ test("one failed snapshot is reported, and the next message has undo again", asy
 
 test("a deleted nested repository counts as a change", async () => {
   let there = true;
-  const snaps = { take: async () => "t", nested: async () => new Map(there ? [["sub", "1"]] : []) } as unknown as Snapshots;
-  const chat = new Chat(config(), store, { hooks: [({ phase }) => void (phase === "before_model" && (there = false))] }, undefined, snaps);
+  const snaps = {
+    take: async () => "t",
+    nested: async () => new Map(there ? [["sub", "1"]] : []),
+  } as unknown as Snapshots;
+  const chat = new Chat(
+    config(),
+    store,
+    { hooks: [({ phase }) => void (phase === "before_model" && (there = false))] },
+    undefined,
+    snaps,
+  );
   script = [{ content: "gone" }];
   assert.deepEqual((await chat.send("delete it")).nested, ["sub"]);
   assert.equal(chat.missed, undefined);
 });
 
 test("an unfinished plan ends with its message", async () => {
-  const chat = new Chat(config({ features: parseFeatures("+planning"), options: { ...config().options, coding: { planning: { control: "harness" } } } }), store);
-  chat.conversation.coding = { scopes: [], steps: [{ title: "x", after: [], done: false }, { title: "y", after: [1], done: false }], memory: [], changes: [], failures: 0 } as never;
-  script = [{ tool_calls: [call("planning", { action: "set", steps: [{ title: "answer", after: [] }] }, "p1")] }, { tool_calls: [call("planning", { action: "complete", id: 1 }, "p2")] }, { content: "4" }];
+  const chat = new Chat(
+    config({
+      features: parseFeatures("+planning"),
+      options: { ...config().options, coding: { planning: { control: "harness" } } },
+    }),
+    store,
+  );
+  chat.conversation.coding = {
+    scopes: [],
+    steps: [
+      { title: "x", after: [], done: false },
+      { title: "y", after: [1], done: false },
+    ],
+    memory: [],
+    changes: [],
+    failures: 0,
+  } as never;
+  script = [
+    {
+      tool_calls: [
+        call("planning", { action: "set", steps: [{ title: "answer", after: [] }] }, "p1"),
+      ],
+    },
+    { tool_calls: [call("planning", { action: "complete", id: 1 }, "p2")] },
+    { content: "4" },
+  ];
   assert.equal((await chat.send("What is 2+2?")).output, "4");
 });
 
@@ -181,12 +249,17 @@ test("a saved session resumes, is private, and survives a damaged neighbour", as
   script = [{ tool_calls: [call("bash", { command: "echo hi" }, "b1")] }, { content: "Said hi." }];
   await chat.send("Say hi\nplease");
   fs.writeFileSync(store.file("sessions/broken.json"), "{");
-  fs.writeFileSync(store.file("sessions/partial.json"), JSON.stringify({ version: 1, id: "partial", messages: [] }));
+  fs.writeFileSync(
+    store.file("sessions/partial.json"),
+    JSON.stringify({ version: 1, id: "partial", messages: [] }),
+  );
   const [found, ...others] = store.list();
   assert.equal(others.length, 0);
   assert.equal(found.title, "Say hi");
   assert.equal(fs.statSync(store.file(`sessions/${found.id}.json`)).mode & 0o777, 0o600);
-  const now = config({ options: { completionPolicy: "none", systemPrompt: { text: "NEW RULES" } } });
+  const now = config({
+    options: { completionPolicy: "none", systemPrompt: { text: "NEW RULES" } },
+  });
   const again = new Chat(now, store, {}, store.load(found.id));
   script = [{ content: "I said hi." }];
   await again.send("What did you do?");
@@ -201,16 +274,33 @@ test("a session cut off by a crash resumes with every call answered", async () =
   const messages: Message[] = [
     { role: "system", parts: [] },
     { role: "user", parts: [{ type: "text", text: "go" }] },
-    { role: "assistant", parts: [{ type: "tool_call", id: "x", name: "bash", args: { command: "true" } }] },
+    {
+      role: "assistant",
+      parts: [{ type: "tool_call", id: "x", name: "bash", args: { command: "true" } }],
+    },
   ];
   settle(messages);
   settle(messages);
-  assert.deepEqual(messages.map((m) => m.role), ["system", "user", "assistant", "tool"]);
+  assert.deepEqual(
+    messages.map((m) => m.role),
+    ["system", "user", "assistant", "tool"],
+  );
 });
 
 test("a session is on disk before its commands run", async () => {
   const chat = new Chat(config(), store);
-  script = [{ tool_calls: [call("bash", { command: `cp ${JSON.stringify(store.file("sessions"))}/*.json seen.json` }, "b1")] }, { content: "ok" }];
+  script = [
+    {
+      tool_calls: [
+        call(
+          "bash",
+          { command: `cp ${JSON.stringify(store.file("sessions"))}/*.json seen.json` },
+          "b1",
+        ),
+      ],
+    },
+    { content: "ok" },
+  ];
   await chat.send("go");
   assert.match(fs.readFileSync("seen.json", "utf8"), /tool_call/);
 });
@@ -222,7 +312,15 @@ test("compaction keeps the latest request word for word", async () => {
     script = [{ content: "First done." }];
     await chat.send("FIRST-REQUEST");
     let summaries = 0;
-    const big = (id: string) => ({ tool_calls: [call("bash", { command: `echo ${id}; head -c 6000 /dev/zero | tr '\\0' 'x' | fold -w 90` }, id)] });
+    const big = (id: string) => ({
+      tool_calls: [
+        call(
+          "bash",
+          { command: `echo ${id}; head -c 6000 /dev/zero | tr '\\0' 'x' | fold -w 90` },
+          id,
+        ),
+      ],
+    });
     script = ["a", "b", "c", "d", "e"].map(big);
     script.push(...Array(8).fill({ content: "Summary or answer." }));
     await chat.send("SECOND-REQUEST exact words");
@@ -236,8 +334,14 @@ test("compaction keeps the latest request word for word", async () => {
 });
 
 test("a conversation refuses recordings and text mode", async () => {
-  await assert.rejects(new Chat(config({ features: parseFeatures("-native_tools") }), store).send("x"), /native tools/);
-  await assert.rejects(new Chat(config({ options: { record: "tape.json" } }), store).send("x"), /native tools/);
+  await assert.rejects(
+    new Chat(config({ features: parseFeatures("-native_tools") }), store).send("x"),
+    /native tools/,
+  );
+  await assert.rejects(
+    new Chat(config({ options: { record: "tape.json" } }), store).send("x"),
+    /native tools/,
+  );
 });
 
 test("arguments", () => {
@@ -282,7 +386,10 @@ test("input joins a paste, queues early lines and answers a question with a fres
 
 test("SIGTERM ends the command without starting queued messages", async () => {
   const profile = path.join(dir, "p.json");
-  fs.writeFileSync(profile, JSON.stringify({ model: "fake", completionPolicy: "none", features: { cancellation: false } }));
+  fs.writeFileSync(
+    profile,
+    JSON.stringify({ model: "fake", completionPolicy: "none", features: { cancellation: false } }),
+  );
   const cli = fileURLToPath(new URL("../cli/keel.ts", import.meta.url));
   const child = spawn(process.execPath, [cli, "--profile", profile], { env: process.env });
   script = [() => setTimeout(() => child.kill("SIGTERM"), 50)];
@@ -295,10 +402,15 @@ test("the command runs a piped conversation from start to finish", async () => {
   const profile = path.join(dir, "p.json");
   fs.writeFileSync(profile, JSON.stringify({ model: "fake", completionPolicy: "none" }));
   script = [{ content: "Hello one." }, { content: "Hello two." }];
-  const child = spawn(process.execPath, [fileURLToPath(new URL("../cli/keel.ts", import.meta.url)), "--profile", profile], {
-    env: process.env,
-  });
-  let out = "", err = "";
+  const child = spawn(
+    process.execPath,
+    [fileURLToPath(new URL("../cli/keel.ts", import.meta.url)), "--profile", profile],
+    {
+      env: process.env,
+    },
+  );
+  let out = "",
+    err = "";
   child.stdout.on("data", (b) => (out += b));
   child.stderr.on("data", (b) => (err += b));
   child.stdin.end("first\nsecond\n/status\n");
@@ -332,7 +444,11 @@ test("message counts read well and session times are local", async () => {
   assert.match(await run(["sessions"], "", "America/New_York"), / 2025-12-31 21:30  1 message  hi/);
   assert.equal(store.load(chat.saved.id).updated, updated);
 
-  const out = await run(["--profile", profile, "--continue"], "/status\n/sessions\n", "Asia/Kolkata");
+  const out = await run(
+    ["--profile", profile, "--continue"],
+    "/status\n/sessions\n",
+    "Asia/Kolkata",
+  );
   assert.match(out, /: hi \(1 message\)/);
   assert.match(out, /session [\w-]+, 1 message\n/);
   assert.match(out, / 2026-01-01 08:00  1 message  hi/);
@@ -350,11 +466,20 @@ test("a declined call never runs and an approved one does, with and without codi
       for (const f of [outside, outside + ".sh"]) fs.rmSync(f, { force: true });
       const answer: Answer = allow ? { allow } : { allow, message: "not today" };
       let asked = 0;
-      const guard = new Guard(process.cwd(), {}, process.env, scratch, async () => (asked++, answer));
+      const guard = new Guard(
+        process.cwd(),
+        {},
+        process.env,
+        scratch,
+        async () => (asked++, answer),
+      );
       const c = config({ features: parseFeatures(names) });
       c.options.guard = guard;
       const shell = `git tag x; echo ran > ${outside}.sh`;
-      const calls = [call("bash", { command: shell }, "a"), call("write", { path: outside, content: "after" }, "b")];
+      const calls = [
+        call("bash", { command: shell }, "a"),
+        call("write", { path: outside, content: "after" }, "b"),
+      ];
       script = [{ tool_calls: calls }, { content: "ok" }];
       requests = [];
       await new Chat(c, store).send("go");

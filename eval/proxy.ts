@@ -9,13 +9,18 @@ export function proxyResponse(result: string, editing: boolean, answers: string[
   if (editing && ["read", "edit"].includes(msg?.action)) {
     const { action, path, old_string, new_string } = msg;
     if (path !== "range.js") throw new Halt("guard_blocked");
-    if (action === "edit" && (!old_string || typeof old_string !== "string" || typeof new_string !== "string"))
+    if (
+      action === "edit" &&
+      (!old_string || typeof old_string !== "string" || typeof new_string !== "string")
+    )
       throw new Halt("proxy_format");
     const args = action === "read" ? { path } : { path, old_string, new_string };
     return Response.json({
       choices: [
         {
-          message: { tool_calls: [{ function: { name: action, arguments: JSON.stringify(args) } }] },
+          message: {
+            tool_calls: [{ function: { name: action, arguments: JSON.stringify(args) } }],
+          },
           finish_reason: "tool_calls",
         },
       ],

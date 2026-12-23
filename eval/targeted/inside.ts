@@ -1,13 +1,29 @@
 // Runs inside the container: one Keel run on one task, with every model request passed out over stdout.
 import { createInterface } from "node:readline";
-import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { execute } from "../../agent.ts";
 import { configure } from "../../config.ts";
 import { adapterFor } from "../../features/native-tools.ts";
 import { parseFeatures } from "../../features/index.ts";
 
-type Answer = { type: "response"; id: number; status: number; contentType: string; retryAfter?: string; body: string; error?: string };
+type Answer = {
+  type: "response";
+  id: number;
+  status: number;
+  contentType: string;
+  retryAfter?: string;
+  body: string;
+  error?: string;
+};
 const WORK = "/work";
 const TRACE = "/tmp/trace";
 const send = (message: object) => process.stdout.write(JSON.stringify(message) + "\n");
@@ -37,7 +53,16 @@ globalThis.fetch = (url, init) =>
     waiting.set(id, (answer) => {
       signal?.removeEventListener("abort", cancel);
       if (answer.error) reject(Error(answer.error));
-      else resolve(new Response(answer.body, { status: answer.status, headers: { "content-type": answer.contentType, ...(answer.retryAfter ? { "retry-after": answer.retryAfter } : {}) } }));
+      else
+        resolve(
+          new Response(answer.body, {
+            status: answer.status,
+            headers: {
+              "content-type": answer.contentType,
+              ...(answer.retryAfter ? { "retry-after": answer.retryAfter } : {}),
+            },
+          }),
+        );
     });
     send({ type: "request", id, path: new URL(String(url)).pathname, body: String(init?.body) });
   });
@@ -108,10 +133,13 @@ const result = await execute(adapter, job.prompt, job.limits.requests, features,
   ...settings.options,
   limits: job.limits,
 });
-const work = collect(WORK, 4_000_000, [...new Set<string>([...Object.keys(job.files), ...job.mayChange])]);
+const work = collect(WORK, 4_000_000, [
+  ...new Set<string>([...Object.keys(job.files), ...job.mayChange]),
+]);
 await new Promise<void>((done) =>
   process.stdout.write(
-    JSON.stringify({ type: "result", ...result, ...work, trace: collect(TRACE, 8_000_000).files }) + "\n",
+    JSON.stringify({ type: "result", ...result, ...work, trace: collect(TRACE, 8_000_000).files }) +
+      "\n",
     () => done(),
   ),
 );

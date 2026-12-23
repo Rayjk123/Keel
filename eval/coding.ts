@@ -24,7 +24,8 @@ export function codingCases(n: number) {
       const prompts: Record<CodingName, string> = {
         instructions: "Use instructions on src/main.ts. Return the project code for that subtree.",
         repository_map: "Inspect repository_map. Return the BIRCH code in the nested filename.",
-        code_search: "Call code_search once with query current and path src. Return the BIRCH code assigned to current.",
+        code_search:
+          "Call code_search once with query current and path src. Return the BIRCH code assigned to current.",
         git: "Use git diff. Return the BIRCH code added to tracked.txt.",
         planning:
           "Use planning to set steps first-" +
@@ -53,7 +54,8 @@ export function codingCases(n: number) {
       if (key === "code_search")
         files["src/main.ts"] = "const stale='BIRCH-0000';\nconst current='" + marker + "';";
       if (key === "git") files["tracked.txt"] = "old\n";
-      const expected = key === "planning" ? "second-" + v : key === "self_review" ? "FINAL-" + v : marker;
+      const expected =
+        key === "planning" ? "second-" + v : key === "self_review" ? "FINAL-" + v : marker;
       cases.push({
         tier: v ? "E1" : "E0",
         name,
@@ -100,7 +102,10 @@ export function setup(c: Case): Options {
     };
   return {};
 }
-type Wire = { messages: { role: string; content: string | null }[]; tools?: { function: { name: string } }[] };
+type Wire = {
+  messages: { role: string; content: string | null }[];
+  tools?: { function: { name: string } }[];
+};
 export function probe(c: Case, adapter: Adapter) {
   const name = feature(c),
     parse = adapter.fromWire,
@@ -111,7 +116,9 @@ export function probe(c: Case, adapter: Adapter) {
   let advertised = false,
     review = false;
   adapter.toWire = (messages, tools) => {
-    const seen = messages.flatMap((m) => m.parts.flatMap((p) => (p.type === "tool_result" ? [p.output] : [])));
+    const seen = messages.flatMap((m) =>
+      m.parts.flatMap((p) => (p.type === "tool_result" ? [p.output] : [])),
+    );
     if (seen.length > outputs.length) outputs = seen;
     const wire = send(messages, tools) as Wire;
     if (wire.tools?.some((t) => t.function.name === name)) advertised = true;
@@ -137,7 +144,8 @@ export function probe(c: Case, adapter: Adapter) {
         /^BIRCH-\d{4}$/.test(a.content)
       )
         continue;
-      if (call.name !== name || (name === "git" && a?.action !== "diff")) throw new Halt("guard_blocked");
+      if (call.name !== name || (name === "git" && a?.action !== "diff"))
+        throw new Halt("guard_blocked");
     }
     return m;
   };
@@ -219,7 +227,9 @@ export function probe(c: Case, adapter: Adapter) {
         failed.push("wrong memory round trip");
       if (
         name === "instructions" &&
-        (!result.includes("ROOT-001") || !result.includes(c.expected!) || result.includes("OTHER-001"))
+        (!result.includes("ROOT-001") ||
+          !result.includes(c.expected!) ||
+          result.includes("OTHER-001"))
       )
         failed.push("wrong scoped instructions");
       if (
@@ -227,9 +237,13 @@ export function probe(c: Case, adapter: Adapter) {
         (!result.includes("src/lib/" + c.expected + ".ts") || result.includes("node_modules"))
       )
         failed.push("wrong inventory");
-      if (name === "code_search" && !result.includes("src/main.ts:2: const current='" + c.expected + "'"))
+      if (
+        name === "code_search" &&
+        !result.includes("src/main.ts:2: const current='" + c.expected + "'")
+      )
         failed.push("missing search evidence");
-      if (name === "git" && !result.includes("+" + c.expected)) failed.push("missing diff evidence");
+      if (name === "git" && !result.includes("+" + c.expected))
+        failed.push("missing diff evidence");
       const expected =
         name === "planning"
           ? ["set", "complete", "list"]
@@ -263,7 +277,8 @@ export function codingScript(c: Case) {
     const wire = JSON.parse(String(init?.body)) as Wire;
     const i = turn++,
       last = wire.messages.at(-1)?.content ?? "";
-    const respond = (message: object) => Response.json({ choices: [{ message, finish_reason: "stop" }] });
+    const respond = (message: object) =>
+      Response.json({ choices: [{ message, finish_reason: "stop" }] });
     const call = (args: object, tool: string = name) =>
       respond({ tool_calls: [{ function: { name: tool, arguments: JSON.stringify(args) } }] });
     const answer = (content: string) => respond({ content });
@@ -282,12 +297,16 @@ export function codingScript(c: Case) {
     const token = (s: string) => /BIRCH-\d{4}/.exec(s)?.[0] ?? "missing";
     if (name === "self_review")
       return answer(
-        i && last.startsWith("Review the proposed solution") ? "FINAL-" + c.variant : "DRAFT-" + c.variant,
+        i && last.startsWith("Review the proposed solution")
+          ? "FINAL-" + c.variant
+          : "DRAFT-" + c.variant,
       );
     if (name === "test_feedback") {
       if (i < 2) return answer("READY");
       if (i === 2) return call({ path: "fixed.txt", content: token(last) }, "write");
-      return answer(token(wire.messages.find((m) => m.content?.includes("Repair code"))?.content ?? ""));
+      return answer(
+        token(wire.messages.find((m) => m.content?.includes("Repair code"))?.content ?? ""),
+      );
     }
     if (name === "planning") {
       if (!i)

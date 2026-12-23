@@ -1,11 +1,13 @@
 import { CODING, codingNames, type CodingName } from "./policies.ts";
 // Harness features that switch on and off one at a time, so each one can be benchmarked on its own.
 export const FEATURES = {
-  native_tools: "call bash, read, write, edit and patch as native tools, instead of one fenced bash block per reply",
+  native_tools:
+    "call bash, read, write, edit and patch as native tools, instead of one fenced bash block per reply",
   streaming: "stream every reply, so a request fails only when the connection goes quiet",
   reasoning_replay: "send the model's reasoning back with its reply on every later turn",
   cut_off_retry: "tell the model when a reply hits the output limit, instead of acting on it",
-  context_management: "keep long tasks inside the context window: trim old reasoning and tool output, then compact the history into a summary",
+  context_management:
+    "keep long tasks inside the context window: trim old reasoning and tool output, then compact the history into a summary",
   loop_detection: "stop repeated identical actions and short cycles with unchanged results",
   progress_detection: "stop after consecutive turns without new tool observations",
   execution_budgets: "enforce configured request, tool, time, token and cost limits",
@@ -37,7 +39,9 @@ export function parseFeatures(spec = ""): Features {
       continue;
     }
     if (!NAMES.includes(name as Feature)) {
-      throw new Error(`FEATURES: unknown feature "${name}". Use all, none, or +name / -name with: ${[...NAMES, ...codingNames].join(", ")}`);
+      throw new Error(
+        `FEATURES: unknown feature "${name}". Use all, none, or +name / -name with: ${[...NAMES, ...codingNames].join(", ")}`,
+      );
     }
     features[name as Feature] = !token.startsWith("-");
   }
@@ -47,6 +51,7 @@ export function parseFeatures(spec = ""): Features {
 export function describeFeatures(features: Features): string {
   const off = NAMES.filter((n) => !features[n]);
   const coding = codingNames.filter((k) => features[k]);
-  if (coding.length) return "features: " + [...NAMES.filter((k) => features[k]), ...coding].join(", ");
+  if (coding.length)
+    return "features: " + [...NAMES.filter((k) => features[k]), ...coding].join(", ");
   return off.length ? `features: all on except ${off.join(", ")}` : "features: all on";
 }

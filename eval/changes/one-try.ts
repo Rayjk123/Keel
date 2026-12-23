@@ -4,5 +4,7 @@ import { readFileSync } from "node:fs";
 
 const { task } = JSON.parse(readFileSync(0, "utf8")) as { task: string };
 const keel = new URL("../../cli/keel.ts", import.meta.url).pathname;
-const r = spawnSync(process.execPath, [keel, "--print", ...process.argv.slice(2), task], { stdio: ["ignore", 2, 2] });
+const r = spawnSync(process.execPath, [keel, "--print", ...process.argv.slice(2), task], {
+  stdio: ["ignore", 2, 2],
+});
 process.exitCode = r.status ?? 1;

@@ -77,7 +77,9 @@ for (const exposure of modes) {
       .filter((e) => e.name === "capability.invoked")
       .map((e) => [e.data.action, e.data.error]);
     const blocked = events.filter((e) => e.name === "capability.blocked").length;
-    const read = events.some((e) => e.name === "tool.ended" && e.data.tool === "read" && !e.data.error);
+    const read = events.some(
+      (e) => e.name === "tool.ended" && e.data.tool === "read" && !e.data.error,
+    );
     const drop = events.findIndex(
       (e) => e.name === "capability.invoked" && e.data.action === "drop" && !e.data.error,
     );

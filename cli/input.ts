@@ -51,7 +51,10 @@ export class Input {
   }
   private flush() {
     clearTimeout(this.timer);
-    const text = this.lines.map((l) => l.replace(/\\$/, "")).join("\n").trim();
+    const text = this.lines
+      .map((l) => l.replace(/\\$/, ""))
+      .join("\n")
+      .trim();
     this.lines = [];
     if (!text) {
       if (this.waiting && !this.closed) this.rl.prompt();

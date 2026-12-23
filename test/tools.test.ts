@@ -103,7 +103,10 @@ describe("read", () => {
 
   test("pages with offset and limit and says how to continue", () => {
     put("r/c.txt", "1\n2\n3\n4\n5\n");
-    assert.equal(readFile("r/c.txt", 2, 2), "     2\t2\n     3\t3\n\n[2 more lines; read again with offset=4]");
+    assert.equal(
+      readFile("r/c.txt", 2, 2),
+      "     2\t2\n     3\t3\n\n[2 more lines; read again with offset=4]",
+    );
     assert.equal(readFile("r/c.txt", 4, 10), "     4\t4\n     5\t5");
   });
 
@@ -205,14 +208,20 @@ describe("write guard", () => {
 
   test("edit refuses a file that hasn't been read, and leaves it alone", () => {
     put("g/e1.py", "x = 1\n");
-    assert.throws(() => editFile("g/e1.py", "x = 1", "x = 2"), /g\/e1\.py: read the file before you edit it/);
+    assert.throws(
+      () => editFile("g/e1.py", "x = 1", "x = 2"),
+      /g\/e1\.py: read the file before you edit it/,
+    );
     assert.equal(get("g/e1.py"), "x = 1\n");
   });
 
   test("edit refuses a file that changed after it was read", () => {
     known("g/e2.py", "x = 1\n");
     shell("echo 'x = 5' > g/e2.py");
-    assert.throws(() => editFile("g/e2.py", "x = 5", "x = 6"), /changed since you last read it\. Read it again before you edit it/);
+    assert.throws(
+      () => editFile("g/e2.py", "x = 5", "x = 6"),
+      /changed since you last read it\. Read it again before you edit it/,
+    );
   });
 
   test("several edits in a row need only one read", () => {
@@ -224,9 +233,18 @@ describe("write guard", () => {
 
   test("patch refuses to update, delete or move a file that hasn't been read", () => {
     put("g/p1.py", "one\n");
-    assert.throws(() => applyPatch("*** Update File: g/p1.py\n-one\n+two\n"), /read the file before you patch it/);
-    assert.throws(() => applyPatch("*** Delete File: g/p1.py"), /read the file before you delete it/);
-    assert.throws(() => applyPatch("*** Move File: g/p1.py -> g/p1b.py"), /read the file before you move it/);
+    assert.throws(
+      () => applyPatch("*** Update File: g/p1.py\n-one\n+two\n"),
+      /read the file before you patch it/,
+    );
+    assert.throws(
+      () => applyPatch("*** Delete File: g/p1.py"),
+      /read the file before you delete it/,
+    );
+    assert.throws(
+      () => applyPatch("*** Move File: g/p1.py -> g/p1b.py"),
+      /read the file before you move it/,
+    );
     assert.equal(get("g/p1.py"), "one\n");
     assert.ok(!exists("g/p1b.py"));
   });
@@ -234,7 +252,10 @@ describe("write guard", () => {
   test("patch changes nothing when one of its files hasn't been read", () => {
     known("g/p2.py", "a\n");
     put("g/p3.py", "b\n");
-    assert.throws(() => applyPatch("*** Update File: g/p2.py\n-a\n+A\n*** Update File: g/p3.py\n-b\n+B\n"), /g\/p3\.py: read the file/);
+    assert.throws(
+      () => applyPatch("*** Update File: g/p2.py\n-a\n+A\n*** Update File: g/p3.py\n-b\n+B\n"),
+      /g\/p3\.py: read the file/,
+    );
     assert.equal(get("g/p2.py"), "a\n");
     assert.equal(get("g/p3.py"), "b\n");
   });
@@ -278,7 +299,11 @@ describe("edit", () => {
 
   test("matches despite different indentation", () => {
     known("e/d.py", "class A:\n    def f(self):\n        return 1\n");
-    const out = editFile("e/d.py", "def f(self):\n    return 1", "    def f(self):\n        return 2");
+    const out = editFile(
+      "e/d.py",
+      "def f(self):\n    return 1",
+      "    def f(self):\n        return 2",
+    );
     assert.equal(get("e/d.py"), "class A:\n    def f(self):\n        return 2\n");
     assert.match(out, /matched ignoring indentation/);
   });
@@ -301,7 +326,10 @@ describe("edit", () => {
 
   test("points to the closest line when nothing matches", () => {
     known("e/g.py", "def compute_total(items):\n    pass\n");
-    assert.throws(() => editFile("e/g.py", "def compute_totl(items):", "def x():"), /closest line is 1: "def compute_total\(items\):"/);
+    assert.throws(
+      () => editFile("e/g.py", "def compute_totl(items):", "def x():"),
+      /closest line is 1: "def compute_total\(items\):"/,
+    );
   });
 
   test("says when the change already seems applied", () => {
@@ -344,7 +372,16 @@ describe("parsePatch", () => {
       {
         kind: "update",
         path: "a.py",
-        hunks: [{ hint: "def f", lines: [{ op: " ", text: "ctx" }, { op: "-", text: "old" }, { op: "+", text: "new" }] }],
+        hunks: [
+          {
+            hint: "def f",
+            lines: [
+              { op: " ", text: "ctx" },
+              { op: "-", text: "old" },
+              { op: "+", text: "new" },
+            ],
+          },
+        ],
       },
       { kind: "add", path: "b.py", lines: ["hello"] },
       { kind: "delete", path: "c.py" },
@@ -354,11 +391,26 @@ describe("parsePatch", () => {
 
   test("works without the begin and end markers and with Windows line endings", () => {
     const ops = parsePatch("*** Update File: a.py\r\n-x\r\n+y\r\n");
-    assert.deepEqual(ops, [{ kind: "update", path: "a.py", hunks: [{ lines: [{ op: "-", text: "x" }, { op: "+", text: "y" }] }] }]);
+    assert.deepEqual(ops, [
+      {
+        kind: "update",
+        path: "a.py",
+        hunks: [
+          {
+            lines: [
+              { op: "-", text: "x" },
+              { op: "+", text: "y" },
+            ],
+          },
+        ],
+      },
+    ]);
   });
 
   test("reads a Move to line inside an update", () => {
-    const [op] = parsePatch("*** Begin Patch\n*** Update File: a.py\n*** Move to: b.py\n-x\n+y\n*** End Patch");
+    const [op] = parsePatch(
+      "*** Begin Patch\n*** Update File: a.py\n*** Move to: b.py\n-x\n+y\n*** End Patch",
+    );
     assert.equal(op.kind === "update" && op.moveTo, "b.py");
   });
 
@@ -380,14 +432,19 @@ describe("parsePatch", () => {
     assert.throws(() => parsePatch("*** Begin Patch\n*** End Patch"), /no file sections/);
     assert.throws(() => parsePatch("*** Add File: a.py\nno plus"), /must start with "\+"/);
     assert.throws(() => parsePatch("*** Update File: a.py\n*** End Patch"), /no changes found/);
-    assert.throws(() => parsePatch("stray text\n*** Update File: a.py\n-a\n+b"), /outside a file section/);
+    assert.throws(
+      () => parsePatch("stray text\n*** Update File: a.py\n-a\n+b"),
+      /outside a file section/,
+    );
   });
 });
 
 describe("applyPatch", () => {
   test("updates a file using context lines", () => {
     known("p/a.py", "def f():\n    x = 1\n    return x\n");
-    const out = applyPatch("*** Begin Patch\n*** Update File: p/a.py\n def f():\n-    x = 1\n+    x = 2\n     return x\n*** End Patch");
+    const out = applyPatch(
+      "*** Begin Patch\n*** Update File: p/a.py\n def f():\n-    x = 1\n+    x = 2\n     return x\n*** End Patch",
+    );
     assert.equal(get("p/a.py"), "def f():\n    x = 2\n    return x\n");
     assert.equal(out, "Applied patch: updated p/a.py");
   });
@@ -408,7 +465,10 @@ describe("applyPatch", () => {
     assert.ok(!exists("p/old.py"));
     assert.ok(!exists("p/move.py"));
     assert.equal(get("p/moved.py"), "moving\n");
-    assert.equal(out, "Applied patch: added p/new/hello.py, deleted p/old.py, moved p/move.py -> p/moved.py");
+    assert.equal(
+      out,
+      "Applied patch: added p/new/hello.py, deleted p/old.py, moved p/move.py -> p/moved.py",
+    );
   });
 
   test("updates and renames a file with Move to", () => {
@@ -422,7 +482,10 @@ describe("applyPatch", () => {
     known("p/one.py", "one\n");
     known("p/two.py", "two\n");
     assert.throws(
-      () => applyPatch("*** Update File: p/one.py\n-one\n+ONE\n*** Update File: p/two.py\n-missing\n+X\n"),
+      () =>
+        applyPatch(
+          "*** Update File: p/one.py\n-one\n+ONE\n*** Update File: p/two.py\n-missing\n+X\n",
+        ),
       /Update File p\/two\.py, change 1: the text to replace was not found/,
     );
     assert.equal(get("p/one.py"), "one\n");
@@ -432,7 +495,10 @@ describe("applyPatch", () => {
   test("refuses to add a file that exists, or to update or delete one that doesn't", () => {
     known("p/here.py", "x\n");
     assert.throws(() => applyPatch("*** Add File: p/here.py\n+y"), /already exists/);
-    assert.throws(() => applyPatch("*** Update File: p/nowhere.py\n-a\n+b"), /does not exist; use Add File/);
+    assert.throws(
+      () => applyPatch("*** Update File: p/nowhere.py\n-a\n+b"),
+      /does not exist; use Add File/,
+    );
     assert.throws(() => applyPatch("*** Delete File: p/nowhere.py"), /does not exist/);
   });
 
@@ -462,7 +528,9 @@ describe("applyPatch", () => {
 
   test("ignores the End of File marker and the no-newline marker", () => {
     known("p/eof.py", "last\n");
-    applyPatch("*** Update File: p/eof.py\n-last\n+final\n\\ No newline at end of file\n*** End of File\n");
+    applyPatch(
+      "*** Update File: p/eof.py\n-last\n+final\n\\ No newline at end of file\n*** End of File\n",
+    );
     assert.equal(get("p/eof.py"), "final\n");
   });
 
@@ -475,9 +543,16 @@ describe("applyPatch", () => {
 
 describe("runTool", () => {
   test("offers exactly bash, read, write, edit and patch, each with required arguments", () => {
-    assert.deepEqual(TOOLS.map((t) => t.name), ["bash", "read", "write", "edit", "patch"]);
+    assert.deepEqual(
+      TOOLS.map((t) => t.name),
+      ["bash", "read", "write", "edit", "patch"],
+    );
     for (const t of TOOLS) {
-      const params = t.parameters as { type: string; required: string[]; properties: Record<string, unknown> };
+      const params = t.parameters as {
+        type: string;
+        required: string[];
+        properties: Record<string, unknown>;
+      };
       assert.equal(params.type, "object");
       assert.ok(params.required.length > 0);
       for (const r of params.required) assert.ok(r in params.properties, `${t.name}.${r}`);
@@ -487,7 +562,10 @@ describe("runTool", () => {
 
   test("runs a tool by name", () => {
     put("t/a.txt", "hi\n");
-    assert.deepEqual(runTool("read", { path: "t/a.txt" }), { output: "     1\thi", isError: false });
+    assert.deepEqual(runTool("read", { path: "t/a.txt" }), {
+      output: "     1\thi",
+      isError: false,
+    });
   });
 
   test("reports an unknown tool and lists the real ones", () => {
@@ -500,16 +578,30 @@ describe("runTool", () => {
     assert.match(runTool("read", {}).output, /missing required argument "path"/);
     assert.match(runTool("bash", { command: "" }).output, /must not be empty/);
     assert.match(runTool("write", { path: "x", content: 5 }).output, /"content" must be a string/);
-    assert.match(runTool("read", { path: "t/a.txt", offset: "abc" }).output, /"offset" must be a number/);
-    assert.match(runTool("edit", { path: "t/a.txt", old_string: "hi", new_string: "yo", replace_all: "maybe" }).output, /true or false/);
+    assert.match(
+      runTool("read", { path: "t/a.txt", offset: "abc" }).output,
+      /"offset" must be a number/,
+    );
+    assert.match(
+      runTool("edit", { path: "t/a.txt", old_string: "hi", new_string: "yo", replace_all: "maybe" })
+        .output,
+      /true or false/,
+    );
     assert.equal(runTool("read", {}).isError, true);
   });
 
   test("accepts numbers and booleans sent as strings", () => {
     put("t/n.txt", "1\n2\n3\n");
-    assert.equal(runTool("read", { path: "t/n.txt", offset: "2", limit: "1" }).output, "     2\t2\n\n[1 more lines; read again with offset=3]");
+    assert.equal(
+      runTool("read", { path: "t/n.txt", offset: "2", limit: "1" }).output,
+      "     2\t2\n\n[1 more lines; read again with offset=3]",
+    );
     known("t/b.txt", "a a\n");
-    assert.equal(runTool("edit", { path: "t/b.txt", old_string: "a", new_string: "b", replace_all: "true" }).isError, false);
+    assert.equal(
+      runTool("edit", { path: "t/b.txt", old_string: "a", new_string: "b", replace_all: "true" })
+        .isError,
+      false,
+    );
     assert.equal(get("t/b.txt"), "b b\n");
   });
 
@@ -526,6 +618,9 @@ describe("runTool", () => {
   });
 
   test("a failing command is a normal result, not a tool error", () => {
-    assert.deepEqual(runTool("bash", { command: "exit 2" }), { output: "[exit code: 2]", isError: false });
+    assert.deepEqual(runTool("bash", { command: "exit 2" }), {
+      output: "[exit code: 2]",
+      isError: false,
+    });
   });
 });

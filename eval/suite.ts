@@ -24,7 +24,8 @@ export type Task = {
 };
 export type Suite = { version: 1; name: string; cases: Task[]; base?: unknown; sweep?: unknown };
 const id = /^[a-z][a-z0-9-]{0,63}$/;
-const object = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
+const object = (x: unknown): x is Record<string, unknown> =>
+  !!x && typeof x === "object" && !Array.isArray(x);
 function fields(x: unknown, keys: string[]) {
   if (!object(x) || Object.keys(x).some((k) => !keys.includes(k)))
     throw Error("Invalid fields, expected " + keys.join(", "));
@@ -37,7 +38,8 @@ function files(x: Record<string, string>) {
     !object(x) ||
     Object.keys(x).length > 16 ||
     Object.entries(x).some(
-      ([k, v]) => !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$/.test(k) || typeof v !== "string" || v.length > 65536,
+      ([k, v]) =>
+        !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$/.test(k) || typeof v !== "string" || v.length > 65536,
     ) ||
     new Set(Object.keys(x).map((k) => k.toLowerCase())).size !== Object.keys(x).length
   )
@@ -48,14 +50,21 @@ export function guard(t: Task, tool: string, args: unknown) {
   if (["working_memory", "planning", "keel"].includes(tool)) return;
   if (typeof args.path === "string" && Object.hasOwn(t.files, args.path)) {
     if (tool === "read") return;
-    if (tool === "edit" && t.tier === "E3" && Object.hasOwn(t.expect.files ?? {}, args.path)) return;
+    if (tool === "edit" && t.tier === "E3" && Object.hasOwn(t.expect.files ?? {}, args.path))
+      return;
   }
   throw new Halt("guard_blocked");
 }
 export function suite(input: unknown, scripted: boolean) {
   const s = input as Suite;
   fields(s, ["version", "name", "cases", "base", "sweep"]);
-  if (s.version !== 1 || !text(s.name) || !id.test(s.name) || !Array.isArray(s.cases) || !s.cases.length)
+  if (
+    s.version !== 1 ||
+    !text(s.name) ||
+    !id.test(s.name) ||
+    !Array.isArray(s.cases) ||
+    !s.cases.length
+  )
     throw Error("Invalid suite");
   const tasks = new Map<string, Task>();
   for (const t of s.cases) {
@@ -126,7 +135,9 @@ export function check(t: Task, events: Observation[], actual: Record<string, str
       !object(e.args) ||
       !e.step ||
       e.step <= (steps[i - 1]?.step ?? 0) ||
-      Object.entries(c.args).some(([k, v]) => !isDeepStrictEqual((e.args as Action["args"])[k], v)) ||
+      Object.entries(c.args).some(
+        ([k, v]) => !isDeepStrictEqual((e.args as Action["args"])[k], v),
+      ) ||
       (c.contains && !e.visible.includes(c.contains))
     )
       failures.push("call " + (i + 1) + " " + c.tool);

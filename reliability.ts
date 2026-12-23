@@ -19,13 +19,24 @@ const sessions = new WeakMap<Usage, Session>();
 export const session = (u: Usage) => sessions.get(u);
 export function failureClass(reason: string) {
   if (reason === "model_finished") return "none";
-  if (reason === "tests_failed" || reason === "verification_failed" || reason === "verification_error")
+  if (
+    reason === "tests_failed" ||
+    reason === "verification_failed" ||
+    reason === "verification_error"
+  )
     return "verification";
   if (reason === "refused") return "agent_behavior";
-  if (reason === "model_error" || reason === "connection_error" || reason === "provider_timeout" || reason === "rate_limit") return "provider";
+  if (
+    reason === "model_error" ||
+    reason === "connection_error" ||
+    reason === "provider_timeout" ||
+    reason === "rate_limit"
+  )
+    return "provider";
   if (reason === "loop_detected" || reason === "no_progress" || reason === "no_command")
     return "agent_behavior";
-  if (reason === "context_exhausted" || reason === "invalid_reply" || reason === "cut_off") return "protocol";
+  if (reason === "context_exhausted" || reason === "invalid_reply" || reason === "cut_off")
+    return "protocol";
   if (reason.endsWith("_limit") || reason === "usage_missing") return "budget";
   if (reason === "cancelled") return "cancelled";
   if (reason === "replay_mismatch" || reason === "checkpoint_error") return "harness";
@@ -121,7 +132,8 @@ export class Session {
         recovery: o.recovery ?? recovery,
         completionPolicy: o.completionPolicy ?? completionPolicy,
         coding: { ...coding, ...o.coding },
-        verificationGraph: o.verificationGraph ?? (verificationGraph && parseGraph(verificationGraph)),
+        verificationGraph:
+          o.verificationGraph ?? (verificationGraph && parseGraph(verificationGraph)),
         context: o.context ?? context,
         tools: o.tools ?? tools,
         systemPrompt: o.systemPrompt ?? systemPrompt,
@@ -176,12 +188,18 @@ export class Session {
     const extensions = { activation: o.activation, recovery: o.recovery };
     if (this.tape?.replay) {
       const c = this.tape.data.controls;
-      if (JSON.stringify(extensions) !== JSON.stringify({ activation: c?.activation, recovery: c?.recovery }))
+      if (
+        JSON.stringify(extensions) !==
+        JSON.stringify({ activation: c?.activation, recovery: c?.recovery })
+      )
         throw new Halt("replay_mismatch", "research controls changed");
       if (
         (JSON.stringify(o.context) !== JSON.stringify(c?.context) ||
           this.tape.data.features?.context_management !== f.context_management) &&
-        (o.context?.strategy || c?.context?.strategy || o.context?.threshold || c?.context?.threshold)
+        (o.context?.strategy ||
+          c?.context?.strategy ||
+          o.context?.threshold ||
+          c?.context?.threshold)
       )
         throw new Halt("replay_mismatch", "context strategy changed");
     }
@@ -197,19 +215,24 @@ export class Session {
       throw Error("activation requires native, enabled model-controlled features");
     if (
       o.recovery?.trigger === "test_failure" &&
-      (!this.coding.policies.test_feedback || this.coding.policies.test_feedback.control === "model")
+      (!this.coding.policies.test_feedback ||
+        this.coding.policies.test_feedback.control === "model")
     )
       throw Error("test_failure requires automatic test feedback");
     if (o.recovery?.trigger === "invalid_tool_call" && !f.native_tools)
       throw Error("invalid_tool_call requires native_tools");
-    if (o.recovery?.strategy === "rollback" && (!f.native_tools || !this.coding.policies.git?.allowUndo))
+    if (
+      o.recovery?.strategy === "rollback" &&
+      (!f.native_tools || !this.coding.policies.git?.allowUndo)
+    )
       throw Error("rollback requires native git allowUndo");
     if (o.conversation) {
       if (!f.native_tools || o.record || o.replay || o.checkpoint || o.resume)
         throw Error("a conversation needs native tools and keeps its own state");
       const old = o.conversation.coding;
       // A plan that Keel enforces belongs to the message it was made for.
-      const stale = this.coding.policies.planning?.control === "harness" && old?.steps.some((s) => !s.done);
+      const stale =
+        this.coding.policies.planning?.control === "harness" && old?.steps.some((s) => !s.done);
       if (old) this.coding.state = { ...old, failures: 0, ...(stale ? { steps: [] } : {}) };
       o.conversation.coding = this.coding.state;
     }
@@ -346,7 +369,8 @@ export class Session {
     if (l.tokens && u.input_tokens + u.output_tokens >= l.tokens) throw new Halt("token_limit");
     if (
       l.costUsd &&
-      (u.input_tokens * l.inputUsdPerMillion! + u.output_tokens * l.outputUsdPerMillion!) / 1e6 >= l.costUsd
+      (u.input_tokens * l.inputUsdPerMillion! + u.output_tokens * l.outputUsdPerMillion!) / 1e6 >=
+        l.costUsd
     )
       throw new Halt("cost_limit");
   }
@@ -457,7 +481,8 @@ export class Session {
     return true;
   }
   async recoverTest(messages: Message[]) {
-    if (!this.intervene("test_failure", messages) || this.options.recovery?.strategy !== "rollback") return;
+    if (!this.intervene("test_failure", messages) || this.options.recovery?.strategy !== "rollback")
+      return;
     this.before("tool");
     const call: ToolCallPart = { type: "tool_call", name: "rollback", id: "rollback", args: {} };
     const execute = async (): Promise<Part> => ({
@@ -465,7 +490,9 @@ export class Session {
       callId: call.id,
       output: await this.coding.rollback(),
     });
-    const part = await this.measured(call, () => (this.tape ? this.tape.tool(call, execute) : execute()));
+    const part = await this.measured(call, () =>
+      this.tape ? this.tape.tool(call, execute) : execute(),
+    );
     if (part.type === "tool_result") {
       this.lifecycle.emit(
         "decision",
@@ -501,7 +528,12 @@ export class Session {
     else this.check();
     // Reading files is safe to repeat, so only a check makes the checkpoint unsafe to resume.
     if (this.checkpoint && "node" in args) this.save(this.checkpoint, true);
-    const call: ToolCallPart = { type: "tool_call", name: "verification_graph", id: "automatic", args };
+    const call: ToolCallPart = {
+      type: "tool_call",
+      name: "verification_graph",
+      id: "automatic",
+      args,
+    };
     const execute = async (): Promise<Part> => ({
       type: "tool_result",
       callId: call.id,
@@ -520,7 +552,11 @@ export class Session {
     if (typeof result.halted === "string") throw new Halt("verification_error", result.halted);
     return result;
   }
-  async batch(calls: ToolCallPart[], messages: Message[], execute: (c: ToolCallPart) => Promise<Part>) {
+  async batch(
+    calls: ToolCallPart[],
+    messages: Message[],
+    execute: (c: ToolCallPart) => Promise<Part>,
+  ) {
     const cap = this.features.execution_budgets ? this.options.limits?.tools : undefined;
     if (cap && this.tools + calls.length > cap) throw new Halt("tool_limit");
     if (this.checkpoint) this.save(this.checkpoint, true);
@@ -547,13 +583,17 @@ export class Session {
       const refused = async (): Promise<Part | undefined> => {
         const output = hidden ? undefined : await this.options.guard?.check(call, this.signal);
         ran = output === undefined;
-        return output === undefined ? undefined : { type: "tool_result", callId: call.id, output, isError: true };
+        return output === undefined
+          ? undefined
+          : { type: "tool_result", callId: call.id, output, isError: true };
       };
       const dispatch = async () =>
         hidden
           ? unavailable()
           : ((await refused()) ??
-            (this.coding.enabled ? this.coding.dispatch(call, available, normal, defer) : normal()));
+            (this.coding.enabled
+              ? this.coding.dispatch(call, available, normal, defer)
+              : normal()));
       const run = async () => {
         const part = this.tape ? await this.tape.tool(call, dispatch) : await dispatch();
         if (this.tape?.replay) {
@@ -574,7 +614,9 @@ export class Session {
       const rec = trace(this.usage);
       try {
         results.push(
-          await this.measured(call, () => (rec ? rec.tool(call, run, (e) => e instanceof Submitted) : run())),
+          await this.measured(call, () =>
+            rec ? rec.tool(call, run, (e) => e instanceof Submitted) : run(),
+          ),
         );
       } catch (error) {
         this.check();
@@ -585,7 +627,9 @@ export class Session {
   }
   observe(calls: ToolCallPart[], parts: Part[], messages?: Message[]) {
     const hash = (v: unknown) => createHash("sha256").update(JSON.stringify(v)).digest("hex");
-    const outputs = parts.map((p) => (p.type === "tool_result" ? [p.isError ?? false, p.output] : null));
+    const outputs = parts.map((p) =>
+      p.type === "tool_result" ? [p.isError ?? false, p.output] : null,
+    );
     const key = hash([calls.map((c) => [c.name, c.args]), outputs]);
     // Distinct successful edits often have identical acknowledgments.
     const mutation = calls.some(
@@ -632,12 +676,20 @@ export class Session {
     if (!this.path || !this.checkpoint) return;
     const saved = JSON.parse(readFileSync(this.path, "utf8")) as Snapshot;
     if (saved.busy !== false || saved.identity !== this.identity) return;
-    this.save({ step: saved.step, messages: saved.messages, pending: saved.pending, streak: saved.streak });
+    this.save({
+      step: saved.step,
+      messages: saved.messages,
+      pending: saved.pending,
+      streak: saved.streak,
+    });
   }
   finish() {
     if (this.path) {
       const tmp = this.path + "." + randomUUID();
-      writeFileSync(tmp, JSON.stringify({ version: 1, finished: true }), { flag: "wx", mode: 0o600 });
+      writeFileSync(tmp, JSON.stringify({ version: 1, finished: true }), {
+        flag: "wx",
+        mode: 0o600,
+      });
       renameSync(tmp, this.path);
     }
   }
@@ -658,8 +710,12 @@ export class Session {
       { env: run?.env },
     );
     this.check();
-    this.verification = result.error || result.signal ? "error" : result.status === 0 ? "passed" : "failed";
-    trace(this.usage)?.event("verification.completed", { result: this.verification, exit_code: result.status });
+    this.verification =
+      result.error || result.signal ? "error" : result.status === 0 ? "passed" : "failed";
+    trace(this.usage)?.event("verification.completed", {
+      result: this.verification,
+      exit_code: result.status,
+    });
     if (this.verification !== "passed") throw new Halt("verification_" + this.verification);
   }
 }

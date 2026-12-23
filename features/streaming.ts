@@ -7,14 +7,27 @@ type WireUsage = {
   prompt_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number };
 };
 type WireError = { message?: string; code?: unknown };
-export type WireReply = { choices?: { message: object; finish_reason?: string }[]; usage?: WireUsage | null; error?: WireError };
+export type WireReply = {
+  choices?: { message: object; finish_reason?: string }[];
+  usage?: WireUsage | null;
+  error?: WireError;
+};
 type Delta = {
   content?: string | null;
   reasoning?: string | null;
   reasoning_details?: ({ index?: number } & Record<string, unknown>)[];
-  tool_calls?: { index?: number; id?: string; type?: string; function?: { name?: string; arguments?: string } }[];
+  tool_calls?: {
+    index?: number;
+    id?: string;
+    type?: string;
+    function?: { name?: string; arguments?: string };
+  }[];
 };
-type Chunk = { choices?: { delta?: Delta; finish_reason?: string | null }[]; usage?: WireUsage | null; error?: WireError };
+type Chunk = {
+  choices?: { delta?: Delta; finish_reason?: string | null }[];
+  usage?: WireUsage | null;
+  error?: WireError;
+};
 
 const JOINED = ["text", "summary", "signature", "data"];
 
@@ -51,9 +64,14 @@ export async function readReply(res: Response, alive: () => void = () => {}): Pr
     content += delta.content ?? "";
     reasoning += delta.reasoning ?? "";
     for (const c of delta.tool_calls ?? []) {
-      const index = c.index === undefined ? (c.id || !calls.length ? calls.length : calls.length - 1) : c.index;
+      const index =
+        c.index === undefined ? (c.id || !calls.length ? calls.length : calls.length - 1) : c.index;
       validateIndex(index);
-      const call = (calls[index] ??= { id: "", type: "function", function: { name: "", arguments: "" } });
+      const call = (calls[index] ??= {
+        id: "",
+        type: "function",
+        function: { name: "", arguments: "" },
+      });
       call.id = c.id || call.id;
       call.type = c.type || call.type;
       call.function.name += c.function?.name ?? "";
@@ -62,7 +80,8 @@ export async function readReply(res: Response, alive: () => void = () => {}): Pr
     for (const { index = 0, ...part } of delta.reasoning_details ?? []) {
       validateIndex(index);
       const into = (details[index] ??= {});
-      for (const [k, v] of Object.entries(part)) into[k] = JOINED.includes(k) && typeof into[k] === "string" ? into[k] + String(v) : v;
+      for (const [k, v] of Object.entries(part))
+        into[k] = JOINED.includes(k) && typeof into[k] === "string" ? into[k] + String(v) : v;
     }
   };
   const decoder = new TextDecoder();

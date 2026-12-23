@@ -22,7 +22,11 @@ import type { Usage } from "./model.ts";
 import type { TextReplies } from "./features/registry.ts";
 import { DONE, NO_COMMAND, systemPromptFor } from "./prompts.ts";
 
-type ChatMessage = { role: "system" | "user" | "assistant"; content: string | null; tool_calls?: { function: unknown }[] } & Reasoning;
+type ChatMessage = {
+  role: "system" | "user" | "assistant";
+  content: string | null;
+  tool_calls?: { function: unknown }[];
+} & Reasoning;
 
 const COMMAND_BLOCK = /```bash\s*\n([\s\S]*?)\n```/g;
 const MAX_CONSECUTIVE_NO_COMMAND = 3;
@@ -36,7 +40,14 @@ const readers: Record<TextReplies, (content: string) => { commands: string[]; te
 };
 
 export type Rejection = {
-  reason: "tool_call" | "empty" | "several_blocks" | "unfinished_block" | "other_block" | "tool_markup" | "no_block";
+  reason:
+    | "tool_call"
+    | "empty"
+    | "several_blocks"
+    | "unfinished_block"
+    | "other_block"
+    | "tool_markup"
+    | "no_block";
   bash_blocks: number;
   other_blocks: number;
 };
@@ -46,20 +57,21 @@ export function rejection(content: string, replies: TextReplies = "strict", call
   const fences = [...content.matchAll(/^[ \t]*```[ \t]*([^\s`]*)/gm)].map((m) => m[1]);
   const opened = fences.filter((tag) => tag === "bash").length;
   const other = Math.max(0, Math.ceil((fences.length - opened * 2) / 2));
-  const markup = /<\|?(?:tool_call|function|channel|invoke)|to=functions?\.|"(?:cmd|command|tool_name|tool_calls)"\s*:/;
+  const markup =
+    /<\|?(?:tool_call|function|channel|invoke)|to=functions?\.|"(?:cmd|command|tool_name|tool_calls)"\s*:/;
   const reason = calls
     ? "tool_call"
     : !content.trim()
-    ? "empty"
-    : bash > 1
-      ? "several_blocks"
-      : opened > bash
-        ? "unfinished_block"
-        : other
-          ? "other_block"
-          : markup.test(content)
-            ? "tool_markup"
-            : "no_block";
+      ? "empty"
+      : bash > 1
+        ? "several_blocks"
+        : opened > bash
+          ? "unfinished_block"
+          : other
+            ? "other_block"
+            : markup.test(content)
+              ? "tool_markup"
+              : "no_block";
   return { reason, bash_blocks: bash, other_blocks: other };
 }
 
@@ -67,7 +79,10 @@ const MAX_REJECTED_CHARS = 4_000;
 
 export function rejectedReply(content: string, facts: Rejection): string {
   const safe = redact(content.slice(0, MAX_REJECTED_CHARS * 2));
-  const shown = safe.length > MAX_REJECTED_CHARS || content.length > MAX_REJECTED_CHARS * 2 ? safe.slice(0, MAX_REJECTED_CHARS) + "\n[cut]" : safe;
+  const shown =
+    safe.length > MAX_REJECTED_CHARS || content.length > MAX_REJECTED_CHARS * 2
+      ? safe.slice(0, MAX_REJECTED_CHARS) + "\n[cut]"
+      : safe;
   return [
     `${facts.reason} (${facts.bash_blocks} bash, ${facts.other_blocks} other)`,
     ...shown.split(/\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/),
@@ -101,7 +116,8 @@ export function textAdapter(model: string, replies: TextReplies = "strict"): Ada
     },
 
     fromWire(response) {
-      const choice = (response as { choices: { message: ChatMessage; finish_reason?: string }[] }).choices[0];
+      const choice = (response as { choices: { message: ChatMessage; finish_reason?: string }[] })
+        .choices[0];
       const msg = choice.message;
       const { commands, text } = readers[replies](msg.content ?? "");
       const parts = reasoningParts(msg);
@@ -114,7 +130,13 @@ export function textAdapter(model: string, replies: TextReplies = "strict"): Ada
           args: { command: commands[0] },
         });
       }
-      return { role: "assistant", parts, provider: PROVIDER, raw: msg, finish: choice.finish_reason };
+      return {
+        role: "assistant",
+        parts,
+        provider: PROVIDER,
+        raw: msg,
+        finish: choice.finish_reason,
+      };
     },
   };
 }
@@ -130,7 +152,8 @@ export function runBash(command: string): string {
 }
 function bashOutput(r: Output) {
   const [firstLine, ...rest] = (r.stdout ?? "").split("\n");
-  if (!r.error && r.status === 0 && firstLine.trim() === DONE) throw new Submitted(rest.join("\n").trim());
+  if (!r.error && r.status === 0 && firstLine.trim() === DONE)
+    throw new Submitted(rest.join("\n").trim());
   const out = r.error ? `error: ${r.error.message}` : `exit=${r.status}\n${r.stdout}${r.stderr}`;
   return out.slice(-MAX_OUTPUT_CHARS);
 }
@@ -144,7 +167,8 @@ async function runTextTool(call: ToolCallPart, signal?: AbortSignal): Promise<Pa
   });
   if (call.name !== "bash") return result(`error: unknown tool ${call.name}`, true);
   const command = (call.args as { command?: unknown } | null)?.command;
-  if (typeof command !== "string") return result('error: expected arguments {"command": "<string>"}', true);
+  if (typeof command !== "string")
+    return result('error: expected arguments {"command": "<string>"}', true);
   console.error("$ " + command);
   return result(bashOutput(await launch(["bash", "-c", command], 120000, signal)));
 }
@@ -157,7 +181,10 @@ export async function textLoop(
   features: Features,
 ): Promise<string> {
   const run = session(usage) ?? new Session(usage, features, {}, task, "custom");
-  const messages: Message[] = run.restored?.messages ?? [say("system", systemPromptFor("text", run.options)), say("user", task)];
+  const messages: Message[] = run.restored?.messages ?? [
+    say("system", systemPromptFor("text", run.options)),
+    say("user", task),
+  ];
   const next = managedChat(features);
   const rec = trace(usage);
   let pending = run.restored?.pending ?? (run.coding.state.reviewed ? "" : undefined);
@@ -199,12 +226,22 @@ export async function textLoop(
       const raw = msg.raw as ChatMessage | undefined;
       const called = raw?.tool_calls ?? [];
       const said = raw?.content ?? textOf(msg.parts);
-      const reply = called.length ? [said, JSON.stringify(called.map((c) => c.function))].filter(Boolean).join("\n") : said;
+      const reply = called.length
+        ? [said, JSON.stringify(called.map((c) => c.function))].filter(Boolean).join("\n")
+        : said;
       const facts = rejection(said, run.options.textReplies, called.length);
-      rec?.event("reply.rejected", { ...facts, chars: reply.length, ...(rec.full ? { reply: redact(reply) } : {}) });
+      rec?.event("reply.rejected", {
+        ...facts,
+        chars: reply.length,
+        ...(rec.full ? { reply: redact(reply) } : {}),
+      });
       console.error(rejectedReply(reply, facts));
       if (++noCommandStreak >= MAX_CONSECUTIVE_NO_COMMAND)
-        return stop(usage, "no_command", `stopped: no command in ${noCommandStreak} consecutive replies`);
+        return stop(
+          usage,
+          "no_command",
+          `stopped: no command in ${noCommandStreak} consecutive replies`,
+        );
       messages.push(say("user", NO_COMMAND));
     } catch (e) {
       if (!(e instanceof Submitted)) throw e;

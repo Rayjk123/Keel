@@ -24,7 +24,11 @@ const MAX_TIMEOUT_S = 600;
 const DEFAULT_READ_LINES = 2_000;
 const MAX_LINE_CHARS = 2_000;
 
-function str(args: Args, key: string, { optional = false, allowEmpty = true } = {}): string | undefined {
+function str(
+  args: Args,
+  key: string,
+  { optional = false, allowEmpty = true } = {},
+): string | undefined {
   const value = args[key];
   if (value === undefined || value === null) {
     if (optional) return undefined;
@@ -39,7 +43,8 @@ function num(args: Args, key: string): number | undefined {
   const value = args[key];
   if (value === undefined || value === null) return undefined;
   const n = typeof value === "string" && value.trim() !== "" ? Number(value) : value;
-  if (typeof n !== "number" || !Number.isFinite(n)) throw new ToolError(`argument "${key}" must be a number`);
+  if (typeof n !== "number" || !Number.isFinite(n))
+    throw new ToolError(`argument "${key}" must be a number`);
   return n;
 }
 
@@ -64,8 +69,10 @@ const resolve = (p: string) => path.resolve(process.cwd(), p);
 const fileState = new AsyncLocalStorage<Map<string, string>>();
 const direct = new Map<string, string>();
 const seen = () => fileState.getStore() ?? direct;
-export const withFileState = <T>(run: () => T, files = new Map<string, string>()) => fileState.run(files, run);
-const fingerprint = (content: string | Buffer) => createHash("sha256").update(content).digest("hex");
+export const withFileState = <T>(run: () => T, files = new Map<string, string>()) =>
+  fileState.run(files, run);
+const fingerprint = (content: string | Buffer) =>
+  createHash("sha256").update(content).digest("hex");
 function identity(p: string): string {
   const full = resolve(p);
   try {
@@ -79,7 +86,6 @@ const remember = (p: string, content: string) => seen().set(identity(p), fingerp
 export function forgetFiles(): void {
   seen().clear();
 }
-
 
 function readText(p: string): string {
   const full = resolve(p);
@@ -102,7 +108,8 @@ function writeText(p: string, content: string): void {
   remember(p, content);
 }
 
-const lineCount = (text: string) => (text === "" ? 0 : text.split("\n").length - (text.endsWith("\n") ? 1 : 0));
+const lineCount = (text: string) =>
+  text === "" ? 0 : text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
 
 export function shell(command: string, timeoutS = DEFAULT_TIMEOUT_S): string {
   const r = spawnSync("bash", ["-c", command], {
@@ -130,12 +137,14 @@ export function readFile(p: string, offset = 1, limit = DEFAULT_READ_LINES): str
   const lines = text.split("\n");
   if (text.endsWith("\n")) lines.pop();
   if (offset < 1) throw new ToolError("offset must be 1 or more");
-  if (offset > lines.length) throw new ToolError(`offset ${offset} is past the end of the file (${lines.length} lines)`);
+  if (offset > lines.length)
+    throw new ToolError(`offset ${offset} is past the end of the file (${lines.length} lines)`);
   const end = Math.min(lines.length, offset - 1 + Math.max(1, limit));
   const body = lines
     .slice(offset - 1, end)
     .map((line, i) => {
-      const shown = line.length > MAX_LINE_CHARS ? `${line.slice(0, MAX_LINE_CHARS)}... [line cut]` : line;
+      const shown =
+        line.length > MAX_LINE_CHARS ? `${line.slice(0, MAX_LINE_CHARS)}... [line cut]` : line;
       return `${String(offset + i).padStart(6)}\t${shown}`;
     })
     .join("\n");
@@ -149,7 +158,9 @@ function requireRead(p: string, action: string): void {
   const known = seen().get(identity(p));
   if (known === undefined) throw new ToolError(`${p}: read the file before you ${action} it`);
   if (known !== fingerprint(fs.readFileSync(full))) {
-    throw new ToolError(`${p} has changed since you last read it. Read it again before you ${action} it.`);
+    throw new ToolError(
+      `${p} has changed since you last read it. Read it again before you ${action} it.`,
+    );
   }
 }
 
@@ -168,7 +179,11 @@ type Strategy = { name: string; find(content: string, pattern: string): Span[] }
 function exactSpans(content: string, pattern: string): Span[] {
   const spans: Span[] = [];
   if (!pattern) return spans;
-  for (let i = content.indexOf(pattern); i !== -1; i = content.indexOf(pattern, i + pattern.length)) {
+  for (
+    let i = content.indexOf(pattern);
+    i !== -1;
+    i = content.indexOf(pattern, i + pattern.length)
+  ) {
     spans.push({ start: i, end: i + pattern.length });
   }
   return spans;
@@ -205,7 +220,10 @@ const STRATEGIES: Strategy[] = [
   { name: "exact", find: exactSpans },
   { name: "ignoring trailing whitespace", find: lineSpans((l) => l.trimEnd()) },
   { name: "ignoring indentation", find: lineSpans((l) => l.trim()) },
-  { name: "ignoring whitespace differences", find: lineSpans((l) => l.trim().replace(/\s+/g, " ")) },
+  {
+    name: "ignoring whitespace differences",
+    find: lineSpans((l) => l.trim().replace(/\s+/g, " ")),
+  },
 ];
 
 export type Match = { spans: Span[]; strategy: string };
@@ -220,7 +238,8 @@ export function findText(content: string, pattern: string): Match {
 
 function bigrams(s: string): Map<string, number> {
   const m = new Map<string, number>();
-  for (let i = 0; i < s.length - 1; i++) m.set(s.slice(i, i + 2), (m.get(s.slice(i, i + 2)) ?? 0) + 1);
+  for (let i = 0; i < s.length - 1; i++)
+    m.set(s.slice(i, i + 2), (m.get(s.slice(i, i + 2)) ?? 0) + 1);
   return m;
 }
 
@@ -234,14 +253,19 @@ function similarity(a: string, b: string): number {
 }
 
 function closestLine(content: string, pattern: string): string {
-  const first = pattern.split("\n").map((l) => l.trim()).find(Boolean);
+  const first = pattern
+    .split("\n")
+    .map((l) => l.trim())
+    .find(Boolean);
   if (!first) return "";
   let best = { score: 0, line: 0, text: "" };
   content.split("\n").forEach((text, i) => {
     const score = similarity(first, text.trim());
     if (score > best.score) best = { score, line: i + 1, text };
   });
-  return best.score >= 0.5 ? ` The closest line is ${best.line}: ${JSON.stringify(best.text.trim())}.` : "";
+  return best.score >= 0.5
+    ? ` The closest line is ${best.line}: ${JSON.stringify(best.text.trim())}.`
+    : "";
 }
 
 function lineOf(content: string, index: number): number {
@@ -251,23 +275,40 @@ function lineOf(content: string, index: number): number {
 function changeSummary(before: string, start: number, oldText: string, newText: string): string {
   const line = lineOf(before, start);
   const show = (prefix: string, text: string) =>
-    text === "" ? [] : text.split("\n").slice(0, 20).map((l) => `${prefix}${l}`);
+    text === ""
+      ? []
+      : text
+          .split("\n")
+          .slice(0, 20)
+          .map((l) => `${prefix}${l}`);
   const removed = show("-", oldText);
   const added = show("+", newText);
   return [`@@ line ${line}`, ...removed, ...added].join("\n");
 }
 
-export function replaceText(content: string, oldText: string, newText: string, replaceAll: boolean, label: string) {
+export function replaceText(
+  content: string,
+  oldText: string,
+  newText: string,
+  replaceAll: boolean,
+  label: string,
+) {
   const match = findText(content, oldText);
   if (!match.spans.length) {
     if (newText && content.includes(newText)) {
-      throw new ToolError(`${label}: the text to replace was not found, but the new text is already there, so the change may already be applied`);
+      throw new ToolError(
+        `${label}: the text to replace was not found, but the new text is already there, so the change may already be applied`,
+      );
     }
-    throw new ToolError(`${label}: the text to replace was not found. Read the file again and copy the text exactly.${closestLine(content, oldText)}`);
+    throw new ToolError(
+      `${label}: the text to replace was not found. Read the file again and copy the text exactly.${closestLine(content, oldText)}`,
+    );
   }
   if (match.spans.length > 1 && !replaceAll) {
     const lines = match.spans.map((s) => lineOf(content, s.start)).join(", ");
-    throw new ToolError(`${label}: the text to replace appears ${match.spans.length} times (lines ${lines}). Include more surrounding lines to pick one, or set replace_all to true.`);
+    throw new ToolError(
+      `${label}: the text to replace appears ${match.spans.length} times (lines ${lines}). Include more surrounding lines to pick one, or set replace_all to true.`,
+    );
   }
   let result = "";
   let cursor = 0;
@@ -287,7 +328,8 @@ export function replaceText(content: string, oldText: string, newText: string, r
 
 export function editFile(p: string, oldText: string, newText: string, replaceAll = false): string {
   if (oldText === "") throw new ToolError("old_string is empty; use write to create a file");
-  if (oldText === newText) throw new ToolError("old_string and new_string are the same, so there is nothing to change");
+  if (oldText === newText)
+    throw new ToolError("old_string and new_string are the same, so there is nothing to change");
   const content = readText(p);
   requireRead(p, "edit");
   const r = replaceText(content, oldText, newText, replaceAll, p);
@@ -321,7 +363,11 @@ export function parsePatch(text: string): PatchOp[] {
   let current: PatchOp | undefined;
   let hunk: Hunk | undefined;
   const flushHunk = () => {
-    while (hunk?.lines.length && hunk.lines[hunk.lines.length - 1].op === " " && hunk.lines[hunk.lines.length - 1].text.trim() === "") {
+    while (
+      hunk?.lines.length &&
+      hunk.lines[hunk.lines.length - 1].op === " " &&
+      hunk.lines[hunk.lines.length - 1].text.trim() === ""
+    ) {
       hunk.lines.pop();
     }
     if (current?.kind === "update" && hunk && hunk.lines.length) current.hunks.push(hunk);
@@ -352,11 +398,15 @@ export function parsePatch(text: string): PatchOp[] {
       // end-of-file marker — no action needed
     } else if (current?.kind === "add") {
       if (line.startsWith("+")) current.lines.push(line.slice(1));
-      else if (line !== "") throw new ToolError(`Add File ${current.path}: every line must start with "+"`);
+      else if (line !== "")
+        throw new ToolError(`Add File ${current.path}: every line must start with "+"`);
     } else if (current?.kind === "update") {
       if (line.startsWith("@@")) {
         flushHunk();
-        const hint = line.replace(/^@@\s*/, "").replace(/\s*@@\s*$/, "").trim();
+        const hint = line
+          .replace(/^@@\s*/, "")
+          .replace(/\s*@@\s*$/, "")
+          .trim();
         hunk = { hint: hint || undefined, lines: [] };
       } else if (line.startsWith("\\")) {
         // no-diff context line — skip
@@ -371,9 +421,13 @@ export function parsePatch(text: string): PatchOp[] {
     }
   }
   flush();
-  if (!ops.length) throw new ToolError("the patch has no file sections; start one with *** Update File:, *** Add File: or *** Delete File:");
+  if (!ops.length)
+    throw new ToolError(
+      "the patch has no file sections; start one with *** Update File:, *** Add File: or *** Delete File:",
+    );
   for (const op of ops) {
-    if (op.kind === "update" && !op.hunks.length && !op.moveTo) throw new ToolError(`Update File ${op.path}: no changes found`);
+    if (op.kind === "update" && !op.hunks.length && !op.moveTo)
+      throw new ToolError(`Update File ${op.path}: no changes found`);
   }
   return ops;
 }
@@ -394,12 +448,15 @@ function applyHunk(content: string, hunk: Hunk, label: string): string {
     const insert = after.join("\n");
     if (hunk.hint) {
       const match = findText(content, hunk.hint);
-      if (!match.spans.length) throw new ToolError(`${label}: could not find the @@ line ${JSON.stringify(hunk.hint)}`);
+      if (!match.spans.length)
+        throw new ToolError(`${label}: could not find the @@ line ${JSON.stringify(hunk.hint)}`);
       const lineEnd = content.indexOf("\n", match.spans[0].end);
       if (lineEnd === -1) return `${content}\n${insert}`;
       return `${content.slice(0, lineEnd + 1)}${insert}\n${content.slice(lineEnd + 1)}`;
     }
-    return content === "" || content.endsWith("\n") ? `${content}${insert}\n` : `${content}\n${insert}\n`;
+    return content === "" || content.endsWith("\n")
+      ? `${content}${insert}\n`
+      : `${content}\n${insert}\n`;
   }
   const oldText = before.join("\n");
   const newText = after.join("\n");
@@ -425,11 +482,13 @@ export function applyPatch(text: string): string {
   const done: string[] = [];
   for (const op of ops) {
     if (op.kind === "add") {
-      if (current(op.path, "") !== null) throw new ToolError(`Add File ${op.path}: the file already exists; use Update File`);
+      if (current(op.path, "") !== null)
+        throw new ToolError(`Add File ${op.path}: the file already exists; use Update File`);
       files.set(op.path, op.lines.length ? `${op.lines.join("\n")}\n` : "");
       done.push(`added ${op.path}`);
     } else if (op.kind === "delete") {
-      if (current(op.path, "delete") === null) throw new ToolError(`Delete File ${op.path}: the file does not exist`);
+      if (current(op.path, "delete") === null)
+        throw new ToolError(`Delete File ${op.path}: the file does not exist`);
       files.set(op.path, null);
       done.push(`deleted ${op.path}`);
     } else if (op.kind === "move") {
@@ -440,7 +499,8 @@ export function applyPatch(text: string): string {
       done.push(`moved ${op.path} -> ${op.to}`);
     } else {
       let content = current(op.path, "patch");
-      if (content === null) throw new ToolError(`Update File ${op.path}: the file does not exist; use Add File`);
+      if (content === null)
+        throw new ToolError(`Update File ${op.path}: the file does not exist; use Add File`);
       op.hunks.forEach((h, i) => {
         content = applyHunk(content!, h, `Update File ${op.path}, change ${i + 1}`);
       });
@@ -473,30 +533,42 @@ export const TOOLS: Tool[] = [
       type: "object",
       properties: {
         command: { type: "string", description: "The command to run" },
-        timeout: { type: "number", description: `Seconds before the command is stopped (default ${DEFAULT_TIMEOUT_S}, at most ${MAX_TIMEOUT_S})` },
+        timeout: {
+          type: "number",
+          description: `Seconds before the command is stopped (default ${DEFAULT_TIMEOUT_S}, at most ${MAX_TIMEOUT_S})`,
+        },
       },
       required: ["command"],
     },
-    run: (a) => shell(str(a, "command", { allowEmpty: false })!, num(a, "timeout") ?? DEFAULT_TIMEOUT_S),
+    run: (a) =>
+      shell(str(a, "command", { allowEmpty: false })!, num(a, "timeout") ?? DEFAULT_TIMEOUT_S),
   },
   {
     name: "read",
-    description:
-      `Read a text file and return its lines with line numbers. Returns up to ${DEFAULT_READ_LINES} lines; use offset and limit to page through long files.`,
+    description: `Read a text file and return its lines with line numbers. Returns up to ${DEFAULT_READ_LINES} lines; use offset and limit to page through long files.`,
     parameters: {
       type: "object",
       properties: {
-        path: { type: "string", description: "Path to the file, absolute or relative to the working directory" },
+        path: {
+          type: "string",
+          description: "Path to the file, absolute or relative to the working directory",
+        },
         offset: { type: "number", description: "Line number to start from (1 is the first line)" },
         limit: { type: "number", description: "Maximum number of lines to return" },
       },
       required: ["path"],
     },
-    run: (a) => readFile(str(a, "path", { allowEmpty: false })!, num(a, "offset") ?? 1, num(a, "limit") ?? DEFAULT_READ_LINES),
+    run: (a) =>
+      readFile(
+        str(a, "path", { allowEmpty: false })!,
+        num(a, "offset") ?? 1,
+        num(a, "limit") ?? DEFAULT_READ_LINES,
+      ),
   },
   {
     name: "write",
-    description: "Create a file, or replace a file's whole contents. Read an existing file before replacing it. Creates missing parent directories. Prefer edit or patch to change part of an existing file.",
+    description:
+      "Create a file, or replace a file's whole contents. Read an existing file before replacing it. Creates missing parent directories. Prefer edit or patch to change part of an existing file.",
     parameters: {
       type: "object",
       properties: {
@@ -518,12 +590,20 @@ export const TOOLS: Tool[] = [
         path: { type: "string", description: "Path to the file" },
         old_string: { type: "string", description: "The existing text to replace" },
         new_string: { type: "string", description: "The text to put in its place" },
-        replace_all: { type: "boolean", description: "Replace every occurrence instead of exactly one" },
+        replace_all: {
+          type: "boolean",
+          description: "Replace every occurrence instead of exactly one",
+        },
       },
       required: ["path", "old_string", "new_string"],
     },
     run: (a) =>
-      editFile(str(a, "path", { allowEmpty: false })!, str(a, "old_string")!, str(a, "new_string")!, bool(a, "replace_all")),
+      editFile(
+        str(a, "path", { allowEmpty: false })!,
+        str(a, "old_string")!,
+        str(a, "new_string")!,
+        bool(a, "replace_all"),
+      ),
   },
   {
     name: "patch",
@@ -543,7 +623,12 @@ export const TOOLS: Tool[] = [
     ].join("\n"),
     parameters: {
       type: "object",
-      properties: { patch: { type: "string", description: "The patch text, from *** Begin Patch to *** End Patch" } },
+      properties: {
+        patch: {
+          type: "string",
+          description: "The patch text, from *** Begin Patch to *** End Patch",
+        },
+      },
       required: ["patch"],
     },
     run: (a) => applyPatch(str(a, "patch", { allowEmpty: false })!),
@@ -552,7 +637,11 @@ export const TOOLS: Tool[] = [
 
 export function runTool(name: string, args: unknown): { output: string; isError: boolean } {
   const tool = TOOLS.find((t) => t.name === name);
-  if (!tool) return { output: `error: unknown tool "${name}". Available tools: ${TOOLS.map((t) => t.name).join(", ")}`, isError: true };
+  if (!tool)
+    return {
+      output: `error: unknown tool "${name}". Available tools: ${TOOLS.map((t) => t.name).join(", ")}`,
+      isError: true,
+    };
   if (args === null || typeof args !== "object" || Array.isArray(args)) {
     return { output: `error: arguments for ${name} must be a JSON object`, isError: true };
   }
@@ -575,7 +664,13 @@ export async function asyncShell(
     const cmd = str(args as Args, "command", { allowEmpty: true })!;
     const seconds = num(args as Args, "timeout") ?? DEFAULT_TIMEOUT_S;
     const { argv, env } = launch(["bash", "-c", cmd]);
-    const r = await command(argv, Math.min(Math.max(seconds, 1), MAX_TIMEOUT_S) * 1000, signal, undefined, { env });
+    const r = await command(
+      argv,
+      Math.min(Math.max(seconds, 1), MAX_TIMEOUT_S) * 1000,
+      signal,
+      undefined,
+      { env },
+    );
     return { output: shellOutput(r, seconds), isError: false };
   } catch (e) {
     if (e instanceof ToolError) return { output: "error: " + e.message, isError: true };

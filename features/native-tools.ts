@@ -61,7 +61,9 @@ export function nativeAdapter(model: string): Adapter {
       const wire: NativeWireMessage[] = messages.flatMap((m): NativeWireMessage[] => {
         if (m.role === "tool") {
           return m.parts.flatMap((p): NativeWireMessage[] =>
-            p.type === "tool_result" ? [{ role: "tool", tool_call_id: p.callId, content: p.output }] : [],
+            p.type === "tool_result"
+              ? [{ role: "tool", tool_call_id: p.callId, content: p.output }]
+              : [],
           );
         }
         if (m.role === "assistant") {
@@ -116,7 +118,13 @@ export function nativeAdapter(model: string): Adapter {
           args: parseArguments(call.function?.arguments),
         });
       }
-      return { role: "assistant", parts, provider: PROVIDER, raw: msg, finish: choice.finish_reason };
+      return {
+        role: "assistant",
+        parts,
+        provider: PROVIDER,
+        raw: msg,
+        finish: choice.finish_reason,
+      };
     },
   };
 }
@@ -126,9 +134,9 @@ function describeCall(call: ToolCallPart): string {
   if (call.name === "bash" && typeof a.command === "string") return `$ ${a.command}`;
   if (typeof a.path === "string") return `> ${call.name} ${a.path}`;
   if (call.name === "patch" && typeof a.patch === "string") {
-    const files = [...a.patch.matchAll(/^\*\*\*\s*(?:Update|Add|Delete|Move)\s+File:\s*(.+)$/gm)].map(
-      (m) => m[1],
-    );
+    const files = [
+      ...a.patch.matchAll(/^\*\*\*\s*(?:Update|Add|Delete|Move)\s+File:\s*(.+)$/gm),
+    ].map((m) => m[1]);
     return `> patch ${files.join(", ")}`;
   }
   return `> ${call.name}`;
@@ -157,7 +165,8 @@ export async function nativeLoop(
 ): Promise<string> {
   const run = session(usage) ?? new Session(usage, features, {}, task, "custom");
   const messages: Message[] =
-    run.restored?.messages ?? run.open(say("system", systemPromptFor("native", run.options)), say("user", task));
+    run.restored?.messages ??
+    run.open(say("system", systemPromptFor("native", run.options)), say("user", task));
   const next = managedChat(features);
   const rec = trace(usage);
   const rejected = new RejectedCalls();
@@ -193,14 +202,21 @@ export async function nativeLoop(
       pending = undefined;
       const parts = await run.batch(calls, messages, async (c) => {
         const extra = run.options.extra;
-        if (extra?.definitions.some((t) => t.name === c.name) && !(c.args instanceof BadArguments)) {
+        if (
+          extra?.definitions.some((t) => t.name === c.name) &&
+          !(c.args instanceof BadArguments)
+        ) {
           console.error(describeCall(c));
           return { type: "tool_result", callId: c.id, ...(await extra.run(c, run.signal)) };
         }
         if (c.name !== "bash" || c.args instanceof BadArguments) return runNativeTool(c);
         console.error(describeCall(c));
         const guard = run.options.guard;
-        const result = await asyncShell(c.args, run.signal, guard && ((argv) => guard.launch(argv, c)));
+        const result = await asyncShell(
+          c.args,
+          run.signal,
+          guard && ((argv) => guard.launch(argv, c)),
+        );
         const output = guard ? guard.explain(c, result.output) : result.output;
         return { type: "tool_result", callId: c.id, ...result, output };
       });

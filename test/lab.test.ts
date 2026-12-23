@@ -34,8 +34,15 @@ test("Keel contribution rejects incomplete cells and computes signed contrasts",
   assert.equal(interaction([[0], [0], [1], [1], [0]]), null);
 });
 test("Keel transition counts distinguish ungraded drafts from rescues", () => {
-  const rows = [true, false, null].flatMap((draft) => [true, false].map((passed) => ({ draft, passed })));
-  assert.deepEqual(transitions(rows), { rescues: 1, regressions: 1, neutral: 2, ungradedDrafts: 2 });
+  const rows = [true, false, null].flatMap((draft) =>
+    [true, false].map((passed) => ({ draft, passed })),
+  );
+  assert.deepEqual(transitions(rows), {
+    rescues: 1,
+    regressions: 1,
+    neutral: 2,
+    ungradedDrafts: 2,
+  });
 });
 test("sweeps have stable randomized schedules, matched tasks and complete cells", () => {
   const plan = design(spec);
@@ -83,7 +90,12 @@ test("unknown axes, privilege settings, duplicate cells and unbounded sweeps fai
     assert.throws(() => design({ ...spec, sweep }));
   assert.throws(() => design({ ...spec, base: { testCommand: ["sh"] } }));
   assert.throws(
-    () => design({ ...spec, repetitions: 50, models: Array.from({ length: 10 }, (_, i) => "ollama/m" + i) }),
+    () =>
+      design({
+        ...spec,
+        repetitions: 50,
+        models: Array.from({ length: 10 }, (_, i) => "ollama/m" + i),
+      }),
     /4096/,
   );
   assert.equal(({} as Record<string, unknown>).canary, undefined);
@@ -135,11 +147,21 @@ test("structured Sol actions work with Keel and fail closed on invalid edits", a
   const { proxyResponse } = await import("../eval/proxy.ts");
   const answers: string[] = [];
   const send = (a: object) => proxyResponse(JSON.stringify(a), true, answers);
-  const action = { action: "edit", path: "range.js", old_string: "<", new_string: "<=", content: "" };
+  const action = {
+    action: "edit",
+    path: "range.js",
+    old_string: "<",
+    new_string: "<=",
+    content: "",
+  };
   const wire = await send(action).json();
   const fn = wire.choices[0].message.tool_calls[0].function;
   assert.equal(fn.name, "edit");
-  assert.deepEqual(JSON.parse(fn.arguments), { path: "range.js", old_string: "<", new_string: "<=" });
+  assert.deepEqual(JSON.parse(fn.arguments), {
+    path: "range.js",
+    old_string: "<",
+    new_string: "<=",
+  });
   for (const a of [
     { ...action, path: "other" },
     { ...action, action: "bash" },

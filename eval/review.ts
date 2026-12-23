@@ -46,7 +46,10 @@ async function review() {
   const {
     positionals,
     values: { human, model },
-  } = parseArgs({ allowPositionals: true, options: { human: { type: "string" }, model: { type: "string" } } });
+  } = parseArgs({
+    allowPositionals: true,
+    options: { human: { type: "string" }, model: { type: "string" } },
+  });
   if (positionals.length !== 2 || !!human === !!model)
     throw Error("Use RUN_DIR NEW_FILE --human VERDICTS.jsonl or --model LOCAL_TAG");
   const [dir, file] = positionals;
@@ -91,7 +94,10 @@ async function review() {
     reviews.push(...lines(human!));
   }
   const report = reconcile(items, reviews);
-  writeFileSync(file, JSON.stringify({ grader, ...report }, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+  writeFileSync(file, JSON.stringify({ grader, ...report }, null, 2) + "\n", {
+    flag: "wx",
+    mode: 0o600,
+  });
   console.log("Advisory review", report.passed, "/", report.reviewed);
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await review();

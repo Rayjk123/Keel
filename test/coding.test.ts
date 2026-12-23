@@ -28,16 +28,23 @@ const cwd = process.cwd(),
   env = { ...process.env },
   fetch = globalThis.fetch;
 let root: string;
-type Wire = { messages: { role: string; content: string }[]; tools: { function: { name: string } }[] };
+type Wire = {
+  messages: { role: string; content: string }[];
+  tools: { function: { name: string } }[];
+};
 const requests: Wire[] = [];
-const call = (name: string, args: unknown = {}) => ({ function: { name, arguments: JSON.stringify(args) } });
+const call = (name: string, args: unknown = {}) => ({
+  function: { name, arguments: JSON.stringify(args) },
+});
 function serve(...script: unknown[]) {
   requests.length = 0;
   globalThis.fetch = async (_, init) => {
     requests.push(JSON.parse(String(init?.body)));
     const next = script.shift() ?? "done";
     const message =
-      typeof next === "string" ? { content: next } : { tool_calls: Array.isArray(next) ? next : [next] };
+      typeof next === "string"
+        ? { content: next }
+        : { tool_calls: Array.isArray(next) ? next : [next] };
     return Response.json({
       choices: [{ message, finish_reason: "stop" }],
       usage: { prompt_tokens: 100, completion_tokens: 5 },
@@ -47,7 +54,12 @@ function serve(...script: unknown[]) {
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "keel-p0-"));
   process.chdir(root);
-  Object.assign(process.env, { TRACE: "off", MODEL: "fake", CONTEXT_WINDOW: "32000", RETRY_DELAY_MS: "0" });
+  Object.assign(process.env, {
+    TRACE: "off",
+    MODEL: "fake",
+    CONTEXT_WINDOW: "32000",
+    RETRY_DELAY_MS: "0",
+  });
   delete process.env.USAGE_FILE;
   serve();
 });
@@ -108,7 +120,10 @@ test("all 256 coding masks expose only their selected tools", () => {
       .schemas()
       .map((t) => t.name)
       .filter((n) => codingNames.includes(n as CodingName));
-    assert.deepEqual(actual.sort(), names.filter((n) => !["test_feedback", "self_review"].includes(n)).sort());
+    assert.deepEqual(
+      actual.sort(),
+      names.filter((n) => !["test_feedback", "self_review"].includes(n)).sort(),
+    );
   }
 });
 test("scope and map exclude ignored, hidden and symlink files", async () => {
@@ -138,9 +153,15 @@ test("all search modes, scope bounds and no file editing grant", async () => {
   writeFileSync("src/code.ts", "const x = 1;\nfunction lookup() {}\nlookup();\nlookupOther();\n");
   assert.match(await workspace("code_search", { query: "**/*.ts", mode: "glob" }), /code.ts/);
   assert.match(await workspace("code_search", { query: "lookup", mode: "symbol" }), /code.ts:2:/);
-  assert.equal((await workspace("code_search", { query: "lookup", mode: "references" })).split("\n").length, 2);
+  assert.equal(
+    (await workspace("code_search", { query: "lookup", mode: "references" })).split("\n").length,
+    2,
+  );
   await assert.rejects(workspace("code_search", { query: "x", path: "../" }));
-  serve(call("code_search", { query: "function" }), call("write", { path: "src/code.ts", content: "bad" }));
+  serve(
+    call("code_search", { query: "function" }),
+    call("write", { path: "src/code.ts", content: "bad" }),
+  );
   await run("code_search");
   assert.match(last(2), /read the file/);
 });
@@ -155,7 +176,10 @@ test("progressive exposure enforces the prior load boundary", async () => {
   assert.match(last(1), /Unavailable/);
   assert.equal(last(2), "[]");
 });
-const plan = call("planning", { action: "set", steps: [{ title: "first" }, { title: "second", after: [1] }] });
+const plan = call("planning", {
+  action: "set",
+  steps: [{ title: "first" }, { title: "second", after: [1] }],
+});
 const complete = (id: number) => call("planning", { action: "complete", id });
 test("required plans block work, dependency violations and premature completion", async () => {
   serve(
@@ -228,7 +252,10 @@ test("feedback repairs before independent verification and never replays a comma
   assert.equal(r.verification, "passed");
   assert.match(last(2), /NEEDS_REPAIR/);
   assert.equal(readFileSync("count", "utf8"), "xx");
-  const replay = await run("test_feedback", { replay: "record", testCommand: argv("process.exit(9)") });
+  const replay = await run("test_feedback", {
+    replay: "record",
+    testCommand: argv("process.exit(9)"),
+  });
   assert.equal(replay.termination, "model_finished");
   assert.equal(readFileSync("count", "utf8"), "xx");
 });
@@ -239,7 +266,10 @@ test("test failures have an independent retry bound and count against tools", as
     coding: { test_feedback: { control: "harness", maxRetries: 1 } },
   };
   assert.equal((await run("test_feedback", opts)).termination, "tests_failed");
-  assert.equal((await run("test_feedback", { ...opts, limits: { tools: 1 } })).termination, "tool_limit");
+  assert.equal(
+    (await run("test_feedback", { ...opts, limits: { tools: 1 } })).termination,
+    "tool_limit",
+  );
 });
 test("review replaces existing confirmation and can cause revisions", async () => {
   serve("proposal", call("write", { path: "fix", content: "ok" }), "revised", "verified");
@@ -337,9 +367,11 @@ test("instruction discovery rejects oversized patches before touching files", as
     }
     serve(
       call("patch", {
-        patch: ["*** Begin Patch", ...paths.map((d) => "*** Add File: " + d + "/x\n+x"), "*** End Patch"].join(
-          "\n",
-        ),
+        patch: [
+          "*** Begin Patch",
+          ...paths.map((d) => "*** Add File: " + d + "/x\n+x"),
+          "*** End Patch",
+        ].join("\n"),
       }),
     );
     assert.equal((await run("instructions")).termination, "instruction_limit");
@@ -362,7 +394,12 @@ test("text review restarts after an intervening tool call", async () => {
   const block = (s: string) => "```bash\n" + s + "\n```";
   const submit = block("echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT");
   serve(submit, block("echo checked"), submit, submit);
-  const r = await execute(textAdapter("fake"), "task", 6, parseFeatures("-native_tools,self_review"));
+  const r = await execute(
+    textAdapter("fake"),
+    "task",
+    6,
+    parseFeatures("-native_tools,self_review"),
+  );
   assert.equal(r.termination, "model_finished");
   assert.match(last(3), /Review the proposed solution/);
 });
@@ -374,17 +411,31 @@ test("the coding grader rejects a correct answer after a different memory lookup
   const events = ["set", "get"].flatMap((action, i) => {
     adapter.fromWire({
       choices: [
-        { message: { tool_calls: [call("working_memory", { action, key: "other", value: c.expected })] } },
+        {
+          message: {
+            tool_calls: [call("working_memory", { action, key: "other", value: c.expected })],
+          },
+        },
       ],
     });
     return [
-      { name: "coding.action", step: i + 1, data: { feature: "working_memory", action, error: false } },
+      {
+        name: "coding.action",
+        step: i + 1,
+        data: { feature: "working_memory", action, error: false },
+      },
       { name: "tool.ended", step: i + 1, data: { tool: "working_memory", error: false } },
     ];
   });
   adapter.toWire(
     [{ role: "tool", parts: [{ type: "tool_result", callId: "x", output: c.expected! }] }],
-    [{ name: "working_memory", description: "memory", parameters: { type: "object", properties: {} } }],
+    [
+      {
+        name: "working_memory",
+        description: "memory",
+        parameters: { type: "object", properties: {} },
+      },
+    ],
   );
   assert.deepEqual(
     grade({ events, reads: [], termination: c.termination, complete: true, output: c.expected! }),
@@ -415,7 +466,8 @@ test("none leaves the plan, public tests and verifier in force", async () => {
   const completionPolicy = "none";
   serve("early", "early");
   assert.equal(
-    (await run("planning", { completionPolicy, coding: { planning: { control: "harness" } } }, 2)).termination,
+    (await run("planning", { completionPolicy, coding: { planning: { control: "harness" } } }, 2))
+      .termination,
     "step_limit",
   );
   assert.match(last(1), /Finish the plan/);
@@ -437,7 +489,10 @@ test("replay restores completion policy and rejects changed semantics", async ()
   serve("first", "last");
   await run("", { completionPolicy: "preserve_format", record: "tape" });
   assert.equal((await run("", { replay: "tape" })).output, "last");
-  await assert.rejects(run("", { completionPolicy: "summary", replay: "tape" }), /completion policy changed/);
+  await assert.rejects(
+    run("", { completionPolicy: "summary", replay: "tape" }),
+    /completion policy changed/,
+  );
 });
 test("pending confirmation survives resume with the same policy only", async () => {
   serve("draft");
@@ -450,7 +505,13 @@ test("pending confirmation survives resume with the same policy only", async () 
 });
 test("text mode remains single-submit by default and can request confirmation", async () => {
   const submit = "```bash\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT\n```";
-  for (const completionPolicy of [undefined, "none", "summary", "preserve_format", "self_review"] as const) {
+  for (const completionPolicy of [
+    undefined,
+    "none",
+    "summary",
+    "preserve_format",
+    "self_review",
+  ] as const) {
     serve(submit, submit);
     const r = await execute(textAdapter("fake"), "task", 4, parseFeatures("-native_tools"), {
       completionPolicy,
@@ -485,7 +546,10 @@ test("model activation is allowlisted, delayed until the next turn and replayabl
     [false, true, false],
   );
   assert.equal((await run("working_memory", { replay: "tape" })).termination, "model_finished");
-  await assert.rejects(run("working_memory", { activation: ["code_search"], replay: "tape" }), /changed/);
+  await assert.rejects(
+    run("working_memory", { activation: ["code_search"], replay: "tape" }),
+    /changed/,
+  );
   await assert.rejects(run("", opts), /activation/);
   await assert.rejects(
     run("working_memory", { ...opts, coding: { working_memory: { control: "hybrid" } } }),
@@ -503,7 +567,10 @@ test("activation and model memory survive safe checkpoints", async () => {
   const saved = JSON.parse(readFileSync("cp", "utf8"));
   saved.resources.working_memory.tools = -1;
   writeFileSync("invalid", JSON.stringify(saved));
-  await assert.rejects(run("working_memory", { activation, resume: "invalid" }), /checkpoint|resource/);
+  await assert.rejects(
+    run("working_memory", { activation, resume: "invalid" }),
+    /checkpoint|resource/,
+  );
   const resumed = await run("working_memory", { activation, resume: "cp" });
   assert.equal(resumed.resources.working_memory.tools, 2);
   assert.equal(
@@ -514,9 +581,17 @@ test("activation and model memory survive safe checkpoints", async () => {
   assert.equal(last(1), "ticket");
 });
 test("recent memory evicts by last write, pinned rejects overflow and recall ranks relevant facts", async () => {
-  const set = (key: string) => call("working_memory", { action: "set", key, value: "value-" + key });
+  const set = (key: string) =>
+    call("working_memory", { action: "set", key, value: "value-" + key });
   for (const architecture of ["recent", "pinned", "recall"] as const) {
-    serve(set("task"), set("b"), set("c"), set("d"), set("e"), call("working_memory", { action: "list" }));
+    serve(
+      set("task"),
+      set("b"),
+      set("c"),
+      set("d"),
+      set("e"),
+      call("working_memory", { action: "list" }),
+    );
     await run("working_memory", {
       coding: { working_memory: { control: "model", architecture, capacity: 4 } },
     });
@@ -635,10 +710,16 @@ test("public syntax gate catches a plan without a file and malformed source with
 });
 
 test("native textual calls can request a bounded correction but never execute as tools", async () => {
-  const text = "<function=write>\n<parameter=path>unexpected</parameter>\n</function>\n</tool_call>";
+  const text =
+    "<function=write>\n<parameter=path>unexpected</parameter>\n</function>\n</tool_call>";
   const opts: Options = {
     completionPolicy: "none",
-    recovery: { strategy: "retry", trigger: "invalid_tool_call", protocol: "function-tags", attempts: 1 },
+    recovery: {
+      strategy: "retry",
+      trigger: "invalid_tool_call",
+      protocol: "function-tags",
+      attempts: 1,
+    },
   };
   serve(text);
   assert.equal((await run("", { completionPolicy: "none" })).output, text);

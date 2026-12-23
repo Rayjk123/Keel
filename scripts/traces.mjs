@@ -10,7 +10,8 @@ export async function load(root) {
     const has = (name) => files.some((f) => f.isFile() && f.name === name);
     if (!has("events.jsonl")) {
       for (const f of files)
-        if (f.isDirectory() && ![".git", "node_modules"].includes(f.name)) await walk(join(path, f.name));
+        if (f.isDirectory() && ![".git", "node_modules"].includes(f.name))
+          await walk(join(path, f.name));
       return;
     }
     async function json(name) {
@@ -25,20 +26,29 @@ export async function load(root) {
       if (!line.trim()) continue;
       try {
         const e = JSON.parse(line);
-        if (e.version !== 1 || typeof e.name !== "string" || !e.data || e.sequence !== events.length + 1)
+        if (
+          e.version !== 1 ||
+          typeof e.name !== "string" ||
+          !e.data ||
+          e.sequence !== events.length + 1
+        )
           corrupt = true;
         if (e.version === 1 && typeof e.name === "string" && e.data) events.push(e);
       } catch {
         corrupt = true;
       }
     }
-    const meta = (await json("manifest.json")) ?? events.find((e) => e.name === "run.started")?.data;
+    const meta =
+      (await json("manifest.json")) ?? events.find((e) => e.name === "run.started")?.data;
     if (!meta?.run_id) return;
     const summary = await json("summary.json");
     const verification = await json("verification.json");
     const end = events.find((e) => e.name === "run.ended");
     const complete =
-      !corrupt && !!end && summary?.recording?.complete && summary.recording.written === events.length;
+      !corrupt &&
+      !!end &&
+      summary?.recording?.complete &&
+      summary.recording.written === events.length;
     runs.push({
       meta,
       events,
@@ -90,7 +100,11 @@ async function main(args) {
     return;
   }
   const asset = (name) => readFile(new URL("../viewer/" + name, import.meta.url), "utf8");
-  const [css, compare, js] = await Promise.all([asset("style.css"), asset("compare.js"), asset("app.js")]);
+  const [css, compare, js] = await Promise.all([
+    asset("style.css"),
+    asset("compare.js"),
+    asset("app.js"),
+  ]);
   const html = (await asset("index.html"))
     .replace("/*STYLE*/", () => css)
     .replace("/*APP*/", () => compare + "\n" + js)

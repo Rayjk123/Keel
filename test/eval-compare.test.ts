@@ -71,7 +71,8 @@ test("comparison refuses incompatible contracts, missing rounds and invalid data
 test("saved runs, frozen snapshots and automatic comparison share a strict contract", (t) => {
   const root = mkdtempSync(join(tmpdir(), "keel-baselines-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const run = (...args: string[]) => spawnSync(process.execPath, args, { encoding: "utf8", timeout: 15000 });
+  const run = (...args: string[]) =>
+    spawnSync(process.execPath, args, { encoding: "utf8", timeout: 15000 });
   const full = join(root, "full"),
     frozen = join(root, "snapshot.json"),
     candidate = join(root, "new");

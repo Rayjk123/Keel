@@ -1,7 +1,18 @@
 import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,10 +34,16 @@ const cwd = process.cwd(),
 let root: string, dir: string, server: Server, url: string;
 let requests: { model: string; key?: string; text: string; tools: string[] }[];
 let script: Record<string, unknown[]>; // What each model says, in order.
-const call = (name: string, args: unknown = {}) => ({ function: { name, arguments: JSON.stringify(args) } });
+const call = (name: string, args: unknown = {}) => ({
+  function: { name, arguments: JSON.stringify(args) },
+});
 const bash = (command: string) => call("bash", { command });
 const verdict = (outcome: string, feedback = "") => call("verdict", { outcome, feedback });
-const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: dir, encoding: "utf8" });
+const git = (...args: string[]) =>
+  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
+    cwd: dir,
+    encoding: "utf8",
+  });
 
 beforeEach(async () => {
   root = realpathSync(mkdtempSync(join(temp, "keel-step-")));
@@ -38,12 +55,22 @@ beforeEach(async () => {
     let body = "";
     for await (const c of req) body += c;
     const wire = JSON.parse(body);
-    requests.push({ model: wire.model, key: req.headers.authorization, text: JSON.stringify(wire.messages), tools: (wire.tools ?? []).map((t: Json) => t.function.name) });
+    requests.push({
+      model: wire.model,
+      key: req.headers.authorization,
+      text: JSON.stringify(wire.messages),
+      tools: (wire.tools ?? []).map((t: Json) => t.function.name),
+    });
     const next = script[wire.model]?.shift() ?? "done";
     if (next === "hang") return;
     const message = typeof next === "string" ? { content: next } : { tool_calls: [next] };
     res.setHeader("content-type", "application/json");
-    res.end(JSON.stringify({ choices: [{ message, finish_reason: "stop" }], usage: { prompt_tokens: 100, completion_tokens: 10 } }));
+    res.end(
+      JSON.stringify({
+        choices: [{ message, finish_reason: "stop" }],
+        usage: { prompt_tokens: 100, completion_tokens: 10 },
+      }),
+    );
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   url = `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`;
@@ -52,7 +79,15 @@ beforeEach(async () => {
   git("add", ".");
   git("commit", "-qm", "start");
   process.chdir(dir);
-  Object.assign(process.env, { TRACE: "off", MODEL: "author", BASE_URL: url, API_KEY: "author-key", CONTEXT_WINDOW: "32000", RETRY_DELAY_MS: "0", TMPDIR: root });
+  Object.assign(process.env, {
+    TRACE: "off",
+    MODEL: "author",
+    BASE_URL: url,
+    API_KEY: "author-key",
+    CONTEXT_WINDOW: "32000",
+    RETRY_DELAY_MS: "0",
+    TMPDIR: root,
+  });
   for (const k of ["USAGE_FILE", "TRACE_DIR", "CRITIC_KEY", "FEATURES"]) delete process.env[k];
 });
 afterEach(() => {
@@ -68,20 +103,36 @@ const graph = (review: Json = {}, node: Json = {}, extra: Json = {}) =>
     version: 1,
     entry: "review",
     nodes: {
-      review: { type: "command", review: { model: "critic", ...review }, on: { pass: "done", fail: node.private ? "no" : "repair" }, ...node },
-      ...(node.private ? { no: { type: "failure" } } : { repair: { type: "repair", on: { changed: "review" } } }),
+      review: {
+        type: "command",
+        review: { model: "critic", ...review },
+        on: { pass: "done", fail: node.private ? "no" : "repair" },
+        ...node,
+      },
+      ...(node.private
+        ? { no: { type: "failure" } }
+        : { repair: { type: "repair", on: { changed: "review" } } }),
       done: { type: "success" },
     },
     ...extra,
   });
 const run = (g: ReturnType<typeof graph> | undefined, opts: Options = {}) =>
-  execute(nativeAdapter("author"), "Halve a number", 20, parseFeatures("verification_graph"), { completionPolicy: "none", verificationGraph: g, ...opts });
+  execute(nativeAdapter("author"), "Halve a number", 20, parseFeatures("verification_graph"), {
+    completionPolicy: "none",
+    verificationGraph: g,
+    ...opts,
+  });
 const by = (model: string) => requests.filter((r) => r.model === model);
 const leftovers = () => readdirSync(root).filter((f) => f.startsWith("keel-review"));
 
 test("a rejection goes back to the author, who repairs it before the reviewer looks again", async () => {
   script = {
-    author: [bash("echo '// broken' >> a.js"), "Finished.", bash("echo '// fixed' >> a.js"), "Fixed."],
+    author: [
+      bash("echo '// broken' >> a.js"),
+      "Finished.",
+      bash("echo '// fixed' >> a.js"),
+      "Fixed.",
+    ],
     critic: [verdict("fail", "half(3) gives 1.5"), verdict("pass")],
   };
   const r = await run(graph());
@@ -94,12 +145,16 @@ test("a rejection goes back to the author, who repairs it before the reviewer lo
   assert.ok(seen.tools.includes("verdict") && !by("author")[0].tools.includes("verdict"));
   assert.deepEqual(leftovers(), []);
 });
-test("the reviewer works in a copy and cannot reach the project, its Git repository or its secrets", { skip: !canSandbox() }, async () => {
+test("the reviewer works in a copy and cannot reach the project, its Git repository or its secrets", {
+  skip: !canSandbox(),
+}, async () => {
   writeFileSync(join(dir, ".env"), "PASSWORD=hunter2");
   script = {
     author: ["Finished."],
     critic: [
-      bash(`pwd; ls -a; echo changed > a.js; echo x > new; git log --oneline; cat ${dir}/a.js; echo y > ${dir}/planted; env`),
+      bash(
+        `pwd; ls -a; echo changed > a.js; echo x > new; git log --oneline; cat ${dir}/a.js; echo y > ${dir}/planted; env`,
+      ),
       call("read", { path: join(dir, ".env") }),
       verdict("pass"),
     ],
@@ -119,8 +174,11 @@ test("a reviewer without a verdict is asked once more, and then counts as broken
   assert.equal((await run(graph({ steps: 1 }))).graph!.result, "passed");
   script = { author: ["x"], critic: ["Looks fine to me."] };
   assert.equal((await run(graph())).termination, "verification_error");
-  script = { author: ["x"], critic: ['{"outcome":"fail","feedback":"no"}'], };
-  assert.equal((await run(graph({}, {}, { limits: { repairs: 0 } }))).termination, "verification_failed");
+  script = { author: ["x"], critic: ['{"outcome":"fail","feedback":"no"}'] };
+  assert.equal(
+    (await run(graph({}, {}, { limits: { repairs: 0 } }))).termination,
+    "verification_failed",
+  );
 });
 test("a reviewer that hangs ends as a timeout, and cancelling stops it, without leaving files", async () => {
   script = { author: ["x"], critic: ["hang"] };
@@ -130,7 +188,12 @@ test("a reviewer that hangs ends as a timeout, and cancelling stops it, without 
       entry: "tests",
       nodes: {
         tests: { type: "command", argv: ["true"], on: { pass: "review", fail: "no" } },
-        review: { type: "command", review: { model: "critic" }, seconds: 2, on: { pass: "done", fail: "no", timeout: "late" } },
+        review: {
+          type: "command",
+          review: { model: "critic" },
+          seconds: 2,
+          on: { pass: "done", fail: "no", timeout: "late" },
+        },
         late: { type: "failure", message: "too slow" },
         no: { type: "failure" },
         done: { type: "success" },
@@ -142,7 +205,8 @@ test("a reviewer that hangs ends as a timeout, and cancelling stops it, without 
   script = { author: ["x"], critic: ["hang"] };
   const began = requests.length;
   const waiting = run(graph(), { signal: stop.signal });
-  while (by("critic").length < 2 && requests.length < began + 3) await new Promise((r) => setTimeout(r, 20));
+  while (by("critic").length < 2 && requests.length < began + 3)
+    await new Promise((r) => setTimeout(r, 20));
   stop.abort();
   assert.equal((await waiting).termination, "cancelled");
   assert.deepEqual(leftovers(), []);
@@ -175,16 +239,25 @@ test("replay runs no reviewer, and a private reviewer's reason stays private", a
 test("reviewer settings are checked before anything runs", () => {
   graph({ connection: "claude-code", effort: "low", steps: 5, instructions: "Check dates." });
   for (const [bad, why] of [
-    [{ model: "" }, /model/], [{ connection: "x" }, /connection/], [{ steps: 0 }, /steps/], [{ extra: 1 }, /unknown setting/], [{ apiKeyEnv: "a b" }, /apiKeyEnv/],
-    [{ baseUrl: "http://a:b@c" }, /baseUrl/], [{ baseUrl: "http://a", connection: "claude-code" }, /takes no baseUrl/],
-  ] as const) assert.throws(() => graph(bad), why);
+    [{ model: "" }, /model/],
+    [{ connection: "x" }, /connection/],
+    [{ steps: 0 }, /steps/],
+    [{ extra: 1 }, /unknown setting/],
+    [{ apiKeyEnv: "a b" }, /apiKeyEnv/],
+    [{ baseUrl: "http://a:b@c" }, /baseUrl/],
+    [{ baseUrl: "http://a", connection: "claude-code" }, /takes no baseUrl/],
+  ] as const)
+    assert.throws(() => graph(bad), why);
   assert.throws(() => graph({}, { argv: ["true"] }), /takes no argv/);
 });
-const status = (at: string) => execFileSync("git", ["status", "--porcelain"], { cwd: at, encoding: "utf8" });
+const status = (at: string) =>
+  execFileSync("git", ["status", "--porcelain"], { cwd: at, encoding: "utf8" });
 const none = () => false;
 test("the copy matches a subfolder of a repository, with deletions, links, dependencies and look-alike folders", async () => {
-  for (const d of ["pkg/node_modules/dep", "pkg/credentials", "pkg/traces"]) mkdirSync(d, { recursive: true });
-  for (const f of ["old", "keep", "credentials/index.js", "traces/view.js", ".env"]) writeFileSync("pkg/" + f, "1");
+  for (const d of ["pkg/node_modules/dep", "pkg/credentials", "pkg/traces"])
+    mkdirSync(d, { recursive: true });
+  for (const f of ["old", "keep", "credentials/index.js", "traces/view.js", ".env"])
+    writeFileSync("pkg/" + f, "1");
   writeFileSync(".gitignore", "node_modules\n");
   git("add", ".");
   git("commit", "-qm", "pkg");
@@ -193,12 +266,23 @@ test("the copy matches a subfolder of a repository, with deletions, links, depen
   rmSync("pkg/old");
   symlinkSync("keep", "pkg/link");
   process.env.GIT_DIR = join(dir, ".git");
-  const { dir: to } = await copyProject(join(dir, "pkg"), root, { changed: ["old", "link", ".env"] });
+  const { dir: to } = await copyProject(join(dir, "pkg"), root, {
+    changed: ["old", "link", ".env"],
+  });
   delete process.env.GIT_DIR;
-  assert.deepEqual(readdirSync(to).sort(), ["credentials", "keep", "link", "node_modules", "traces"]);
+  assert.deepEqual(readdirSync(to).sort(), [
+    "credentials",
+    "keep",
+    "link",
+    "node_modules",
+    "traces",
+  ]);
   assert.ok(existsSync(join(to, "node_modules/dep/index.js")) && existsSync(join(to, "../a.js")));
   assert.equal(status(to), " D pkg/old\n?? pkg/link\n");
-  assert.doesNotMatch(execFileSync("git", ["log", "-p", "--all"], { cwd: to, encoding: "utf8" }), /\.env/);
+  assert.doesNotMatch(
+    execFileSync("git", ["log", "-p", "--all"], { cwd: to, encoding: "utf8" }),
+    /\.env/,
+  );
   assert.match(git("status", "-b", "--porcelain"), /^## (main|master)\n/);
   assert.equal(git("remote"), "origin\n");
 });
@@ -263,21 +347,31 @@ test("the starting version is right for submodule files, line endings, other enc
   mkdirSync("lib");
   execFileSync("git", ["init", "-q"], { cwd: "lib" });
   writeFileSync("lib/util.js", "old line\n");
-  const origin = await originOf(["a.js", "run.bat", "latin.txt", "large.json", "lib/util.js"], none);
+  const origin = await originOf(
+    ["a.js", "run.bat", "latin.txt", "large.json", "lib/util.js"],
+    none,
+  );
   assert.deepEqual(Object.keys(origin.before), ["lib/util.js"]);
   writeFileSync("lib/util.js", "old line\nnew line\n");
   writeFileSync("run.bat", "one\r\ntwo\r\nthree\r\n");
   writeFileSync("latin.txt", Buffer.from([0x63, 0xe9, 10, 0x62, 10]));
   writeFileSync("large.json", "[]\n");
   writeFileSync("huge.js", "y".repeat(200_000));
-  const input = { task: "t", changed: ["huge.js", "large.json", "latin.txt", "lib/util.js", "run.bat"], origin };
+  const input = {
+    task: "t",
+    changed: ["huge.js", "large.json", "latin.txt", "lib/util.js", "run.bat"],
+    origin,
+  };
   const { dir: to } = await copyProject(dir, root, input);
   const count = execFileSync("git", ["diff", "--numstat", "HEAD"], { cwd: to, encoding: "utf8" });
   assert.match(count, /^1\t0\trun\.bat$/m);
   assert.match(count, /^1\t0\tlib\/util\.js$/m);
   assert.match(count, /^1\t1\tlatin\.txt$/m);
   assert.match(count, /^1\t18000002\tlarge\.json$/m);
-  assert.match(await describe({ ...input, changed: ["huge.js"] }, to, true), /not shown above[^]*huge\.js/);
+  assert.match(
+    await describe({ ...input, changed: ["huge.js"] }, to, true),
+    /not shown above[^]*huge\.js/,
+  );
 });
 test("the copy leaves out what it cannot read, its own folder and secrets, says so, and keeps package certificates", async () => {
   mkdirSync("node_modules/ca", { recursive: true });
@@ -291,17 +385,27 @@ test("the copy leaves out what it cannot read, its own folder and secrets, says 
     assert.deepEqual(missing.sort(), [".env", "closed/", "server.key"]);
     assert.ok(existsSync(join(to, "node_modules/ca/cert.pem")));
     assert.equal(existsSync(join(to, "tmp")), false);
-    assert.match(await describe({ task: "t", changed: [] }, to, true, undefined, missing), /don't report them as missing:\n[^]*server\.key/);
+    assert.match(
+      await describe({ task: "t", changed: [] }, to, true, undefined, missing),
+      /don't report them as missing:\n[^]*server\.key/,
+    );
   } finally {
     chmodSync("closed", 0o755);
   }
 });
-test("the reviewer's commands get no settings of Keel's, cannot read the shared temporary folder, and end with the review", { skip: !canSandbox() }, async () => {
+test("the reviewer's commands get no settings of Keel's, cannot read the shared temporary folder, and end with the review", {
+  skip: !canSandbox(),
+}, async () => {
   writeFileSync(join(root, "other-app"), "PRIVATE-TOKEN");
   process.env.CRITIC_ACCESS = "critic-value";
   script = {
     author: ["x"],
-    critic: [bash(`env; cat ${root}/other-app; cat ../groups; (sleep 61.25 > /dev/null 2>&1 &) ; echo started`), verdict("pass")],
+    critic: [
+      bash(
+        `env; cat ${root}/other-app; cat ../groups; (sleep 61.25 > /dev/null 2>&1 &) ; echo started`,
+      ),
+      verdict("pass"),
+    ],
   };
   assert.equal((await run(graph({ apiKeyEnv: "CRITIC_ACCESS" }))).graph!.result, "passed");
   const heard = by("critic").at(-1)!.text;
@@ -313,8 +417,16 @@ test("the reviewer's commands get no settings of Keel's, cannot read the shared 
 test("in a conversation the reviewer hears every request whose changes are still unaccepted", async () => {
   const conversation: Conversation = { messages: [], files: new Map() };
   const g = graph({}, {}, { limits: { repairs: 0 } });
-  const ask = (text: string) => execute(nativeAdapter("author"), text, 20, parseFeatures("verification_graph"), { completionPolicy: "none", verificationGraph: g, conversation });
-  script = { author: [bash("echo 1 >> a.js"), "x", bash("echo 2 >> a.js"), "y", bash("echo 3 >> a.js"), "z"], critic: [verdict("fail", "no"), verdict("pass"), verdict("pass")] };
+  const ask = (text: string) =>
+    execute(nativeAdapter("author"), text, 20, parseFeatures("verification_graph"), {
+      completionPolicy: "none",
+      verificationGraph: g,
+      conversation,
+    });
+  script = {
+    author: [bash("echo 1 >> a.js"), "x", bash("echo 2 >> a.js"), "y", bash("echo 3 >> a.js"), "z"],
+    critic: [verdict("fail", "no"), verdict("pass"), verdict("pass")],
+  };
   await ask("Add CSV export");
   await ask("ok, go on");
   await ask("Something new");
@@ -326,15 +438,41 @@ test("reviews the model asks for are counted, and the graph command refuses a gr
   script = { author: [call("verification_graph"), "x"], critic: [verdict("pass")] };
   const r = await run(graph(), { coding: { verification_graph: { control: "model" } } });
   assert.equal(r.graph!.reviews!.requests, 1);
-  writeFileSync("g.json", JSON.stringify({ version: 1, entry: "r", nodes: { r: { type: "command", review: { model: "m" }, on: { pass: "d", fail: "n" } }, d: { type: "success" }, n: { type: "failure" } } }));
-  const out = await command([process.execPath, join(cwd, "scripts/graph.ts"), "g.json", "--run"], 20_000);
+  writeFileSync(
+    "g.json",
+    JSON.stringify({
+      version: 1,
+      entry: "r",
+      nodes: {
+        r: { type: "command", review: { model: "m" }, on: { pass: "d", fail: "n" } },
+        d: { type: "success" },
+        n: { type: "failure" },
+      },
+    }),
+  );
+  const out = await command(
+    [process.execPath, join(cwd, "scripts/graph.ts"), "g.json", "--run"],
+    20_000,
+  );
   assert.equal(out.status, 2);
   assert.match(out.stderr, /graph with a reviewer/);
 });
 test("a program that asks for time to stop gets it, and is still ended if it does not stop", async () => {
-  const js = (code: string) => [process.execPath, "-e", code + ";setInterval(()=>{},1000);console.log('up')"];
-  const one = await command(js("process.on('SIGTERM',()=>{console.log('cleaned');process.exit(3)})"), 400, undefined, undefined, { grace: 3000 });
+  const js = (code: string) => [
+    process.execPath,
+    "-e",
+    code + ";setInterval(()=>{},1000);console.log('up')",
+  ];
+  const one = await command(
+    js("process.on('SIGTERM',()=>{console.log('cleaned');process.exit(3)})"),
+    400,
+    undefined,
+    undefined,
+    { grace: 3000 },
+  );
   assert.match(one.stdout, /cleaned/);
-  const two = await command(js("process.on('SIGTERM',()=>{})"), 400, undefined, undefined, { grace: 300 });
+  const two = await command(js("process.on('SIGTERM',()=>{})"), 400, undefined, undefined, {
+    grace: 300,
+  });
   assert.equal(two.signal, "SIGKILL");
 });
