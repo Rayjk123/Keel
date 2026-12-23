@@ -7,7 +7,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { attempts, checksIn, decide, improve, next, overview, readPlan, readTasks, type Attempt, type Options } from "../improve/loop.ts";
+import { attempts, checksIn, decide, improve, next, overview, readPlan, readTasks, type Options } from "../improve/loop.ts";
 import { canSandbox } from "../cli/sandbox.ts";
 import { Store } from "../cli/store.ts";
 import { work } from "../scripts/work.ts";

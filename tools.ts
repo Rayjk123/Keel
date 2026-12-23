@@ -349,7 +349,7 @@ export function parsePatch(text: string): PatchOp[] {
     } else if ((m = line.match(MOVE_TO)) && current?.kind === "update") {
       current.moveTo = m[1];
     } else if (END_OF_FILE.test(line)) {
-      continue;
+      // end-of-file marker — no action needed
     } else if (current?.kind === "add") {
       if (line.startsWith("+")) current.lines.push(line.slice(1));
       else if (line !== "") throw new ToolError(`Add File ${current.path}: every line must start with "+"`);
@@ -359,7 +359,7 @@ export function parsePatch(text: string): PatchOp[] {
         const hint = line.replace(/^@@\s*/, "").replace(/\s*@@\s*$/, "").trim();
         hunk = { hint: hint || undefined, lines: [] };
       } else if (line.startsWith("\\")) {
-        continue;
+        // no-diff context line — skip
       } else {
         hunk ??= { lines: [] };
         const op = line[0];

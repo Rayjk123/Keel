@@ -58,6 +58,7 @@ export async function execute(
       await run.verify(output);
     }
   } catch (e) {
+    // biome-ignore lint/suspicious/noCatchAssign: reassigning e to transform abort signal into the right Halt type
     if (run.signal?.aborted) e = run.signal.reason instanceof Halt ? run.signal.reason : new Halt("cancelled");
     if (e instanceof Halt) output = stop(usage, e.reason, "stopped: " + e.message);
     else if (e instanceof ModelError) {

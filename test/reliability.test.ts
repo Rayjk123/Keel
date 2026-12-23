@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { execute, parseArgs } from "../agent.ts";
 import { configure, profile, type Options } from "../config.ts";
-import { ALL, parseFeatures, type Features } from "../features/index.ts";
+import { ALL, parseFeatures } from "../features/index.ts";
 import { nativeAdapter, adapterFor } from "../features/native-tools.ts";
 import { retryDelay } from "../model.ts";
 import { failureClass } from "../reliability.ts";

@@ -476,6 +476,7 @@ export class Coding {
   }
   get confirmation() {
     const mode = this.run.completion;
+    // biome-ignore lint/suspicious/useGetterReturn: intentional undefined return for "none" mode; callers check for undefined
     if (mode === "none") return;
     this.run.nextRequestOwner = mode === "self_review" ? "self_review" : "completion";
     this.run.lifecycle.emit("decision", this.run.nextRequestOwner, mode);
