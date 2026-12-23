@@ -26,6 +26,8 @@ export class Snapshots {
   private own: string;
   private prefix: string; // where the project is in its repository
   private inner = new Set<string>(); // nested repositories, as of the last snapshot
+  private rawHashes = new Map<string, Map<string, string>>(); // tree → file → sha256 of raw bytes
+  private skippedInTree = new Map<string, Set<string>>(); // tree → files excluded because too big
   skipped: string[] = [];
 
   private constructor(root: string, store: string, own: { objects: string; prefix: string }) {
@@ -79,6 +81,20 @@ export class Snapshots {
     const missing = tracked.filter((l) => !nested(l) && !mine.has(name(l)));
     // A conflicted file has several versions. Any one will do, because its content is read from disk next.
     if (missing.length) await this.git(["update-index", "-z", "--index-info"], missing.map((l) => l.replace(/ \d\t/, " 0\t") + "\0").join(""));
+    // A file that was included in an earlier snapshot (e.g. the ignore rule was removed then restored)
+    // may linger in the separate index after it becomes ignored again, causing redo to see it as changed.
+    const trackedNames = new Set(tracked.filter((l) => !nested(l)).map(name));
+    const isUnder = (f: string) => [...this.inner].some((d) => f === d || f.startsWith(d + "/"));
+    const stale = old.filter((l) => !nested(l) && !trackedNames.has(name(l)) && !isUnder(name(l))).map(name);
+    if (stale.length) {
+      try {
+        const nowIgnored = names(await this.git(["check-ignore", "--no-index", "-z", "--stdin"], stale.map((f) => "./" + f + "\0").join(""), this.index, [0, 1])).map((f) => f.startsWith("./") ? f.slice(2) : f);
+        if (nowIgnored.length) await this.git(["update-index", "-z", "--index-info"], nowIgnored.map((f) => `0 ${"0".repeat(40)}\t${f}\0`).join(""));
+      } catch {
+        // Silently skip: check-ignore can fail for paths beyond symlinks or other edge cases.
+        // The stale entry stays in the index, which is safe — take() will add it back anyway.
+      }
+    }
   }
   // The project as it is now, without ignored files. Equal trees mean nothing changed.
   async take(): Promise<string> {
@@ -101,7 +117,19 @@ export class Snapshots {
     for (const folder of this.inner) exclude.push(":(exclude,literal)" + folder);
     if (total > BIG_TOTAL) throw Error("too many untracked files to keep a copy. Add them to .gitignore");
     await this.git(["add", "-A", "--", ".", ...exclude]);
-    return (await this.git(["write-tree"])).trim();
+    const tree = (await this.git(["write-tree"])).trim();
+    // Record raw byte hashes so restore() can detect edits that a git clean filter would hide.
+    const hashes = new Map<string, string>();
+    for (const file of names(await this.git(["ls-tree", "-r", "--name-only", "-z", tree]))) {
+      try {
+        hashes.set(file, createHash("sha256").update(fs.readFileSync(path.join(this.root, file))).digest("hex"));
+      } catch {}
+    }
+    // Never overwrite: a later take() may produce the same tree SHA (e.g. a filter hides edits),
+    // but the raw hashes from the first take() are the ones restore() needs to compare against.
+    if (!this.rawHashes.has(tree)) this.rawHashes.set(tree, hashes);
+    this.skippedInTree.set(tree, new Set(this.skipped));
+    return tree;
   }
   async empty(): Promise<string> {
     return (await this.git(["mktree"], "")).trim();
@@ -147,7 +175,31 @@ export class Snapshots {
     const back = files.filter((f) => had.has(f));
     const extra = files.filter((f) => !had.has(f));
     const leaving = (f: string) => (changed.has(f) && has.has(f)) || this.sameFile(f, extra);
-    const edited = files.filter((f) => since.has(f) || (had.has(f) && this.occupied(f, leaving)));
+    // A git clean filter can make two different files look identical to git, hiding developer
+    // edits from changed(). Compare raw bytes on disk against what was recorded at after-time.
+    const afterHashes = this.rawHashes.get(after) ?? new Map<string, string>();
+    const rawEdited = (f: string) => {
+      const recorded = afterHashes.get(f);
+      if (recorded === undefined) return false;
+      try {
+        return createHash("sha256").update(fs.readFileSync(path.join(this.root, f))).digest("hex") !== recorded;
+      } catch {
+        return false;
+      }
+    };
+    // A file in the target tree (had) that is on disk and matches the target's raw hash is safe to
+    // restore without overwriting developer work (e.g. a preserved-ignored file on a redo pass).
+    const beforeHashes = this.rawHashes.get(before) ?? new Map<string, string>();
+    const rawMatchesTarget = (f: string) => {
+      const target = beforeHashes.get(f);
+      if (target === undefined) return false;
+      try {
+        return createHash("sha256").update(fs.readFileSync(path.join(this.root, f))).digest("hex") === target;
+      } catch {
+        return false;
+      }
+    };
+    const edited = files.filter((f) => since.has(f) || rawEdited(f) || (had.has(f) && this.occupied(f, leaving) && !rawMatchesTarget(f)));
     if (edited.length || !files.length) return { files, edited, kept: [] };
     const isRule = (f: string) => path.posix.basename(f) === ".gitignore";
     // A file that differs only in case would remove what was just put back, so it goes first. So do rules that were not there before.
@@ -157,7 +209,11 @@ export class Snapshots {
       for (const file of first) this.remove(file);
       await this.checkout(before, back);
       const rest = extra.filter((f) => !first.includes(f));
-      const kept = files.some(isRule) && rest.length ? await this.ignored(rest) : [];
+      const beforeSkipped = this.skippedInTree.get(before) ?? new Set<string>();
+      const ignoredFiles = files.some(isRule) && rest.length ? await this.ignored(rest) : [];
+      // A file skipped for size in the before snapshot was never saved; deleting it now would
+      // lose content we can't restore, so keep it in place and name it for the user.
+      const kept = [...new Set([...ignoredFiles, ...rest.filter((f) => beforeSkipped.has(f))])];
       const keep = new Set(kept);
       for (const file of rest) if (!keep.has(file)) this.remove(file);
       return { files: files.filter((f) => !keep.has(f)), edited, kept };

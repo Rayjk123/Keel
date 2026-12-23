@@ -45,6 +45,15 @@ export async function plan(root: string, snapshots: Snapshots, changes: Change[]
     const staged = new Set(split(await git(root, ["diff", "--name-only", "--cached", "-z"], [0, 1])));
     files.filter((f) => staged.has(f)).forEach((f) => mixed.add(f));
   }
+  // A new file at a path HEAD tracks as a directory will cause git commit --only to silently
+  // delete every tracked file under that path. Mark it mixed so the developer sees the side-effect.
+  if (head) {
+    for (const f of files) {
+      if (mixed.has(f)) continue;
+      const under = split(await git(root, ["ls-tree", "-r", "--name-only", "-z", head, "--", f + "/"]));
+      if (under.some((p) => !files.includes(p))) mixed.add(f);
+    }
+  }
   return { files, mixed: [...mixed].sort(), hooks: await hooks(root) };
 }
 
@@ -62,6 +71,12 @@ async function hooks(root: string): Promise<string[]> {
 }
 
 export async function commit(root: string, files: string[], message: string, env: NodeJS.ProcessEnv = process.env): Promise<string> {
+  // Guard against the race where a file is replaced by a directory between the plan and the commit.
+  // git add would recursively stage everything inside, committing files the user never approved.
+  for (const f of files) {
+    if (fs.lstatSync(path.join(root, f), { throwIfNoEntry: false })?.isDirectory())
+      throw Error(`${f} is now a directory; commit aborted to avoid staging unlisted files inside it`);
+  }
   const known = new Set(split(await git(root, ["ls-files", "-z", "--", ...exact(files)])));
   const added = files.filter((f) => !known.has(f) && fs.lstatSync(path.join(root, f), { throwIfNoEntry: false }));
   // Git only commits paths it knows, so a new file has to be staged first.
@@ -72,5 +87,13 @@ export async function commit(root: string, files: string[], message: string, env
     if (added.length) await git(root, ["rm", "--cached", "-q", "--ignore-unmatch", "--", ...exact(added)]).catch(() => {});
     throw e;
   }
-  return (await git(root, ["log", "-1", "--format=%h %s"])).trim();
+  const summary = (await git(root, ["log", "-1", "--format=%h %s"])).trim();
+  // Report any files a hook committed that the developer did not approve.
+  const parent = (await git(root, ["log", "-1", "--format=%P"])).trim();
+  if (parent) {
+    const committed = split(await git(root, ["diff", "--name-only", "-z", parent, "HEAD"]));
+    const extra = committed.filter((f) => !files.includes(f));
+    if (extra.length) return summary + "; your hooks also committed: " + extra.join(", ");
+  }
+  return summary;
 }

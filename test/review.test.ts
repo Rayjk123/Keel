@@ -300,3 +300,118 @@ test("staged changes mark a file as mixed so the developer's index is not silent
   assert.ok(p.files.includes("a.txt"), "a.txt must be in plan files");
   assert.ok(p.mixed.includes("a.txt"), "a.txt with staged change must be mixed: " + JSON.stringify(p));
 });
+
+test("a new file at a path HEAD tracks as a directory is marked mixed because the commit would silently delete its contents", async () => {
+  // Before fix: plan listed only the new file, but commit --only also removed the
+  // tracked files inside the now-replaced directory, which the user never saw.
+  // dir/b.txt is tracked in HEAD. Developer deletes the directory before Keel's message
+  // (but doesn't stage the deletion). Keel then creates a file at the same path.
+  fs.rmSync(path.join(root, "dir"), { recursive: true });
+  const before = await snaps.take();         // dir/b.txt not on disk, absent from snapshot
+  put("dir", "keel file replacing directory");
+  const after = await snaps.take();
+  const p = await plan(root, snaps, [{ before, after, request: "add dir" }]);
+  // "dir" must be in files (Keel changed it) but also mixed (committing it would implicitly delete dir/b.txt)
+  assert.ok(p.files.includes("dir"), "dir must be in plan files");
+  assert.ok(p.mixed.includes("dir"), "dir must be mixed because it would implicitly delete dir/b.txt: " + JSON.stringify(p));
+});
+
+test("commit aborts when a file has been replaced by a directory since the plan", async () => {
+  // Before fix: git add --intent-to-add recursively staged everything inside the
+  // directory, then commit --only included all those files even though only the
+  // original file name was approved.
+  const before = await snaps.take();
+  put("out.txt", "keel content");
+  const after = await snaps.take();
+  const p = await plan(root, snaps, [{ before, after, request: "create out" }]);
+  assert.deepEqual(p.files, ["out.txt"]);
+  // Between the plan and the commit, out.txt becomes a directory with private content.
+  fs.unlinkSync(path.join(root, "out.txt"));
+  fs.mkdirSync(path.join(root, "out.txt"));
+  fs.writeFileSync(path.join(root, "out.txt", "private"), "my private data");
+  // commit must refuse rather than silently commit out.txt/private
+  await assert.rejects(commit(root, p.files, "x"), /directory/i);
+});
+
+test("when a hook commits extra files the returned message names them so the developer can see", async () => {
+  // Before fix: a hook that runs git add unlisted could add files the developer never approved,
+  // and the commit summary gave no indication that anything unexpected was included.
+  const before = await snaps.take();
+  put("a.txt", "keel\n");
+  const after = await snaps.take();
+  const p = await plan(root, snaps, [{ before, after, request: "edit" }]);
+  assert.deepEqual(p.files, ["a.txt"]);
+  // A hook adds an unlisted file to the commit.
+  put("unlisted.txt", "sensitive\n");
+  fs.mkdirSync(path.join(root, ".git", "hooks"), { recursive: true });
+  fs.writeFileSync(path.join(root, ".git", "hooks", "pre-commit"), "#!/bin/sh\ngit add -- unlisted.txt\n", { mode: 0o755 });
+  const result = await commit(root, p.files, "test");
+  // The summary must name the extra file so the developer is not silently surprised.
+  assert.match(result, /unlisted\.txt/);
+});
+
+test("undo refuses when a developer added content that a git clean filter removes from the snapshot", async () => {
+  // Before fix: git clean filters transform file content before it enters the snapshot index,
+  // so changed(after, now) could not see a developer edit that the filter stripped.
+  // The fix records raw byte hashes at snapshot time and compares them in restore().
+  // Set up a clean filter that strips lines containing PRIVATE.
+  git("config", "filter.strip.clean", "grep -v PRIVATE || true");
+  git("config", "filter.strip.smudge", "cat");
+  put(".gitattributes", "a.txt filter=strip\n");
+  git("add", ".gitattributes");
+  git("commit", "-m", "add filter", "--no-verify");
+  const before = await snaps.take();
+  put("a.txt", "public content\n");
+  const after = await snaps.take();
+  // Developer appends a line the filter would remove — invisible to git tree comparison.
+  put("a.txt", "public content\nPRIVATE secret\n");
+  const { edited } = await snaps.restore(before, after);
+  // restore must see the developer's edit and refuse, naming a.txt.
+  assert.ok(edited.includes("a.txt"), "a.txt must be in edited because developer added a PRIVATE line: " + JSON.stringify({ edited }));
+});
+
+test("undo never deletes a file whose original content was too big to snapshot", async () => {
+  // Before fix: a file over BIG_FILE was excluded from the before snapshot. If Keel then
+  // replaced it with smaller content, undo treated the replacement as a new file and deleted it,
+  // losing content that could not be recovered.
+  // Simulate by creating a file just over the threshold using a symbolic size workaround:
+  // we write a small file and patch BIG_FILE to 0 for this test -- instead, write a real big file.
+  // Use a known workaround: write 20MB + 1 byte.
+  const BIG = 20 * 1024 * 1024 + 1;
+  const bigContent = Buffer.alloc(BIG, 65); // 'A' * BIG
+  put("big.bin", bigContent);
+  const before = await snaps.take();
+  // big.bin was skipped for size; snaps.skipped should name it.
+  assert.ok(snaps.skipped.includes("big.bin"), "big.bin must be in skipped");
+  // Keel replaces big.bin with small content.
+  put("big.bin", "small replacement\n");
+  const after = await snaps.take();
+  // Undo: big.bin should be kept (original was never recorded), not deleted.
+  const { kept, files } = await snaps.restore(before, after);
+  assert.ok(kept.includes("big.bin") || !files.includes("big.bin"), "big.bin must be kept, not deleted: " + JSON.stringify({ kept, files }));
+  assert.ok(fs.existsSync(path.join(root, "big.bin")), "big.bin must still be on disk after undo");
+});
+
+test("redo succeeds after undo keeps an ignored file in place", async () => {
+  // Before fix: undo keeps `x` on disk (it was ignored before Keel's change and ignored after).
+  // On redo, `take()` inside restore() found `x` still in the separate index, so `since` included
+  // `x` as a developer change, and redo refused with "you have changed these since: x".
+  const ignoreContent = "ignored\nx\n";
+  put(".gitignore", ignoreContent);
+  put("x", "secret\n");
+  git("add", ".gitignore");
+  git("commit", "-m", "add-gitignore-x");
+  // Keel's change: remove `x` from the ignore list (so it gets snapshotted).
+  const before = await snaps.take();
+  put(".gitignore", "ignored\n"); // remove `x` ignore rule
+  const after = await snaps.take();
+  // `x` must be in the `after` snapshot since it's no longer ignored.
+  assert.ok(!snaps.skipped.includes("x"), "x must be included in after snapshot");
+  // Undo: restore .gitignore with `x` rule; undo keeps `x` on disk.
+  const { kept } = await snaps.restore(before, after);
+  assert.ok(kept.includes("x"), "undo must keep x: " + JSON.stringify(kept));
+  assert.equal(fs.readFileSync(path.join(root, ".gitignore"), "utf8"), ignoreContent);
+  // Redo: should succeed — developer hasn't touched anything.
+  const redoResult = await snaps.restore(after, before);
+  assert.deepEqual(redoResult.edited, [], "redo must see no developer edits, got: " + JSON.stringify(redoResult.edited));
+});
