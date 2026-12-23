@@ -15,7 +15,7 @@ const root = path.resolve(dir, "..");
 
 // ── Scripted model server ─────────────────────────────────────────────────────
 type Wire = { messages: { role: string; content: string | null }[] };
-type Reply = { content?: string | null } | (() => void);
+type Reply = { content?: string | null; tool_calls?: { id: string; type: "function"; function: { name: string; arguments: string } }[] } | (() => void);
 let script: Reply[] = [];
 const model = http.createServer(async (req, res) => {
   let raw = "";
@@ -24,8 +24,12 @@ const model = http.createServer(async (req, res) => {
   if (typeof next === "function") return next();
   res.writeHead(200, { "Content-Type": "application/json" });
   // OpenAI chat/completions format (the default connection).
+  const hasTools = next.tool_calls && next.tool_calls.length > 0;
   res.end(JSON.stringify({
-    choices: [{ message: { role: "assistant", content: next.content ?? "" }, finish_reason: "stop" }],
+    choices: [{
+      message: { role: "assistant", content: next.content ?? null, tool_calls: hasTools ? next.tool_calls : undefined },
+      finish_reason: hasTools ? "tool_calls" : "stop",
+    }],
     usage: { prompt_tokens: 10, completion_tokens: 5 },
   }));
 });
@@ -387,6 +391,137 @@ test("pending permission is re-sent to a reconnecting SSE client", async () => {
   // No spontaneous permission events when there are none pending.
   assert.ok(!events2.some((e) => (e as { type: string }).type === "permission"),
     "got unexpected permission event on reconnect");
+});
+
+// ── Allow always / Stop ──────────────────────────────────────────────────────
+
+// Helper: collect events from SSE until one satisfies `done`, with a timeout.
+async function collectSSE(id: string, done: (evts: unknown[]) => boolean, timeoutMs = 8000): Promise<unknown[]> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  const events: unknown[] = [];
+  try {
+    const res = await fetch(sseUrl(id), { signal: ctrl.signal, headers: { host } });
+    const reader = res.body!.getReader();
+    let buf = "";
+    while (true) {
+      const { value, done: d } = await reader.read();
+      if (d) break;
+      buf += new TextDecoder().decode(value);
+      const lines = buf.split("\n\n");
+      for (let i = 0; i < lines.length - 1; i++) {
+        const line = lines[i].trim();
+        if (line.startsWith("data:")) events.push(JSON.parse(line.slice(5).trim()));
+      }
+      buf = lines.at(-1)!;
+      if (done(events)) break;
+    }
+  } catch {}
+  clearTimeout(timer);
+  ctrl.abort();
+  return events;
+}
+
+test("allow-always through HTTP: second identical permission is auto-approved in the same session", async () => {
+  // The model returns a guarded bash call (git push — risky) on first call,
+  // then a simple text reply after the tool result, then another bash call,
+  // then another simple text. If allow-always works, the second bash call
+  // runs without a permission event.
+  const gitPushCall = { id: "tc1", type: "function" as const, function: { name: "bash", arguments: JSON.stringify({ command: "git push" }) } };
+  script.push(
+    { tool_calls: [gitPushCall] },      // first send: triggers permission
+    { content: "pushed" },              // after user allows: model replies
+    { tool_calls: [{ ...gitPushCall, id: "tc2" }] }, // second send: same key → auto-allow
+    { content: "pushed again" },        // after auto-allow: model replies
+  );
+
+  const { id } = await post("/api/sessions", {}).then((r) => r.json());
+
+  // ── First send: expect a permission event, answer allow+always. ──
+  const firstSend = collectSSE(id, (evts) => evts.some((e) => (e as { type: string }).type === "turn_end"));
+  await new Promise((r) => setTimeout(r, 100)); // let SSE connect
+  await post(`/api/sessions/${id}/send`, { text: "push please" });
+  const events1 = await firstSend;
+
+  const permEvt = events1.find((e) => (e as { type: string }).type === "permission") as { id: string } | undefined;
+  assert.ok(permEvt, "expected a permission event on first guarded call");
+
+  // Answer with always=true via the HTTP endpoint.
+  const ans = await post(`/api/sessions/${id}/permission`, { promptId: permEvt!.id, allow: true, always: true });
+  assert.equal(ans.status, 200);
+
+  // Wait for the first turn to fully complete.
+  await new Promise((r) => setTimeout(r, 300));
+
+  // ── Second send: same bash command → no permission event expected. ──
+  const events2 = await collectSSE(id, (evts) => evts.some((e) => (e as { type: string }).type === "turn_end"),
+    // Start second send after short delay so SSE is open.
+    1 // timeout handled outside
+  );
+
+  // Start the second send while SSE is collecting.
+  await post(`/api/sessions/${id}/send`, { text: "push again please" });
+
+  // Collect properly with a fresh connection.
+  const events2b = await collectSSE(id, (evts) => evts.some((e) => (e as { type: string }).type === "turn_end"));
+  assert.ok(!events2b.find((e) => (e as { type: string }).type === "permission"),
+    "second send with allow-always should not emit another permission event");
+});
+
+test("POST interrupt ends a pending permission prompt", async () => {
+  // The model returns a guarded bash call; we interrupt before answering.
+  const gitPushCall = { id: "tc1", type: "function" as const, function: { name: "bash", arguments: JSON.stringify({ command: "git push" }) } };
+  script.push({ tool_calls: [gitPushCall] });
+
+  const { id } = await post("/api/sessions", {}).then((r) => r.json());
+
+  const events = await collectSSE(id, (evts) => {
+    const hasPermission = evts.some((e) => (e as { type: string }).type === "permission");
+    const hasEnd = evts.some((e) => (e as { type: string }).type === "turn_end");
+    return hasPermission && hasEnd;
+  });
+
+  await new Promise((r) => setTimeout(r, 80));
+  await post(`/api/sessions/${id}/send`, { text: "push please" });
+
+  // Wait for the permission event, then interrupt.
+  const waitForPerm = collectSSE(id, (evts) => evts.some((e) => (e as { type: string }).type === "permission"));
+  const pEvents = await waitForPerm;
+  const hasPermission = pEvents.some((e) => (e as { type: string }).type === "permission");
+  assert.ok(hasPermission, "expected permission event before interrupt");
+
+  // Interrupt the session.
+  await post(`/api/sessions/${id}/interrupt`, {});
+
+  // Turn should end (with cancellation).
+  const afterInterrupt = await collectSSE(id, (evts) => evts.some((e) => (e as { type: string }).type === "turn_end"));
+  const turnEnd = afterInterrupt.find((e) => (e as { type: string }).type === "turn_end") as { termination?: string } | undefined;
+  assert.ok(turnEnd, "expected turn_end after interrupt");
+  assert.equal(turnEnd!.termination, "cancelled");
+});
+
+// ── Session persistence ───────────────────────────────────────────────────────
+
+test("session is saved to disk after a turn completes", async () => {
+  script.push({ content: "saved session reply" });
+  const { id } = await post("/api/sessions", {}).then((r) => r.json());
+
+  // Run a turn.
+  const events = await collectSSE(id, (evts) => evts.some((e) => (e as { type: string }).type === "turn_end"));
+
+  await new Promise((r) => setTimeout(r, 80));
+  await post(`/api/sessions/${id}/send`, { text: "hello" });
+  await collectSSE(id, (evts) => evts.some((e) => (e as { type: string }).type === "turn_end"));
+  await new Promise((r) => setTimeout(r, 200)); // let the async save finish
+
+  // The session JSON should exist on disk.
+  const store = new Store(tmp);
+  const sessionFile = path.join(store.folder, "sessions", id + ".json");
+  assert.ok(fs.existsSync(sessionFile), `session file should exist at ${sessionFile}`);
+
+  // The store list should include this session.
+  const data = await getWithToken("/api/status").then((r) => r.json());
+  assert.ok(data.sessions.some((s: { id: string }) => s.id === id), "saved session should appear in sidebar list");
 });
 
 // ── Diff ──────────────────────────────────────────────────────────────────────

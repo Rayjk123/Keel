@@ -483,32 +483,62 @@ async function newSession() {
 }
 
 // ── History rendering ─────────────────────────────────────────────────────────
+// Lazy history: keep the full list, render a window, load earlier on demand.
+const HISTORY_PAGE = 50;
+let historyAll = [];
+let historyOffset = 0; // how many from the start have been prepended
+
 function renderHistory(messages) {
+  historyAll = messages.filter(m => m.role === "user" || m.role === "assistant");
+  historyOffset = 0;
   const el = $("messages");
   el.innerHTML = "";
-  if (!messages.length) {
+  if (!historyAll.length) {
     el.innerHTML = `<div id="welcome"><strong>Keel</strong><span id="welcome-sub">Type a message to start</span></div>`;
     return;
   }
-  for (const m of messages) {
-    if (m.role === "user" || m.role === "assistant") appendMessage(m);
-  }
+  // Render at most the last HISTORY_PAGE messages immediately.
+  const start = Math.max(0, historyAll.length - HISTORY_PAGE);
+  historyOffset = start;
+  if (start > 0) prependLoadMore();
+  for (let i = start; i < historyAll.length; i++) appendMessage(historyAll[i]);
   scrollToBottom();
 }
 
-function appendMessage(m) {
-  const el = $("messages");
-  // Remove welcome placeholder.
-  const w = $("welcome");
-  if (w) w.remove();
+function prependLoadMore() {
+  const btn = document.createElement("button");
+  btn.id = "load-more";
+  btn.textContent = `Load ${Math.min(HISTORY_PAGE, historyOffset)} earlier messages`;
+  btn.style.cssText = "display:block;margin:8px auto;padding:6px 16px;background:var(--surface);border:1px solid var(--border);color:var(--muted);border-radius:6px;cursor:pointer;font-size:12px";
+  btn.onclick = loadEarlier;
+  $("messages").prepend(btn);
+}
 
+function loadEarlier() {
+  const el = $("messages");
+  const btn = $("load-more");
+  if (btn) btn.remove();
+  const end = historyOffset;
+  const start = Math.max(0, end - HISTORY_PAGE);
+  historyOffset = start;
+  // Prepend older messages in order (oldest first).
+  const anchor = el.firstChild;
+  for (let i = end - 1; i >= start; i--) {
+    const div = buildMessageEl(historyAll[i]);
+    el.insertBefore(div, anchor);
+  }
+  if (start > 0) prependLoadMore();
+  // Scroll the first newly-inserted element into view.
+  if (el.children[start > 0 ? 1 : 0]) el.children[start > 0 ? 1 : 0].scrollIntoView();
+}
+
+function buildMessageEl(m) {
   const div = document.createElement("div");
   div.className = `msg ${m.role}`;
-
-  const role = document.createElement("div");
-  role.className = "msg-role";
-  role.textContent = m.role === "user" ? "You" : "Keel";
-  div.appendChild(role);
+  const roleEl = document.createElement("div");
+  roleEl.className = "msg-role";
+  roleEl.textContent = m.role === "user" ? "You" : "Keel";
+  div.appendChild(roleEl);
 
   for (const part of (m.parts ?? [])) {
     if (part.type === "text" && part.text) {
@@ -518,18 +548,10 @@ function appendMessage(m) {
       div.appendChild(b);
     } else if (part.type === "tool_call") {
       div.appendChild(renderToolCall(part, null));
-    } else if (part.type === "tool_result") {
-      // Find the matching tool_call in already-rendered blocks and update it.
-      const existing = div.querySelector(`[data-call-id="${CSS.escape(part.callId)}"]`);
-      if (existing) {
-        updateToolResult(existing, part);
-      }
     }
   }
-
-  el.appendChild(div);
+  // Wire tool_results to their calls (for assistant messages from history).
   if (m.role === "assistant") {
-    // Link tool_results to their calls within the same message.
     for (const part of (m.parts ?? [])) {
       if (part.type === "tool_result") {
         const block = div.querySelector(`[data-call-id="${CSS.escape(part.callId)}"]`);
@@ -537,6 +559,14 @@ function appendMessage(m) {
       }
     }
   }
+  return div;
+}
+
+function appendMessage(m) {
+  const el = $("messages");
+  const w = $("welcome");
+  if (w) w.remove();
+  el.appendChild(buildMessageEl(m));
 }
 
 function renderToolCall(call, result) {
@@ -650,6 +680,7 @@ function handleEvent(ev) {
         appendDiffBlock(ev.diff);
       }
       if (ev.sessions) renderSessions(ev.sessions);
+      if (ev.verification && ev.verification !== "unverified") appendVerification(ev.verification);
       scrollToBottom();
       break;
     case "permission":
@@ -664,6 +695,18 @@ function handleEvent(ev) {
 }
 
 // ── Message helpers ───────────────────────────────────────────────────────────
+function appendVerification(result) {
+  const el = $("messages");
+  const div = document.createElement("div");
+  const passed = result === "passed";
+  const color = passed ? "var(--text-success, #4caf50)" : "var(--text-danger, #f44336)";
+  const icon = passed ? "✓" : "✗";
+  const label = passed ? "Checks passed" : result === "failed" ? "Checks failed" : "Verification error";
+  div.style.cssText = `font-size:12px;color:${color};padding:4px 0;align-self:center;text-align:center`;
+  div.textContent = `${icon} ${label}`;
+  el.appendChild(div);
+}
+
 function appendNote(text) {
   const el = $("messages");
   const div = document.createElement("div");

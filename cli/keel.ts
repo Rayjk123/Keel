@@ -212,7 +212,6 @@ async function main() {
   const store = new Store(process.cwd());
   if (args.command === "sessions") return console.log(listing(store.list()));
   const outside = path.relative(store.root, fs.realpathSync(os.homedir()));
-<<<<<<< HEAD
   if (!outside || !outside.startsWith(".."))
     throw Error("open a project folder first. Keel won't work in your whole home folder");
   if (args.command === "setup")
@@ -222,13 +221,9 @@ async function main() {
         setUp(store, { test: args.test ? asArgv(args.test) : undefined, graph: args.graph }),
       ),
     );
-=======
-  if (!outside || !outside.startsWith("..")) throw Error("open a project folder first. Keel won't work in your whole home folder");
-  if (args.command === "setup") return console.log(summary(store, setUp(store, { test: args.test ? asArgv(args.test) : undefined, graph: args.graph })));
   if (args.command === "serve") {
     const server = await startServer(process.cwd());
     console.error(`Keel UI at ${server.url}`);
-    // Open in the default browser on macOS/Linux/Windows.
     const { spawnSync } = await import("node:child_process");
     const opener = process.platform === "darwin" ? "open" : process.platform === "win32" ? "start" : "xdg-open";
     spawnSync(opener, [server.url], { stdio: "ignore" });
@@ -240,7 +235,6 @@ async function main() {
     await server.close();
     return;
   }
->>>>>>> db9b9b7e (Add keel serve: web UI for session-based harness)
   const first = !args.profile && !fs.existsSync(store.file("profile.json"));
   // Commands see the environment you started Keel with, without its secrets or Keel's own settings.
   const settings = loadSettings(store);
