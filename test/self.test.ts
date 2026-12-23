@@ -240,6 +240,7 @@ test("10 reject primitive experiment bases and holes, retain explicit null as de
   for (const base of ["", 1, true, [], null]) assert.throws(() => design({ ...spec, base }));
   for (const levels of [
     [undefined, "summary"],
+    // biome-ignore lint/suspicious/noSparseArray: intentionally testing sparse array (undefined first element) alongside explicit undefined
     [, "summary"],
   ])
     assert.throws(() => design({ ...spec, sweep: { completionPolicy: levels } }));

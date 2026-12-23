@@ -42,8 +42,6 @@ before(async () => {
 after(() => server.close());
 
 const without = (...off: (keyof Features)[]): Features => ({ ...ALL, ...Object.fromEntries(off.map((n) => [n, false])) });
-const call = (name: string, args: unknown, id: string) => ({ id, type: "function", function: { name, arguments: JSON.stringify(args) } });
-const tools = (...calls: unknown[]): Reply => ({ content: null, tool_calls: calls });
 const say = (content: string, extra: Partial<Reply> = {}): Reply => ({ content, ...extra });
 
 function run(replies: Reply[], features: Features, native = true) {

@@ -1,6 +1,6 @@
 // The reviewer in a verification graph: another model gets a copy of the project and tries to break the change.
 // It reads the graph's JSON input and prints one JSON verdict. Nothing it does reaches your files.
-import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { execute } from "../agent.ts";
