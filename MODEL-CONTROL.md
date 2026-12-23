@@ -8,13 +8,13 @@ Keep using the existing JSON configuration. The defaults and the bundled profile
   "baseUrl": "http://127.0.0.1:11434/v1",
   "features": {
     "native_tools": true,
-    "context_management": {"control": "model"}
+    "context_management": { "control": "model" }
   },
-  "tools": {"exposure": "progressive"},
+  "tools": { "exposure": "progressive" },
   "resourceFeedback": true,
   "trace": "metrics",
   "maxSteps": 30,
-  "limits": {"tools": 40, "requests": 40, "milliseconds": 300000}
+  "limits": { "tools": 40, "requests": 40, "milliseconds": 300000 }
 }
 ```
 
@@ -29,15 +29,15 @@ Keep using the existing JSON configuration. The defaults and the bundled profile
 
 A native model calls the `keel` function with an action. A text model uses a single fenced bash line such as `keel list` or `keel replace 2 build passed`. Keel intercepts this syntax inside the text adapter. There is no standalone executable. Each operation counts against the tool limit.
 
-| Action | Meaning |
-|---|---|
-| `help` | Show available actions |
-| `status` | Inspect resource use |
-| `load` | Request an existing tool schema by name when exposure is configured |
-| `list` | List observations with stable numeric IDs, source tools, character lengths and archive flags |
-| `drop` | Archive one observation by id and leave a short marker |
-| `replace` | Substitute a shorter model-provided summary, retaining the previous output |
-| `restore` | Restore the archived output by id |
+| Action    | Meaning                                                                                      |
+| --------- | -------------------------------------------------------------------------------------------- |
+| `help`    | Show available actions                                                                       |
+| `status`  | Inspect resource use                                                                         |
+| `load`    | Request an existing tool schema by name when exposure is configured                          |
+| `list`    | List observations with stable numeric IDs, source tools, character lengths and archive flags |
+| `drop`    | Archive one observation by id and leave a short marker                                       |
+| `replace` | Substitute a shorter model-provided summary, retaining the previous output                   |
+| `restore` | Restore the archived output by id                                                            |
 
 The last four operations require model or hybrid context control. Only previously completed ordinary tool outputs are editable. The tool call and result stay paired. The runtime ignores declared fields belonging to other actions and rejects unknown fields. A replacement must reduce the output length. Model summaries can be inaccurate. Restoring can exhaust the context window.
 
@@ -61,11 +61,11 @@ Open `traces/index.html` to compare runs. The manifest records controls. Look fo
 
 These are development probes with a single synthetic file. The six initial runs used stricter validation that rejected optional arguments belonging to another action. Each model saw each condition once.
 
-| Model | All schemas | Progressive schemas |
-|---|---|---|
-| Qwen3-Coder 30B | Passed | Called status twice and missed the read |
-| Devstral 24B | Passed | Finished without reading |
-| GPT-OSS 20B | Read the file but failed the answer check | Passed after three invalid runtime calls and one blocked attempt |
+| Model           | All schemas                               | Progressive schemas                                              |
+| --------------- | ----------------------------------------- | ---------------------------------------------------------------- |
+| Qwen3-Coder 30B | Passed                                    | Called status twice and missed the read                          |
+| Devstral 24B    | Passed                                    | Finished without reading                                         |
+| GPT-OSS 20B     | Read the file but failed the answer check | Passed after three invalid runtime calls and one blocked attempt |
 
 An initial GPT-OSS editing probe exhausted eight steps. We then changed validation to ignore declared but inapplicable fields and trace their names. In the follow-up probe GPT-OSS passed extra fields on all three operations. It successfully listed, dropped and restored the observation, but failed the final answer check.
 

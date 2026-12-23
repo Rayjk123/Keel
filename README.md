@@ -23,9 +23,9 @@ Every destination has its own code, its own write-up on the [docs site](https://
 
 ## The journey
 
-| # | Destination | What I built | When |
-|---|---|---|---|
-| 1 | [One-file agent](https://keeljourney.dev/destinations/one-file-agent/) | A coding agent in a single TypeScript file, benchmarked on Terminal-Bench, SWE-bench and Aider Polyglot | November 2026 |
+| #   | Destination                                                            | What I built                                                                                            | When          |
+| --- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | ------------- |
+| 1   | [One-file agent](https://keeljourney.dev/destinations/one-file-agent/) | A coding agent in a single TypeScript file, benchmarked on Terminal-Bench, SWE-bench and Aider Polyglot | November 2026 |
 
 The next port isn't chosen yet. When it is, it gets its own row here and its own section on the docs site.
 
@@ -51,16 +51,16 @@ BASE_URL=http://localhost:11434/v1 MODEL=qwen3-coder:30b node agent.ts "create a
 
 Keel works in the folder you run it from, so try it in a scratch directory first.
 
-| Setting | Default | What it does |
-|---|---|---|
-| `BASE_URL` | `http://localhost:8000/v1` | The chat API to call |
-| `MODEL` | required | The model name |
-| `API_KEY` | `none` | Bearer token, if your API needs one |
-| `FEATURES` | all on | Features to switch, in order: `-streaming` turns one off, `none,+native_tools` starts from nothing. `--disable-features streaming` does the same on the command line. See `features/` |
-| `MAX_STEPS` | `200` | Model replies allowed per task |
-| `EFFORT` | unset | Reasoning effort, sent as `reasoning_effort`, for example `low`, `high` or `max` |
-| `CONTEXT_WINDOW` | automatic | Override the context window in tokens. On port 11434 Keel looks up the loaded model in Ollama's `/api/ps`, falls back to 4,096 and checks again after the first reply. Other endpoints default to 128,000. |
-| `USAGE_FILE` | unset | Save request counts, token totals and context events as JSON. |
+| Setting          | Default                    | What it does                                                                                                                                                                                               |
+| ---------------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `BASE_URL`       | `http://localhost:8000/v1` | The chat API to call                                                                                                                                                                                       |
+| `MODEL`          | required                   | The model name                                                                                                                                                                                             |
+| `API_KEY`        | `none`                     | Bearer token, if your API needs one                                                                                                                                                                        |
+| `FEATURES`       | all on                     | Features to switch, in order: `-streaming` turns one off, `none,+native_tools` starts from nothing. `--disable-features streaming` does the same on the command line. See `features/`                      |
+| `MAX_STEPS`      | `200`                      | Model replies allowed per task                                                                                                                                                                             |
+| `EFFORT`         | unset                      | Reasoning effort, sent as `reasoning_effort`, for example `low`, `high` or `max`                                                                                                                           |
+| `CONTEXT_WINDOW` | automatic                  | Override the context window in tokens. On port 11434 Keel looks up the loaded model in Ollama's `/api/ps`, falls back to 4,096 and checks again after the first reply. Other endpoints default to 128,000. |
+| `USAGE_FILE`     | unset                      | Save request counts, token totals and context events as JSON.                                                                                                                                              |
 
 ### Work with Keel every day
 

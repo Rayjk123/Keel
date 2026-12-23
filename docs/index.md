@@ -13,7 +13,8 @@ The pages here follow that journey in order, a bit like a changelog for what I'v
 ## The journey
 
 ### Destination 1: One-file agent
-*November 2026*
+
+_November 2026_
 
 **Built:** a coding agent in a single TypeScript file of about 200 lines. It has no SDK and no dependencies. It runs on local models through Ollama, hosted APIs, or AWS Bedrock, and it plugs into Terminal-Bench, SWE-bench and Aider Polyglot so you can put a score on every change.
 

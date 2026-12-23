@@ -82,11 +82,11 @@ A reviewer or worker that can read outside its folder could find the answers in 
 
 Make a folder in `cases/`:
 
-| Path | Contents |
-|---|---|
-| `case.json` | The commit to start from, the split, the request, the bug, where it came from, the files that change and the existing tests to run |
-| `good.patch` | The change done right |
-| `bad.patch` | The same change with the bug |
-| `check.mjs` | The proof. It gets a token and must print `checks passed TOKEN` as its last line |
+| Path         | Contents                                                                                                                           |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `case.json`  | The commit to start from, the split, the request, the bug, where it came from, the files that change and the existing tests to run |
+| `good.patch` | The change done right                                                                                                              |
+| `bad.patch`  | The same change with the bug                                                                                                       |
+| `check.mjs`  | The proof. It gets a token and must print `checks passed TOKEN` as its last line                                                   |
 
 Then run `npm run eval:cases -- NAME`. It needs Docker, and confirms that the check fails before the change, passes on the good version and fails on the bad one. The project's own tests must pass on both, since a reviewer is for what tests miss.

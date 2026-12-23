@@ -5,6 +5,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ## [Unreleased]
 
 ### Added
+
 - `npm run improve`: Keel takes a task from `improve/tasks.json`, does it in a separate copy, runs the project's checks and a reviewer, and hands over a branch with proof. It never merges, and it counts how many changes you accept. `scripts/work.ts` does one task on its own, for anything else that hands out work. Keel's own list starts with ten tasks. See [Let Keel work through a list](https://github.com/Rayjk123/Keel/blob/main/improve/README.md).
 - A reviewer step for verification graphs: a second model gets a copy of the project and tries to break the change before Keel accepts it. See [Add a reviewer](https://github.com/Rayjk123/Keel/blob/main/VERIFICATION.md#add-a-reviewer).
 - `eval/targeted/evals/versions.json` runs the same tasks on two versions of Keel and says better, worse or no clear difference, along with the smallest gain it could have noticed.
@@ -34,6 +35,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Context management, a feature of its own (`context_management`): at half the context window Keel trims old reasoning and tool output, again at 75%, and past 85% the model summarizes its work and the task continues from the summary. `CONTEXT_WINDOW` sets the window, with automatic detection for loaded Ollama models. Usage records summary token costs, emergency trims and retries separately.
 
 ### Changed
+
 - `agent.ts` is now a short entry point. The prompts live in `prompts.ts`, the model request in `model.ts`, text mode in `text-mode.ts`, and each switchable feature in its own file under `features/`, named after its switch.
 - In native mode a task ends when the model replies without a tool call and confirms once, instead of running a completion command.
 - Long command output keeps its start and its end.
@@ -44,6 +46,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - The Benchmarks page groups models by family, with charts of each model's best score, what native tools and higher effort change, and why tasks fail.
 
 ### Added
+
 - MIT license.
 - GitHub Actions workflow that type-checks and tests every push and pull request.
 - `npm run typecheck`, powered by TypeScript.
@@ -56,6 +59,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - `PROXY_HOST` for the Bedrock proxy, so benchmark containers on Linux can reach it.
 
 ### Fixed
+
 - `keel sessions` and `/sessions` show when each session was last used in your computer's time zone instead of UTC.
 - Keel says "1 message" instead of "1 messages".
 - A profile, verification graph or `settings.json` that is not valid JSON is now named in the error, along with what the parser said.
@@ -65,6 +69,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ## [0.1.0] - 2026-11-20
 
 ### Added
+
 - `agent.ts`: a single-file coding agent that works through a bash tool over any OpenAI-compatible chat API.
 - Text adapter that reads one fenced `bash` block per reply, so it works the same on every model and server.
 - Canonical `Part` and `Message` types with an `Adapter` interface for supporting new APIs.

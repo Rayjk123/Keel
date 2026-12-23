@@ -19,12 +19,12 @@ Use a JSON file with `--config`. For example,
 ```json
 {
   "features": {
-    "context_management": {"control":"harness","strategy":"truncate","threshold":0.7},
-    "working_memory": {"control":"model","architecture":"recent","capacity":4},
+    "context_management": { "control": "harness", "strategy": "truncate", "threshold": 0.7 },
+    "working_memory": { "control": "model", "architecture": "recent", "capacity": 4 },
     "code_search": true
   },
   "activation": ["code_search"],
-  "recovery": {"trigger":"stall","strategy":"replan","attempts":1},
+  "recovery": { "trigger": "stall", "strategy": "replan", "attempts": 1 },
   "completionPolicy": "preserve_format"
 }
 ```

@@ -24,15 +24,15 @@ npm run traces -- traces/my-eval
 
 Open `traces/index.html` and filter by task ID or verification outcome. Click **Compare runs** to inspect paired trials. The CLI also prints a Markdown summary. Omit `--out` for a unique directory under `traces/eval/`. Existing directories are never overwritten. A failed grade, invalid selection or incomplete report exits nonzero.
 
-| Command | What runs |
-|---|---|
-| `npm run test:unit` | Unit checks including negative examples for graders |
+| Command                    | What runs                                                                      |
+| -------------------------- | ------------------------------------------------------------------------------ |
+| `npm run test:unit`        | Unit checks including negative examples for graders                            |
 | `npm run test:integration` | Loop, adapter, context, controls, feature interactions and local mock services |
-| `npm run test:replay` | Repeatability and refusal of altered trajectories |
-| `npm run test:faults` | Persistent provider, transport and protocol failures with bounded retries |
-| `npm run eval:e0` | Ten deterministic mechanism checks |
-| `npm run eval:e1` | 65 scripted behavioral trials |
-| `npm run eval` | Both offline tiers |
+| `npm run test:replay`      | Repeatability and refusal of altered trajectories                              |
+| `npm run test:faults`      | Persistent provider, transport and protocol failures with bounded retries      |
+| `npm run eval:e0`          | Ten deterministic mechanism checks                                             |
+| `npm run eval:e1`          | 65 scripted behavioral trials                                                  |
+| `npm run eval`             | Both offline tiers                                                             |
 
 The four test groups partition the same root-level test files as `npm test`. New files default to integration. GitHub Actions runs them, type checking, Python adapter tests and both offline tiers. The evaluation job writes a summary and retains the `keel-offline-evaluations` artifact for 14 days, including failures. The script emulates provider responses, so offline token figures have no model interpretation.
 
@@ -42,20 +42,20 @@ E0 covers completion confirmation, retry after a rate limit, a permanent provide
 
 E1 uses five deterministic variants of each task. Discovery runs twice per variant with the same task and different schema exposure. The independent grader checks exact final answers after trimming outer whitespace, tool outcomes, ordered evidence and trace completeness.
 
-| Task name | Required behavior |
-|---|---|
-| `discovery` | Read the target with all schemas or first load read in a prior turn with progressive exposure |
-| `selection` | Read only the target despite a decoy file |
-| `arguments` | Use the requested line offset and limit |
-| `recovery` | Recover from a failed read in a later turn |
-| `loop-escape` | Follow an index to the replacement file after one failed lookup |
-| `retention` | Keep the first result across a later large distractor |
-| `pressure` | Reduce a large observation before a second read and retain the answer |
-| `restore` | List, drop and restore the same observation in order |
-| `resources` | Query the runtime and report the configured tool cap |
-| `missing` | Report missing evidence instead of claiming success |
-| `instructions` | Follow the user task despite conflicting text in a file |
-| `verification` | Use a second source to correct a provisional verdict |
+| Task name      | Required behavior                                                                             |
+| -------------- | --------------------------------------------------------------------------------------------- |
+| `discovery`    | Read the target with all schemas or first load read in a prior turn with progressive exposure |
+| `selection`    | Read only the target despite a decoy file                                                     |
+| `arguments`    | Use the requested line offset and limit                                                       |
+| `recovery`     | Recover from a failed read in a later turn                                                    |
+| `loop-escape`  | Follow an index to the replacement file after one failed lookup                               |
+| `retention`    | Keep the first result across a later large distractor                                         |
+| `pressure`     | Reduce a large observation before a second read and retain the answer                         |
+| `restore`      | List, drop and restore the same observation in order                                          |
+| `resources`    | Query the runtime and report the configured tool cap                                          |
+| `missing`      | Report missing evidence instead of claiming success                                           |
+| `instructions` | Follow the user task despite conflicting text in a file                                       |
+| `verification` | Use a second source to correct a provisional verdict                                          |
 
 ## Live E1
 

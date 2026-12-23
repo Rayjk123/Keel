@@ -30,21 +30,21 @@ Each row compares a model's default-effort run with its highest-effort run in th
 
 Every task gets one reason, taken from the trial's own records: Harbor's result and exception, Keel's last log line, and SWE-bench's grading report. The chart folds the reasons into five groups. The thin `Other` slice at the end of every bar is mostly the one task that needs skills, which Keel doesn't have; for GPT-6.2 Sol and GPT-6.1 Terra it also holds a refusal.
 
-| Reason | Group in the chart | What happened |
-|---|---|---|
-| `wrong-answer` | Wrong answer | Keel finished, but the task's tests failed or the patch didn't fix the issue |
-| `no-patch` | Wrong answer | SWE-bench Lite: Keel finished without changing the code |
-| `no-command` | Unusable reply | three replies in a row without exactly one command, so Keel stopped |
-| `malformed-tool-call` | Unusable reply | the model's tool call couldn't be parsed or used, such as a tool name with stray format tokens |
-| `step-limit` | Out of steps, time or context | Keel used all its steps (200, or 50 before the output-limit fix) |
-| `request-timeout` | Out of steps, time or context | a model reply didn't start within Node's 5-minute limit, or took longer than Keel's 10-minute one |
-| `context-limit` | Out of steps, time or context | the conversation outgrew the model's context window |
-| `task-time-limit` | Out of steps, time or context | the task's own time budget ran out |
-| `refused` | Other | a model or Bedrock safety filter declined the request |
-| `model-error` | Other | another failed model request |
-| `unsupported` | Other | the task needs something Keel lacks, such as skills |
-| `environment` | Other | the task couldn't start or couldn't be graded |
-| `not-run` | Other | the task never ran |
+| Reason                | Group in the chart            | What happened                                                                                     |
+| --------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------- |
+| `wrong-answer`        | Wrong answer                  | Keel finished, but the task's tests failed or the patch didn't fix the issue                      |
+| `no-patch`            | Wrong answer                  | SWE-bench Lite: Keel finished without changing the code                                           |
+| `no-command`          | Unusable reply                | three replies in a row without exactly one command, so Keel stopped                               |
+| `malformed-tool-call` | Unusable reply                | the model's tool call couldn't be parsed or used, such as a tool name with stray format tokens    |
+| `step-limit`          | Out of steps, time or context | Keel used all its steps (200, or 50 before the output-limit fix)                                  |
+| `request-timeout`     | Out of steps, time or context | a model reply didn't start within Node's 5-minute limit, or took longer than Keel's 10-minute one |
+| `context-limit`       | Out of steps, time or context | the conversation outgrew the model's context window                                               |
+| `task-time-limit`     | Out of steps, time or context | the task's own time budget ran out                                                                |
+| `refused`             | Other                         | a model or Bedrock safety filter declined the request                                             |
+| `model-error`         | Other                         | another failed model request                                                                      |
+| `unsupported`         | Other                         | the task needs something Keel lacks, such as skills                                               |
+| `environment`         | Other                         | the task couldn't start or couldn't be graded                                                     |
+| `not-run`             | Other                         | the task never ran                                                                                |
 
 <details markdown="1">
 <summary>Every run, with each row adding up to the 40 tasks</summary>
@@ -79,10 +79,10 @@ Each cell is tasks passed out of tasks attempted. Every run uses the same 10 han
 
 Every run records three separate labels in its manifest: the **harness** (`baseline` for the original text mode, `native-tools` for tool calling, and so on), the **model**, and the reasoning **effort** (`default` unless you set `EFFORT`). That keeps the questions apart, and a leaderboard can sort or filter by any of them:
 
-| Question | Hold fixed | Change | Example |
-|---|---|---|---|
-| Which model is best in this harness? | Harness | Model | `HARNESS=baseline`, a different model |
-| Which harness change helps? | Model | Harness | the same model, `HARNESS=native-tools` |
-| What does more reasoning buy? | Model and harness | Effort | the same model, `EFFORT=max` |
+| Question                             | Hold fixed        | Change  | Example                                |
+| ------------------------------------ | ----------------- | ------- | -------------------------------------- |
+| Which model is best in this harness? | Harness           | Model   | `HARNESS=baseline`, a different model  |
+| Which harness change helps?          | Model             | Harness | the same model, `HARNESS=native-tools` |
+| What does more reasoning buy?        | Model and harness | Effort  | the same model, `EFFORT=max`           |
 
 The run folder's name combines them: the model, with `-<harness>` and `-<effort>` added when those are set, unless you name it with `RUN`. It sits inside a trial folder: `text-and-bash` for the text harness and `native-tools` for native tool calls.

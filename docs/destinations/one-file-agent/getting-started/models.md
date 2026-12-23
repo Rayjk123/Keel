@@ -66,11 +66,11 @@ Claude Code adds a line about its identity and a note about your environment. Th
 
 A profile can also choose what the model sees:
 
-| Setting | Choices |
-|---|---|
+| Setting        | Choices                                                                                       |
+| -------------- | --------------------------------------------------------------------------------------------- |
 | `systemPrompt` | `default`, `shared` (the same core instructions in text and native mode) or `{"text": "..."}` |
-| `tools.native` | `all`, or `bash` to offer only `bash` |
-| `textReplies` | `strict`: exactly one fenced `bash` block per reply in text mode |
+| `tools.native` | `all`, or `bash` to offer only `bash`                                                         |
+| `textReplies`  | `strict`: exactly one fenced `bash` block per reply in text mode                              |
 
 ```json
 {

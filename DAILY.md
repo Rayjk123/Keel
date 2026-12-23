@@ -34,14 +34,14 @@ A question that changes nothing runs no checks. If a message ends before the che
 
 ## In a conversation
 
-| Command | What it does |
-| --- | --- |
-| Ctrl-C | Stop the current work and keep the conversation. At an empty prompt, press it twice to leave |
-| `/diff`, `/diff all` | Show what the last message, or the whole session, changed |
-| `/undo`, `/redo` | Take back the last message's changes, or bring them back |
-| `/commit MESSAGE` | Commit only the files Keel changed, after showing you the list |
-| `/new`, `/sessions`, `/resume ID` | Switch between saved conversations |
-| `/status` | Model, tools, session and tokens used |
+| Command                           | What it does                                                                                 |
+| --------------------------------- | -------------------------------------------------------------------------------------------- |
+| Ctrl-C                            | Stop the current work and keep the conversation. At an empty prompt, press it twice to leave |
+| `/diff`, `/diff all`              | Show what the last message, or the whole session, changed                                    |
+| `/undo`, `/redo`                  | Take back the last message's changes, or bring them back                                     |
+| `/commit MESSAGE`                 | Commit only the files Keel changed, after showing you the list                               |
+| `/new`, `/sessions`, `/resume ID` | Switch between saved conversations                                                           |
+| `/status`                         | Model, tools, session and tokens used                                                        |
 
 `keel --continue` goes on with the latest conversation. Lines you type while Keel works are sent next.
 
@@ -80,7 +80,12 @@ Both files live in `~/.keel/projects/<name>-<id>/`, outside the project, so a cl
   },
   "web": true,
   "mcpServers": {
-    "docs": { "command": "npx", "args": ["-y", "some-mcp-server"], "env": { "DOCS_KEY": "${DOCS_KEY}" }, "trust": false }
+    "docs": {
+      "command": "npx",
+      "args": ["-y", "some-mcp-server"],
+      "env": { "DOCS_KEY": "${DOCS_KEY}" },
+      "trust": false
+    }
   }
 }
 ```
