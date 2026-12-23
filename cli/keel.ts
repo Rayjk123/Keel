@@ -16,6 +16,7 @@ import { asArgv, findTests, setUp, show, summary } from "./setup.ts";
 import { Snapshots } from "./snapshots.ts";
 import { Toolbox } from "./toolbox.ts";
 import { Store, type Change, type Listed } from "./store.ts";
+import { startServer } from "./server.ts";
 
 const USAGE = `usage: keel [options] ["first message"]
 
@@ -26,6 +27,7 @@ const USAGE = `usage: keel [options] ["first message"]
       --profile FILE    use another Keel profile for this run
   -h, --help
 
+  keel serve            open the web UI in your browser
   keel setup            look at this project again and turn on what daily work needs
       --test "COMMAND"  use this command to check changes
       --graph FILE      use this verification graph instead
@@ -43,7 +45,7 @@ Ctrl-C stops the current work and keeps the conversation. Lines you type while K
 End a line with \\ to write more than one line.`;
 
 type Args = {
-  command?: "sessions" | "setup";
+  command?: "sessions" | "setup" | "serve";
   test?: string;
   graph?: string;
   print: boolean;
@@ -79,8 +81,7 @@ export function parse(argv: string[]): Args | undefined {
     else words.push(arg);
   }
   if (args.latest && args.resume) throw Error("use --continue or --resume, not both");
-  if (words.length === 1 && (words[0] === "sessions" || words[0] === "setup"))
-    args.command = words[0];
+  if (words.length === 1 && (words[0] === "sessions" || words[0] === "setup" || words[0] === "serve")) args.command = words[0] as Args["command"];
   else args.message = words.join(" ").trim();
   if ((args.test || args.graph) && args.command !== "setup")
     throw Error("--test and --graph go with keel setup");
@@ -211,6 +212,7 @@ async function main() {
   const store = new Store(process.cwd());
   if (args.command === "sessions") return console.log(listing(store.list()));
   const outside = path.relative(store.root, fs.realpathSync(os.homedir()));
+<<<<<<< HEAD
   if (!outside || !outside.startsWith(".."))
     throw Error("open a project folder first. Keel won't work in your whole home folder");
   if (args.command === "setup")
@@ -220,6 +222,25 @@ async function main() {
         setUp(store, { test: args.test ? asArgv(args.test) : undefined, graph: args.graph }),
       ),
     );
+=======
+  if (!outside || !outside.startsWith("..")) throw Error("open a project folder first. Keel won't work in your whole home folder");
+  if (args.command === "setup") return console.log(summary(store, setUp(store, { test: args.test ? asArgv(args.test) : undefined, graph: args.graph })));
+  if (args.command === "serve") {
+    const server = await startServer(process.cwd());
+    console.error(`Keel UI at ${server.url}`);
+    // Open in the default browser on macOS/Linux/Windows.
+    const { spawnSync } = await import("node:child_process");
+    const opener = process.platform === "darwin" ? "open" : process.platform === "win32" ? "start" : "xdg-open";
+    spawnSync(opener, [server.url], { stdio: "ignore" });
+    console.error("Press Ctrl-C to stop.");
+    await new Promise<void>((resolve) => {
+      process.once("SIGINT", resolve);
+      process.once("SIGTERM", resolve);
+    });
+    await server.close();
+    return;
+  }
+>>>>>>> db9b9b7e (Add keel serve: web UI for session-based harness)
   const first = !args.profile && !fs.existsSync(store.file("profile.json"));
   // Commands see the environment you started Keel with, without its secrets or Keel's own settings.
   const settings = loadSettings(store);
