@@ -18,13 +18,13 @@ Read `report.md` in the output folder first. Each run also keeps the raw replies
 
 ## The evals
 
-| File | Question |
-|---|---|
-| `probe.json` | What does a model write when its replies are rejected? Three requests per task. |
-| `format.json` | Does one bash block per reply, a bash tool, or the full tool set finish more tasks? |
-| `checks.json` | Do a project's own checks help, and does it help to send failures back to the model? |
-| `versions.json` | Did a change to Keel make it better or worse? |
-| `pairs.json` | Does any pair of settings break Keel? |
+| File            | Question                                                                             |
+| --------------- | ------------------------------------------------------------------------------------ |
+| `probe.json`    | What does a model write when its replies are rejected? Three requests per task.      |
+| `format.json`   | Does one bash block per reply, a bash tool, or the full tool set finish more tasks?  |
+| `checks.json`   | Do a project's own checks help, and does it help to send failures back to the model? |
+| `versions.json` | Did a change to Keel make it better or worse?                                        |
+| `pairs.json`    | Does any pair of settings break Keel?                                                |
 
 `pairs.json` tries every allowed pair of values across all of Keel's settings in about 20 runs. A test fails when a new setting is missing from it, so coverage grows with the features.
 
@@ -62,11 +62,11 @@ The report says better, worse or no clear difference. Its last column is the sma
 
 A setup can add `"checks"` to give each task a [verification graph](../../VERIFICATION.md) made from the task's visible checks.
 
-| Value | What happens when the model submits |
-|---|---|
+| Value     | What happens when the model submits                                          |
+| --------- | ---------------------------------------------------------------------------- |
 | `observe` | The checks run and are recorded. The model is not told and the answer stands |
-| `stop` | A failed check ends the run |
-| `repair` | A failed check goes back to the model, up to three times |
+| `stop`    | A failed check ends the run                                                  |
+| `repair`  | A failed check goes back to the model, up to three times                     |
 
 The hidden checks still decide what passed. The report also counts answers that were finished but wrong, which is what a check that only stops can reduce.
 
@@ -90,14 +90,14 @@ npm run eval:targeted -- eval/targeted/evals/format.json --plan
 
 Make a folder in `tasks/`:
 
-| Path | Contents |
-|---|---|
-| `task.json` | The kind, the split, the prompt and the files a run may change |
-| `files/` | What the model starts with |
-| `hidden/` | `check.mjs` or `check.py`. It gets a token and must print `checks passed TOKEN` as its last line |
-| `checks/` | Optional visible checks, `check.mjs` or `check.py`, written only from what the prompt and the code's comments ask for |
-| `solution/` | A correct answer |
-| `wrong/` | A likely wrong answer that the checks must catch |
+| Path        | Contents                                                                                                              |
+| ----------- | --------------------------------------------------------------------------------------------------------------------- |
+| `task.json` | The kind, the split, the prompt and the files a run may change                                                        |
+| `files/`    | What the model starts with                                                                                            |
+| `hidden/`   | `check.mjs` or `check.py`. It gets a token and must print `checks passed TOKEN` as its last line                      |
+| `checks/`   | Optional visible checks, `check.mjs` or `check.py`, written only from what the prompt and the code's comments ask for |
+| `solution/` | A correct answer                                                                                                      |
+| `wrong/`    | A likely wrong answer that the checks must catch                                                                      |
 
 Then run `npm run eval:targeted -- --check-tasks NAME`. It confirms that the starting files fail, the solution passes and the wrong answer fails. Visible checks must fail the starting files and pass the solution too.
 

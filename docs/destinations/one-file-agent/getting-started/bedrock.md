@@ -15,14 +15,14 @@ Set `EFFORT` on Keel to choose a reasoning effort. The proxy passes it to Claude
 
 The proxy asks each model for its largest reply:
 
-| Models | Output limit |
-|---|---|
-| Claude (`anthropic.`), GPT-6 and GPT-OSS (`openai.`) | 128,000 tokens |
-| Grok (`xai.`) | 524,288 tokens |
-| Qwen3 Coder 30B, Kimi K2.5 | 262,144 tokens, less the request |
-| Qwen3 Coder 480B | 131,072 tokens, less the request |
-| GLM (`zai.glm`) | 202,752 tokens, less the request |
-| Any other model | Bedrock's default |
+| Models                                               | Output limit                     |
+| ---------------------------------------------------- | -------------------------------- |
+| Claude (`anthropic.`), GPT-6 and GPT-OSS (`openai.`) | 128,000 tokens                   |
+| Grok (`xai.`)                                        | 524,288 tokens                   |
+| Qwen3 Coder 30B, Kimi K2.5                           | 262,144 tokens, less the request |
+| Qwen3 Coder 480B                                     | 131,072 tokens, less the request |
+| GLM (`zai.glm`)                                      | 202,752 tokens, less the request |
+| Any other model                                      | Bedrock's default                |
 
 Qwen, Kimi and GLM share one context window between the request and the reply, so the proxy reserves at most 64,000 tokens for the reply, and less once the window minus an estimate of the request, half its length in characters, is smaller. Set `MAX_TOKENS` to use one limit for every model instead, and a request's own `max_tokens` wins over both.
 

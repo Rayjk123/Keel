@@ -12,11 +12,11 @@ npm run traces
 
 The CLI defaults to off. Harbor and SWE-bench Lite default to metrics. Set `KEEL_TRACE=off` on the benchmark launcher to disable it. Harbor stores runs under the agent logs. SWE-bench Lite stores them under each trial. Run `npm run traces -- runs/my-trial` to collect nested traces.
 
-| Mode | What gets recorded |
-|---|---|
-| `TRACE=off` | Existing usage reporting only |
-| `TRACE=metrics` | Timing, counts, configuration, identifiers, tool names, sizes, errors and feature decisions |
-| `TRACE=full` | Metrics plus up to 4,096 characters each of the task, visible responses, tool arguments and returned output |
+| Mode            | What gets recorded                                                                                          |
+| --------------- | ----------------------------------------------------------------------------------------------------------- |
+| `TRACE=off`     | Existing usage reporting only                                                                               |
+| `TRACE=metrics` | Timing, counts, configuration, identifiers, tool names, sizes, errors and feature decisions                 |
+| `TRACE=full`    | Metrics plus up to 4,096 characters each of the task, visible responses, tool arguments and returned output |
 
 Keep labels such as `TASK_ID`, `EXPERIMENT_ID`, `MODEL`, `TRACE_PROVIDER` and `KEEL_REVISION` free of secrets. Without a task label, Keel uses a shortened hash. Metrics omit prompt and response contents, commands, paths and raw exception messages. They do keep the names of the steps in your verification graph. Full mode filters common credentials on a best-effort basis. It can still expose private code and secrets. Use it only for safe inputs. Keel excludes structured model reasoning and measures its size. Provider text can still include reasoning. The HTML contains the loaded data. Treat it as sensitive as the recordings. Store traces outside an agent's workspace when it should have no access to them.
 

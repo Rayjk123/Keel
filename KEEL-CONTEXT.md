@@ -6,15 +6,15 @@
 
 ## Where to resume
 
-| Item | Snapshot |
-| --- | --- |
-| Repository | [Rayjk123/Keel](https://github.com/Rayjk123/Keel) · TypeScript · Node 22.18 or newer · MIT |
-| Reference | Locally recorded `origin/main` at `5d9c9a80`, including the harness lab and eval framework |
-| Working branch | `self-improvement-01` at `73134199`, one local implementation commit ahead of that reference. Check the remote before assuming merge status. |
-| Implementation | Use Keel with proxied Sol for now. Keep provider selection in experiment configuration or adapters. |
-| Review | Codex owns independent tests, adversarial review, acceptance and intervention logging. The implementer cannot approve its own work. |
+| Item             | Snapshot                                                                                                                                              |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Repository       | [Rayjk123/Keel](https://github.com/Rayjk123/Keel) · TypeScript · Node 22.18 or newer · MIT                                                            |
+| Reference        | Locally recorded `origin/main` at `5d9c9a80`, including the harness lab and eval framework                                                            |
+| Working branch   | `self-improvement-01` at `73134199`, one local implementation commit ahead of that reference. Check the remote before assuming merge status.          |
+| Implementation   | Use Keel with proxied Sol for now. Keep provider selection in experiment configuration or adapters.                                                   |
+| Review           | Codex owns independent tests, adversarial review, acceptance and intervention logging. The implementer cannot approve its own work.                   |
 | Current boundary | Single-file implementation has worked under supervision. Autonomous repository-scale development and the proposed verification graph remain unproven. |
-| First reading | [Research log](RESEARCH.md) · [Ten-task study](eval/results/self01/README.md) · [Coding policies](CODING.md) · [Eval lab](eval/LAB.md) |
+| First reading    | [Research log](RESEARCH.md) · [Ten-task study](eval/results/self01/README.md) · [Coding policies](CODING.md) · [Eval lab](eval/LAB.md)                |
 
 This document prioritizes the latest design discussion over older to-do lists. The earlier idea of building specialized compiler feedback first is deferred. Try existing shell commands and project checks first. Keep automatic type retrieval or language-server integration as a separate, measurable hypothesis.
 
@@ -30,15 +30,15 @@ The key experiment is to hold the model, task, starting files, permissions and r
 
 ## What exists today
 
-| Area | Current implementation and entry points |
-| --- | --- |
-| Agent loop | [agent.ts](agent.ts) coordinates model turns, tool use and stopping. [messages.ts](messages.ts), [model.ts](model.ts), [text mode](text-mode.ts) and [native tools](features/native-tools.ts) separate message handling from provider formats. |
-| Tools and coding | [Tools](tools.ts) include shell, read, write, edit and patch. [Coding policies](CODING.md) cover instructions, plans, repository maps, search, working memory, Git, test feedback and self-review. |
-| Configuration | [JSON configuration](config.ts), [feature registry](features/registry.ts), [lifecycle](features/lifecycle.ts) and [model control](MODEL-CONTROL.md) define policies, resource attribution, discovery, activation and status. Support varies by feature. |
-| Context | [Window discovery](features/context-window.ts) and [context management](features/context-management.ts) handle estimates, reply space, trimming, summarization and overflow recovery. Working memory is a separate mechanism. Provider truncation can still invalidate assumptions. |
-| Reliability | [Session policies](reliability.ts) and [reliability guide](RELIABILITY.md) cover budgets, loop and progress detection, bounded recovery, verification, checkpoints and replay. Existing agent checkpoints do not imply graph resume support. |
-| Observability | [Trace explorer](OBSERVABILITY.md) builds a local HTML snapshot with search, per-run inspection, feature costs and side-by-side comparison. Metrics and full capture differ in sensitivity. Scope large reports to selected runs. |
-| Evaluation | [Internal evals](eval/README.md) isolate specific behaviors. [Suite contracts](eval/SUITES.md) define fixtures, expected actions and graders. [Benchmark adapters](bench/) exercise external tasks and their official graders. |
+| Area             | Current implementation and entry points                                                                                                                                                                                                                                             |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Agent loop       | [agent.ts](agent.ts) coordinates model turns, tool use and stopping. [messages.ts](messages.ts), [model.ts](model.ts), [text mode](text-mode.ts) and [native tools](features/native-tools.ts) separate message handling from provider formats.                                      |
+| Tools and coding | [Tools](tools.ts) include shell, read, write, edit and patch. [Coding policies](CODING.md) cover instructions, plans, repository maps, search, working memory, Git, test feedback and self-review.                                                                                  |
+| Configuration    | [JSON configuration](config.ts), [feature registry](features/registry.ts), [lifecycle](features/lifecycle.ts) and [model control](MODEL-CONTROL.md) define policies, resource attribution, discovery, activation and status. Support varies by feature.                             |
+| Context          | [Window discovery](features/context-window.ts) and [context management](features/context-management.ts) handle estimates, reply space, trimming, summarization and overflow recovery. Working memory is a separate mechanism. Provider truncation can still invalidate assumptions. |
+| Reliability      | [Session policies](reliability.ts) and [reliability guide](RELIABILITY.md) cover budgets, loop and progress detection, bounded recovery, verification, checkpoints and replay. Existing agent checkpoints do not imply graph resume support.                                        |
+| Observability    | [Trace explorer](OBSERVABILITY.md) builds a local HTML snapshot with search, per-run inspection, feature costs and side-by-side comparison. Metrics and full capture differ in sensitivity. Scope large reports to selected runs.                                                   |
+| Evaluation       | [Internal evals](eval/README.md) isolate specific behaviors. [Suite contracts](eval/SUITES.md) define fixtures, expected actions and graders. [Benchmark adapters](bench/) exercise external tasks and their official graders.                                                      |
 
 ### How verification works now
 
@@ -72,18 +72,18 @@ The Sol experiment used Keel’s native loop with an experiment-specific read-on
 
 **Seven of ten initial proposals survived review. All ten passed after three retries.** Codex wrote the acceptance checks, reviewed changes and handled integration. The ten checks failed on the unchanged baseline. The branch passed typechecking, 403 Node tests, 44 Python tests and 195 offline eval trials.
 
-| Task | Outcome and lesson |
-| --- | --- |
-| 01 · Proposal schemas | Retry. Codex supplied the wrong interface. Internal tools have a direct name field before serialization. |
-| 02 · Ollama window selection | First pass. Prefer valid exact matches over inferred aliases. |
-| 03 · Resource restore | First pass. Validate counters before mutating any totals. |
-| 04 · Streaming | Retry. An implicit index could overflow after index 1023. Review added a regression case. |
-| 05 · Capability status | First pass. Expose active and inactive delegated capabilities. |
-| 06 · Review queue | First pass. Reject malformed identities, rubrics and verdicts. |
-| 07 · Trial metrics | Retry. Runtime checks passed while TypeScript caught an optional count. |
-| 08 · Workspace grading | First pass. Report sorted per-file differences without contents. Codex updated expected diagnostics. |
-| 09 · Native tool IDs | First pass. Reject duplicate IDs before side effects. Integration revealed a budget fixture using duplicate IDs. Codex separated those cases. |
-| 10 · Experiment preflight | First pass. Reject invalid bases and sparse levels while preserving explicit deletion. |
+| Task                         | Outcome and lesson                                                                                                                            |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| 01 · Proposal schemas        | Retry. Codex supplied the wrong interface. Internal tools have a direct name field before serialization.                                      |
+| 02 · Ollama window selection | First pass. Prefer valid exact matches over inferred aliases.                                                                                 |
+| 03 · Resource restore        | First pass. Validate counters before mutating any totals.                                                                                     |
+| 04 · Streaming               | Retry. An implicit index could overflow after index 1023. Review added a regression case.                                                     |
+| 05 · Capability status       | First pass. Expose active and inactive delegated capabilities.                                                                                |
+| 06 · Review queue            | First pass. Reject malformed identities, rubrics and verdicts.                                                                                |
+| 07 · Trial metrics           | Retry. Runtime checks passed while TypeScript caught an optional count.                                                                       |
+| 08 · Workspace grading       | First pass. Report sorted per-file differences without contents. Codex updated expected diagnostics.                                          |
+| 09 · Native tool IDs         | First pass. Reject duplicate IDs before side effects. Integration revealed a budget fixture using duplicate IDs. Codex separated those cases. |
+| 10 · Experiment preflight    | First pass. Reject invalid bases and sparse levels while preserving explicit deletion.                                                        |
 
 The [Sol ledger](eval/results/self01/sol.csv) and [raw edits](eval/results/self01/edits.json) preserve all 13 proposals. CLI totals were 295,716 input tokens including 33,536 cached, and 3,127 output tokens. The synthetic proxy response omitted usage. Keep CLI and harness accounting separate and report missing usage explicitly. The wrapper’s context overhead is itself worth measuring.
 
@@ -142,15 +142,15 @@ The example spans multiple milestones. Begin with commands and a bounded repair 
 
 ### Semantics that matter
 
-| Operation | Required behavior |
-| --- | --- |
-| Retry | Repeat the same check against unchanged inputs. Count every attempt, preserve initial failures and label flaky recoveries. Retry only declared outcomes. |
-| Repair | Send bounded public diagnostics to the implementation agent. Record the resulting diff. A new revision invalidates earlier success unless reuse is explicitly proven safe. |
-| Revalidate | Restart required checks for the changed workspace. Bind acceptance to the exact reviewed content, including uncommitted edits. |
-| Branch | Choose a declared edge using recorded evidence. Missing evidence must never silently count as success. |
-| Fork and join | Later, run independent checks on consistent snapshots. Specify required branches, cancellation and how errors combine. |
-| Escalate | Stop with a reason, evidence and remaining budget. Keep private grader material out of repair prompts. |
-| Resume | Later, restore the graph version, workspace identity, state, attempt counts, budgets and artifact references. Refuse incompatible resumes and avoid repeating side effects. |
+| Operation     | Required behavior                                                                                                                                                           |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Retry         | Repeat the same check against unchanged inputs. Count every attempt, preserve initial failures and label flaky recoveries. Retry only declared outcomes.                    |
+| Repair        | Send bounded public diagnostics to the implementation agent. Record the resulting diff. A new revision invalidates earlier success unless reuse is explicitly proven safe.  |
+| Revalidate    | Restart required checks for the changed workspace. Bind acceptance to the exact reviewed content, including uncommitted edits.                                              |
+| Branch        | Choose a declared edge using recorded evidence. Missing evidence must never silently count as success.                                                                      |
+| Fork and join | Later, run independent checks on consistent snapshots. Specify required branches, cancellation and how errors combine.                                                      |
+| Escalate      | Stop with a reason, evidence and remaining budget. Keep private grader material out of repair prompts.                                                                      |
+| Resume        | Later, restore the graph version, workspace identity, state, attempt counts, budgets and artifact references. Refuse incompatible resumes and avoid repeating side effects. |
 
 Validate entry points, destinations, outcome coverage, reachable terminals and mandatory gates before execution. Permit intentional cycles with enforced global limits. Charge retries and repairs to the same parent wall-clock and resource budgets. Define timeout, cancellation, infrastructure failure and rejected changes separately. An exhausted run cannot become a success.
 
@@ -158,13 +158,13 @@ Record run and parent IDs, graph hash, node, attempt, revision, transition reaso
 
 ## Development plan and exit criteria
 
-| Priority | Deliverable | Evidence required to move on |
-| --- | --- | --- |
-| P0.1 | Define a versioned graph contract, validator and deterministic transition function. Preserve existing `testCommand` and `verify` behavior. | Reject broken edges, bypasses and unbounded execution. Replay the same recorded results to the same terminal state. |
-| P0.2 | Execute fixed-argument commands, branch on results, distinguish retries from repairs, enforce budgets and emit trace events. | Tests for pass, fail, timeout, cancellation, retry exhaustion, no-change repair and changed revision. Demonstrate that failed gates block completion. |
-| P0.3 | Connect public feedback and run Keel on its own tasks. Keep final grading independent. | Reproduce all ten original tasks from their baseline, then evaluate fresh held-out issues. Publish intervention counts and costs for both sets separately. |
-| P1 | Add independent reviewer roles, changed-path conditions, resumable runs, baseline comparisons and bounded parallel branches. | Verify stale evidence rejection, consistent joins, idempotent resume and reviewer isolation. |
-| P2 | Add browser validation, graph visualization, multi-file implementation and orchestration across workers. | Demonstrate a real workflow failure caught with evidence, then measure throughput, queueing, storage and isolation under concurrency. |
+| Priority | Deliverable                                                                                                                                | Evidence required to move on                                                                                                                               |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| P0.1     | Define a versioned graph contract, validator and deterministic transition function. Preserve existing `testCommand` and `verify` behavior. | Reject broken edges, bypasses and unbounded execution. Replay the same recorded results to the same terminal state.                                        |
+| P0.2     | Execute fixed-argument commands, branch on results, distinguish retries from repairs, enforce budgets and emit trace events.               | Tests for pass, fail, timeout, cancellation, retry exhaustion, no-change repair and changed revision. Demonstrate that failed gates block completion.      |
+| P0.3     | Connect public feedback and run Keel on its own tasks. Keep final grading independent.                                                     | Reproduce all ten original tasks from their baseline, then evaluate fresh held-out issues. Publish intervention counts and costs for both sets separately. |
+| P1       | Add independent reviewer roles, changed-path conditions, resumable runs, baseline comparisons and bounded parallel branches.               | Verify stale evidence rejection, consistent joins, idempotent resume and reviewer isolation.                                                               |
+| P2       | Add browser validation, graph visualization, multi-file implementation and orchestration across workers.                                   | Demonstrate a real workflow failure caught with evidence, then measure throughput, queueing, storage and isolation under concurrency.                      |
 
 **First implementation slice.** Ask Sol through Keel for a pure transition function with no shell or model access. Codex should first define hidden tests for a pass path, a transient retry, a failed check followed by repair, a no-op repair and an exhausted cycle. Review the diff and independently reproduce every failure before connecting execution. Keep the graph opt-in during evaluation.
 
@@ -172,14 +172,14 @@ Record run and parent IDs, graph hash, node, attempt, revision, transition reaso
 
 The central question is whether a model with structured verification and repair can outperform a stronger model with fewer interventions at comparable cost. A second question is whether the best policy depends on model, task class or context pressure.
 
-| Condition | Intervention |
-| --- | --- |
-| V0 | No public verification. Independent grading still runs. |
-| V1 | Model chooses when to run available project checks. |
-| V2 | Harness requires deterministic checks and stops on failure. |
-| V3 | Same checks with bounded feedback and repair. |
-| V4 | Independent agent review as a separate intervention. |
-| V5 | Deterministic checks, reviewer and bounded repair together. |
+| Condition | Intervention                                                |
+| --------- | ----------------------------------------------------------- |
+| V0        | No public verification. Independent grading still runs.     |
+| V1        | Model chooses when to run available project checks.         |
+| V2        | Harness requires deterministic checks and stops on failure. |
+| V3        | Same checks with bounded feedback and repair.               |
+| V4        | Independent agent review as a separate intervention.        |
+| V5        | Deterministic checks, reviewer and bounded repair together. |
 
 Start with V0–V3. Give conditions equivalent source access and isolate any differences in commands, repair budget and reviewer visibility. Use the same Sol transport for every condition. The original one-file, tool-free experiment cannot provide a fair shell-enabled control. Run a matched baseline again. Later compare local Ollama models or direct Codex with matched tasks and record any unavoidable differences in system prompts, tool access and accounting.
 

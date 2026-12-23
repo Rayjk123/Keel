@@ -21,11 +21,11 @@ This example assumes a trusted project with an npm test script. Remove `verify` 
   "model": "qwen3-coder:30b",
   "baseUrl": "http://127.0.0.1:11434/v1",
   "trace": "metrics",
-  "features": {"reasoning_replay": false, "progress_detection": true},
+  "features": { "reasoning_replay": false, "progress_detection": true },
   "maxSteps": 40,
   "loopRepeats": 4,
   "staleSteps": 8,
-  "limits": {"requests": 60, "tools": 80, "milliseconds": 600000, "tokens": 100000},
+  "limits": { "requests": 60, "tools": 80, "milliseconds": 600000, "tokens": 100000 },
   "verify": ["npm", "test"]
 }
 ```
@@ -34,15 +34,15 @@ Optional `contextWindow` overrides discovery in tokens. `effort` sets reasoning 
 
 ## What the switches do
 
-| Switch | Behavior when enabled |
-|---|---|
-| `loop_detection` | Stop after `loopRepeats` identical cycles of one to three tool turns, including their arguments and results. Default 4, minimum 2. |
-| `progress_detection` | Stop after `staleSteps` consecutive turns with previously seen tool observations. Default 8. Distinct successful write, edit and patch operations count as progress. |
-| `execution_budgets` | Enforce supplied limits. Reject an entire tool batch if it exceeds the remaining allowance. Model attempts include retries and summaries. |
-| `completion_verification` | After the agent claims completion, run the supplied executable and arguments directly. Standard input gets one JSON object with answer, tools and requests. Exit 0 passes. Timeout is 120 seconds or the remaining run time, whichever is shorter. |
-| `checkpoints` | Enable explicit checkpoint and resume files. |
-| `cancellation` | Handle SIGINT, SIGTERM or an API abort signal during model calls, retry waits and subprocesses. On POSIX the shell group is killed. Synchronous file operations can finish before cancellation. |
-| `adaptive_retry` | Retry transient transport errors, HTTP 408, 429 and server failures up to three times. A tool call the server could not parse is not resent. Whatever this switch says, Keel tells the model what was wrong and lets it try again, up to four times in a row. Exponential backoff honors Retry-After up to 60 seconds. Disabling restores linear waits and ordinary 408 handling. |
+| Switch                    | Behavior when enabled                                                                                                                                                                                                                                                                                                                                                             |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `loop_detection`          | Stop after `loopRepeats` identical cycles of one to three tool turns, including their arguments and results. Default 4, minimum 2.                                                                                                                                                                                                                                                |
+| `progress_detection`      | Stop after `staleSteps` consecutive turns with previously seen tool observations. Default 8. Distinct successful write, edit and patch operations count as progress.                                                                                                                                                                                                              |
+| `execution_budgets`       | Enforce supplied limits. Reject an entire tool batch if it exceeds the remaining allowance. Model attempts include retries and summaries.                                                                                                                                                                                                                                         |
+| `completion_verification` | After the agent claims completion, run the supplied executable and arguments directly. Standard input gets one JSON object with answer, tools and requests. Exit 0 passes. Timeout is 120 seconds or the remaining run time, whichever is shorter.                                                                                                                                |
+| `checkpoints`             | Enable explicit checkpoint and resume files.                                                                                                                                                                                                                                                                                                                                      |
+| `cancellation`            | Handle SIGINT, SIGTERM or an API abort signal during model calls, retry waits and subprocesses. On POSIX the shell group is killed. Synchronous file operations can finish before cancellation.                                                                                                                                                                                   |
+| `adaptive_retry`          | Retry transient transport errors, HTTP 408, 429 and server failures up to three times. A tool call the server could not parse is not resent. Whatever this switch says, Keel tells the model what was wrong and lets it try again, up to four times in a row. Exponential backoff honors Retry-After up to 60 seconds. Disabling restores linear waits and ordinary 408 handling. |
 
 The original switches remain `native_tools`, `streaming`, `reasoning_replay`, `cut_off_retry` and `context_management`. Loop and progress checks are heuristics. Polling or commands with identical acknowledgments can stop early. Changing output can hide a loop.
 

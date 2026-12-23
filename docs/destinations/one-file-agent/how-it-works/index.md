@@ -18,13 +18,13 @@ flowchart LR
 
 Keel gives the model five tools, the same small set that Pi, Codex and Hermes build on. They live in `tools.ts`.
 
-| Tool | What it does |
-|---|---|
-| `bash` | Runs a command and returns its output followed by the exit code. Takes an optional `timeout` in seconds. |
-| `read` | Returns a file's lines with line numbers, 2,000 lines at a time, with `offset` and `limit` for paging. |
-| `write` | Creates a file, or replaces a whole file, making any missing folders. |
-| `edit` | Replaces one exact piece of text with another. The text must appear once, unless `replace_all` is set. |
-| `patch` | Applies a patch that changes, adds, deletes or moves several files at once. |
+| Tool    | What it does                                                                                             |
+| ------- | -------------------------------------------------------------------------------------------------------- |
+| `bash`  | Runs a command and returns its output followed by the exit code. Takes an optional `timeout` in seconds. |
+| `read`  | Returns a file's lines with line numbers, 2,000 lines at a time, with `offset` and `limit` for paging.   |
+| `write` | Creates a file, or replaces a whole file, making any missing folders.                                    |
+| `edit`  | Replaces one exact piece of text with another. The text must appear once, unless `replace_all` is set.   |
+| `patch` | Applies a patch that changes, adds, deletes or moves several files at once.                              |
 
 ### Forgiving edits
 
@@ -106,19 +106,19 @@ A reply cut off at the output limit doesn't count as finishing. Keel runs none o
 
 Every harness feature can be turned off on its own, so a benchmark can measure exactly what one feature is worth. They're all on by default. `FEATURES` lists the changes, applied in order:
 
-| `FEATURES` | What runs |
-|---|---|
-| unset | Everything on |
-| `-streaming` | Everything except streaming |
-| `-streaming,-reasoning_replay` | Everything except those two |
-| `none,+native_tools` | Only native tools, nothing else |
+| `FEATURES`                     | What runs                       |
+| ------------------------------ | ------------------------------- |
+| unset                          | Everything on                   |
+| `-streaming`                   | Everything except streaming     |
+| `-streaming,-reasoning_replay` | Everything except those two     |
+| `none,+native_tools`           | Only native tools, nothing else |
 
-| Feature | What it does |
-|---|---|
-| `native_tools` | Calls `bash`, `read`, `write`, `edit` and `patch` as native tools. Off, Keel asks for one fenced `bash` block per reply |
-| `streaming` | Streams every reply, so a request fails only when the connection goes quiet. Off, it waits for one whole reply |
-| `reasoning_replay` | Sends the model's reasoning back with its reply on every later turn. Off, reasoning is dropped from the history |
-| `cut_off_retry` | Tells the model when a reply hits the output limit, instead of acting on it. Off, a cut-off reply is taken as it is |
+| Feature              | What it does                                                                                                                 |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `native_tools`       | Calls `bash`, `read`, `write`, `edit` and `patch` as native tools. Off, Keel asks for one fenced `bash` block per reply      |
+| `streaming`          | Streams every reply, so a request fails only when the connection goes quiet. Off, it waits for one whole reply               |
+| `reasoning_replay`   | Sends the model's reasoning back with its reply on every later turn. Off, reasoning is dropped from the history              |
+| `cut_off_retry`      | Tells the model when a reply hits the output limit, instead of acting on it. Off, a cut-off reply is taken as it is          |
 | `context_management` | Keeps long tasks inside the context window, as [below](#context-management). Off, the history grows until the server cuts it |
 
 On the command line, `--disable-features` does the same before the task, and applies on top of `FEATURES`:
@@ -135,11 +135,11 @@ A long task can outgrow a model's context window. Some servers reject the reques
 
 Keel estimates the messages the adapter sends, including tool schemas and excluding any reasoning hidden by the replay switch. It starts at one token per three characters, then uses the provider's previous prompt count to estimate changes. All thresholds are estimates.
 
-| When the history passes | Keel | Down to |
-|---|---|---|
-| 50% of the window | trims old reasoning, then old tool output | 40% |
-| 75% | trims again | 65% |
-| 85%, or the second trim can't reach 65% | compacts the history into a summary | |
+| When the history passes                 | Keel                                      | Down to |
+| --------------------------------------- | ----------------------------------------- | ------- |
+| 50% of the window                       | trims old reasoning, then old tool output | 40%     |
+| 75%                                     | trims again                               | 65%     |
+| 85%, or the second trim can't reach 65% | compacts the history into a summary       |         |
 
 **Trimming** removes old reasoning first. Then it shortens the largest old tool results, keeping the beginning, the end and up to three short lines matching identifiers or outcomes. It protects the latest three results and replies during routine trimming. Each target leaves room to grow. Changing an early message can cost a prompt cache hit.
 
@@ -153,14 +153,14 @@ Keel rejects empty, cut-off or non-shrinking summaries and replies that request 
 
 ## Limits
 
-| Limit | Value |
-|---|---|
-| Model replies per task | 200, or `MAX_STEPS` |
-| Time per command | 120 seconds, up to 600 when the model asks |
-| Output kept per command | 10,000 characters |
-| Lines per read | 2,000 |
-| Retries when the model server fails | 3, with a growing pause |
-| Silence before a request is retried | 5 minutes, or `IDLE_TIMEOUT_MS` |
-| Context window | `CONTEXT_WINDOW`, Ollama detection, or the defaults above |
+| Limit                               | Value                                                     |
+| ----------------------------------- | --------------------------------------------------------- |
+| Model replies per task              | 200, or `MAX_STEPS`                                       |
+| Time per command                    | 120 seconds, up to 600 when the model asks                |
+| Output kept per command             | 10,000 characters                                         |
+| Lines per read                      | 2,000                                                     |
+| Retries when the model server fails | 3, with a growing pause                                   |
+| Silence before a request is retried | 5 minutes, or `IDLE_TIMEOUT_MS`                           |
+| Context window                      | `CONTEXT_WINDOW`, Ollama detection, or the defaults above |
 
 If the server still fails after the retries, Keel stops the run cleanly and reports the error, so a benchmark records a result for the task.

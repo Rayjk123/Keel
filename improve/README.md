@@ -11,15 +11,15 @@ npm run improve
 
 The first time, it shows you the model and the checks, and asks before it starts. It asks again whenever they change.
 
-| Command | What it does |
-|---|---|
-| `npm run improve` | Do the next task |
-| `npm run improve -- run --count 3` | Do up to three, one after another |
-| `npm run improve -- run ID` | Do this task, also if it was tried before |
-| `npm run improve -- list` | Show every task, and how many changes you accepted |
-| `npm run improve -- show ID` | Show what changed and what checked it. `--diff` adds the whole change |
-| `npm run improve -- accept ID` | Record that you want it, and print the merge command |
-| `npm run improve -- reject ID "why"` | Record that you don't. The next try at this task is told why |
+| Command                              | What it does                                                          |
+| ------------------------------------ | --------------------------------------------------------------------- |
+| `npm run improve`                    | Do the next task                                                      |
+| `npm run improve -- run --count 3`   | Do up to three, one after another                                     |
+| `npm run improve -- run ID`          | Do this task, also if it was tried before                             |
+| `npm run improve -- list`            | Show every task, and how many changes you accepted                    |
+| `npm run improve -- show ID`         | Show what changed and what checked it. `--diff` adds the whole change |
+| `npm run improve -- accept ID`       | Record that you want it, and print the merge command                  |
+| `npm run improve -- reject ID "why"` | Record that you don't. The next try at this task is told why          |
 
 It starts from the commit you are on. Use `--from origin/main` for another one.
 
