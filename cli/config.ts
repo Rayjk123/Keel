@@ -1,10 +1,11 @@
 // The settings a conversation runs with. A profile here is the same file agent.ts takes with --config.
 import fs from "node:fs";
 import path from "node:path";
-import { configure, readJson } from "../config.ts";
+import { configure, parseHookDefs, readJson, type HookDef } from "../config.ts";
 import { parseFeatures } from "../features/index.ts";
 import type { Config } from "./chat.ts";
 import type { Permissions } from "./guard.ts";
+import { approvedHooks } from "./hooks.ts";
 import type { ServerSettings } from "./mcp.ts";
 import { chatPrompt } from "./prompt.ts";
 import { approved, setUp } from "./setup.ts";
@@ -17,13 +18,20 @@ export type Settings = {
   permissions: Permissions;
   mcpServers: Record<string, ServerSettings>;
   web: boolean;
+  hooks?: HookDef[]; // global hooks from settings.json; run without approval since the user set them
 };
 
 // Kept outside the project, so neither a cloned repository nor the model can loosen them.
 export function loadSettings(store: Store): Settings {
   const file = store.file("settings.json");
   if (!fs.existsSync(file)) return { permissions: {}, mcpServers: {}, web: true };
-  const { permissions = {}, mcpServers = {}, web = true, ...other } = readJson(file) as Settings;
+  const {
+    permissions = {},
+    mcpServers = {},
+    web = true,
+    hooks,
+    ...other
+  } = readJson(file) as Settings;
   const { sandbox, network, trustTests, read, write, allow, passEnv, ...unknown } = permissions;
   const extra = [...Object.keys(other), ...Object.keys(unknown)];
   if (extra.length) throw Error(`unknown setting ${extra[0]} in ${file}`);
@@ -48,7 +56,8 @@ export function loadSettings(store: Store): Settings {
         `invalid MCP server ${JSON.stringify(name)} in ${file}. It takes command, args, env and trust`,
       );
   }
-  return { permissions, mcpServers, web };
+  const parsedHooks = hooks !== undefined ? parseHookDefs(hooks) : undefined;
+  return { permissions, mcpServers, web, hooks: parsedHooks };
 }
 
 export function loadConfig(store: Store, file?: string, model?: string): Config {
@@ -73,6 +82,15 @@ export function loadConfig(store: Store, file?: string, model?: string): Config 
       const name = path.relative(store.root, from);
       throw Error(
         `${name} changed since you agreed to it. Read it, then run: keel setup --graph ${name}`,
+      );
+    }
+  }
+  if (!file && options.hookDefs) {
+    const from = JSON.parse(fs.readFileSync(own, "utf8")).hookDefs;
+    if (typeof from === "string" && !approvedHooks(store, options.hookDefs)) {
+      const name = path.relative(store.root, from);
+      throw Error(
+        `${name} changed since you agreed to it. Read it, then run: keel setup --hooks ${name}`,
       );
     }
   }

@@ -2,8 +2,9 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { profile, readJson, type Profile } from "../config.ts";
+import { profile, readJson, type HookDef, type Profile } from "../config.ts";
 import { graphHash, parseGraph, type Graph } from "../features/verification-graph.ts";
+import { approveHooks, hookSummary, loadProjectHookDefs } from "./hooks.ts";
 import { writePrivate, type Store } from "./store.ts";
 
 export const defaults = (): Profile => ({
@@ -111,7 +112,7 @@ export function steps(source: string | Graph) {
     )
     .join("");
 }
-export type Checks = { test?: string[]; graph?: string };
+export type Checks = { test?: string[]; graph?: string; hooks?: string };
 // Keeps anything you changed by hand. Only the checks are looked up again.
 export function setUp(store: Store, checks: Checks = {}): Profile {
   const file = store.file("profile.json");
@@ -129,9 +130,19 @@ export function setUp(store: Store, checks: Checks = {}): Profile {
   ) {
     graph = mine.verificationGraph; // A graph you chose stays while its file exists.
   }
+  // Hooks: naming the file is your yes to the commands in it now. A changed file needs a new yes.
+  let hookDefsPath: string | undefined;
+  if (typeof checks.hooks === "string") {
+    hookDefsPath = path.resolve(store.root, checks.hooks);
+    const defs = loadProjectHookDefs(hookDefsPath);
+    approveHooks(store, defs);
+  } else if (typeof mine.hookDefs === "string" && fs.existsSync(mine.hookDefs)) {
+    hookDefsPath = mine.hookDefs; // A hooks file you chose stays while it exists.
+  }
   const next: Profile = { ...base, ...mine, features };
   delete next.testCommand;
   delete next.verificationGraph;
+  delete next.hookDefs;
   const command = graph ? undefined : (checks.test ?? findTests(store.root) ?? mine.testCommand);
   if (graph) {
     next.verificationGraph = graph;
@@ -143,6 +154,7 @@ export function setUp(store: Store, checks: Checks = {}): Profile {
     next.testCommand = command;
     next.features = { ...features, test_feedback: test_feedback ?? feedback };
   }
+  if (hookDefsPath) next.hookDefs = hookDefsPath;
   writePrivate(file, JSON.stringify(profile(next), null, 2) + "\n");
   return next;
 }
@@ -152,6 +164,17 @@ export const show = (argv: string[]) =>
 export function summary(store: Store, p: Profile): string {
   const guidance = ["AGENTS.md", "CLAUDE.md"].find((f) => fs.existsSync(path.join(store.root, f)));
   const unused = !p.verificationGraph && fs.existsSync(path.join(store.root, "checks.json"));
+  let hooksLine = "none";
+  if (typeof p.hookDefs === "string") {
+    try {
+      const defs = loadProjectHookDefs(p.hookDefs);
+      hooksLine = `${path.relative(store.root, p.hookDefs)} (${hookSummary(defs)})`;
+    } catch {
+      hooksLine = `${path.relative(store.root, p.hookDefs)} (unreadable)`;
+    }
+  } else if (Array.isArray(p.hookDefs) && p.hookDefs.length) {
+    hooksLine = hookSummary(p.hookDefs as HookDef[]);
+  }
   return [
     `Model:         ${p.model} through ${p.connection ?? "openai"}`,
     `Instructions:  ${guidance ?? "none found. Add an AGENTS.md to tell Keel about this project"}`,
@@ -161,6 +184,7 @@ export function summary(store: Store, p: Profile): string {
           "               This project also has a checks.json. If it is a verification graph you trust, run: keel setup --graph checks.json",
         ]
       : []),
+    `Hooks:         ${hooksLine}`,
     `Also on:       code search, Git status and history`,
     `Settings:      ${store.file("profile.json")}`,
   ].join("\n");

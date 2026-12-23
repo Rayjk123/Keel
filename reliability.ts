@@ -582,10 +582,25 @@ export class Session {
       let ran = true;
       const refused = async (): Promise<Part | undefined> => {
         const output = hidden ? undefined : await this.options.guard?.check(call, this.signal);
-        ran = output === undefined;
-        return output === undefined
-          ? undefined
-          : { type: "tool_result", callId: call.id, output, isError: true };
+        if (output !== undefined) {
+          ran = false;
+          return { type: "tool_result", callId: call.id, output, isError: true };
+        }
+        // Before-tool hooks run after the guard passes; a non-zero exit or crash blocks the call.
+        if (!this.tape?.replay) {
+          const hookOutput = this.options.toolHooks?.before(call, this.signal);
+          if (hookOutput !== undefined) {
+            ran = false;
+            trace(this.usage)?.event("tool.hook_blocked", { name: call.name });
+            return {
+              type: "tool_result",
+              callId: call.id,
+              output: "Hook blocked this call: " + hookOutput,
+              isError: true,
+            };
+          }
+        }
+        return undefined;
       };
       const dispatch = async () =>
         hidden
@@ -609,6 +624,19 @@ export class Session {
         }
         if (this.coding.enabled) this.coding.observe(call, part, ran);
         this.control.tag(call, part);
+        // After-tool hooks report a problem to the model; they cannot undo the tool call.
+        if (!this.tape?.replay && ran && part.type === "tool_result") {
+          const problem = this.options.toolHooks?.after(
+            call,
+            part.output,
+            part.isError ?? false,
+            this.signal,
+          );
+          if (problem !== undefined) {
+            trace(this.usage)?.event("tool.hook_reported", { name: call.name });
+            return { ...part, output: part.output + "\n[hook] " + problem };
+          }
+        }
         return part;
       };
       const rec = trace(this.usage);
