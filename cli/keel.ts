@@ -79,9 +79,11 @@ export function parse(argv: string[]): Args | undefined {
     else words.push(arg);
   }
   if (args.latest && args.resume) throw Error("use --continue or --resume, not both");
-  if (words.length === 1 && (words[0] === "sessions" || words[0] === "setup")) args.command = words[0];
+  if (words.length === 1 && (words[0] === "sessions" || words[0] === "setup"))
+    args.command = words[0];
   else args.message = words.join(" ").trim();
-  if ((args.test || args.graph) && args.command !== "setup") throw Error("--test and --graph go with keel setup");
+  if ((args.test || args.graph) && args.command !== "setup")
+    throw Error("--test and --graph go with keel setup");
   if (args.test && args.graph) throw Error("use --test or --graph, not both");
   if (args.print && !args.message) throw Error("--print needs a message\n" + USAGE);
   return args;
@@ -101,7 +103,10 @@ function clock(typing: () => boolean): Hook {
       const from = Date.now();
       clearInterval(timer);
       timer = setInterval(() => {
-        if (!typing()) process.stderr.write(`\r\x1b[K${dim(`thinking ${Math.round((Date.now() - from) / 1000)}s, Ctrl-C to stop`)}`);
+        if (!typing())
+          process.stderr.write(
+            `\r\x1b[K${dim(`thinking ${Math.round((Date.now() - from) / 1000)}s, Ctrl-C to stop`)}`,
+          );
       }, 1000);
     } else if (phase === "after_model" || phase === "finish") {
       if (timer && !typing()) process.stderr.write("\r\x1b[K");
@@ -116,7 +121,10 @@ function clock(typing: () => boolean): Hook {
 async function approve(input: Input, q: Question, signal?: AbortSignal): Promise<Answer> {
   console.error(`\n${q.title}\n${q.detail.replace(/^/gm, "  ")}`);
   note(`Asking because ${q.why}.`);
-  const said = await input.ask("[y] yes  [a] yes, for this whole session  [n] no, or type what to do instead › ", signal);
+  const said = await input.ask(
+    "[y] yes  [a] yes, for this whole session  [n] no, or type what to do instead › ",
+    signal,
+  );
   const answer = said?.trim() ?? "";
   if (/^y(?:es)?$/i.test(answer)) return { allow: true };
   if (/^a(?:lways)?$/i.test(answer)) return { allow: true, always: true };
@@ -142,20 +150,48 @@ const listing = (sessions: Listed[]) =>
 
 const colour = (diff: string) =>
   tty && process.stdout.isTTY
-    ? diff.replace(/^(\+|-|@@).*$/gm, (line, mark) => `\x1b[${mark === "+" ? 32 : mark === "-" ? 31 : 36}m${line}\x1b[0m`)
+    ? diff.replace(
+        /^(\+|-|@@).*$/gm,
+        (line, mark) => `\x1b[${mark === "+" ? 32 : mark === "-" ? 31 : 36}m${line}\x1b[0m`,
+      )
     : diff;
 
-async function commitChanges(chat: Chat, snapshots: Snapshots, input: Input, env: NodeJS.ProcessEnv, message?: string) {
+async function commitChanges(
+  chat: Chat,
+  snapshots: Snapshots,
+  input: Input,
+  env: NodeJS.ProcessEnv,
+  message?: string,
+) {
   const { files, mixed, hooks } = await plan(snapshots.root, snapshots, chat.changes);
-  if (chat.missed) note("Keel could not record one of your messages, so changes from it may be left out.");
+  if (chat.missed)
+    note("Keel could not record one of your messages, so changes from it may be left out.");
   if (!files.length) return note("Nothing of Keel's to commit.");
   const text = message || chat.changes.at(-1)!.request.split("\n")[0].slice(0, 72);
-  console.error(`Commit ${files.length} file${files.length === 1 ? "" : "s"} as ${JSON.stringify(text)}:\n${visible(files.join("\n")).replace(/^/gm, "  ")}`);
-  if (mixed.length) note(`These also hold edits of yours, and they would be committed too: ${visible(mixed.join(", "))}`);
-  if (hooks.length) note(`This runs your commit hooks (${hooks.join(", ")}) without Keel's limits. They may call files Keel changed.`);
+  console.error(
+    `Commit ${files.length} file${files.length === 1 ? "" : "s"} as ${JSON.stringify(text)}:\n${visible(files.join("\n")).replace(/^/gm, "  ")}`,
+  );
+  if (mixed.length)
+    note(
+      `These also hold edits of yours, and they would be committed too: ${visible(mixed.join(", "))}`,
+    );
+  if (hooks.length)
+    note(
+      `This runs your commit hooks (${hooks.join(", ")}) without Keel's limits. They may call files Keel changed.`,
+    );
   const said = (await input.ask("[y] commit  [n] no, or type another message › "))?.trim() ?? "";
   if (/^(?:no?)?$/i.test(said)) return note("Not committed.");
-  note("Committed " + visible(await commit(snapshots.root, files, /^y(?:es)?$/i.test(said) ? text : said, hooks.length ? env : process.env)));
+  note(
+    "Committed " +
+      visible(
+        await commit(
+          snapshots.root,
+          files,
+          /^y(?:es)?$/i.test(said) ? text : said,
+          hooks.length ? env : process.env,
+        ),
+      ),
+  );
   chat.tell("The developer committed your changes");
 }
 
@@ -163,7 +199,9 @@ const report = (turn: Turn) =>
   turn.termination === "cancelled"
     ? "stopped. Say what to do instead, or ask to go on."
     : turn.termination === "model_finished"
-      ? turn.verification === "error" ? "Your checks did not run, so nothing is verified." : undefined
+      ? turn.verification === "error"
+        ? "Your checks did not run, so nothing is verified."
+        : undefined
       : `${turn.output || "stopped: " + turn.termination}\nThe conversation is kept, so you can go on.`;
 
 let cleanUp = () => {};
@@ -173,8 +211,15 @@ async function main() {
   const store = new Store(process.cwd());
   if (args.command === "sessions") return console.log(listing(store.list()));
   const outside = path.relative(store.root, fs.realpathSync(os.homedir()));
-  if (!outside || !outside.startsWith("..")) throw Error("open a project folder first. Keel won't work in your whole home folder");
-  if (args.command === "setup") return console.log(summary(store, setUp(store, { test: args.test ? asArgv(args.test) : undefined, graph: args.graph })));
+  if (!outside || !outside.startsWith(".."))
+    throw Error("open a project folder first. Keel won't work in your whole home folder");
+  if (args.command === "setup")
+    return console.log(
+      summary(
+        store,
+        setUp(store, { test: args.test ? asArgv(args.test) : undefined, graph: args.graph }),
+      ),
+    );
   const first = !args.profile && !fs.existsSync(store.file("profile.json"));
   // Commands see the environment you started Keel with, without its secrets or Keel's own settings.
   const settings = loadSettings(store);
@@ -184,7 +229,13 @@ async function main() {
   let input: Input | undefined;
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "keel-"));
   process.on("exit", () => fs.rmSync(scratch, { recursive: true, force: true }));
-  const guard = new Guard(store.root, settings.permissions, env, scratch, args.print ? undefined : (q, signal) => approve(input!, q, signal));
+  const guard = new Guard(
+    store.root,
+    settings.permissions,
+    env,
+    scratch,
+    args.print ? undefined : (q, signal) => approve(input!, q, signal),
+  );
   config.options.guard = guard;
   const toolbox = new Toolbox(guard);
   cleanUp = () => toolbox.close();
@@ -199,7 +250,8 @@ async function main() {
     hooks: [clock(() => !!input?.typed)],
   };
   const snapshots = Snapshots.open(store.root, store.file("snapshots"));
-  const pick = (id?: string) => new Chat(config, store, listeners, id ? store.load(id) : undefined, snapshots);
+  const pick = (id?: string) =>
+    new Chat(config, store, listeners, id ? store.load(id) : undefined, snapshots);
   const latest = args.latest ? store.list()[0]?.id : undefined;
   if (args.latest && !latest) throw Error("no saved sessions in this project");
   let chat = pick(args.resume ?? latest);
@@ -241,15 +293,26 @@ async function main() {
   note(`Keel in ${path.basename(store.root)} with ${config.model}. /help lists the commands.`);
   const resumed = () => {
     note(`session ${chat.saved.id}: ${chat.saved.title} (${messages(chat.saved.turns)})`);
-    const last = chat.saved.messages.filter((m) => m.role === "assistant").map((m) => textOf(m.parts)).filter(Boolean);
+    const last = chat.saved.messages
+      .filter((m) => m.role === "assistant")
+      .map((m) => textOf(m.parts))
+      .filter(Boolean);
     if (last.length) note(last.at(-1)!.slice(0, 600));
   };
-  if (first) note("First time here, so I set this project up. Change it with keel setup.\n" + summary(store, profile(JSON.parse(fs.readFileSync(store.file("profile.json"), "utf8")))));
+  if (first)
+    note(
+      "First time here, so I set this project up. Change it with keel setup.\n" +
+        summary(store, profile(JSON.parse(fs.readFileSync(store.file("profile.json"), "utf8")))),
+    );
   else if (!args.profile && !config.options.testCommand && !config.options.verificationGraph) {
     const tests = findTests(store.root);
-    if (tests) note(`This project now has checks (${show(tests)}). Run keel setup to use them after every change.`);
+    if (tests)
+      note(
+        `This project now has checks (${show(tests)}). Run keel setup to use them after every change.`,
+      );
   }
-  if (!guard.sandboxed) note("Commands can't be limited on this computer, so Keel asks before each one.");
+  if (!guard.sandboxed)
+    note("Commands can't be limited on this computer, so Keel asks before each one.");
   if (chat.saved.turns) resumed();
 
   let undone: Change[] = []; // newest last, cleared by the next message
@@ -267,10 +330,20 @@ async function main() {
         undone = [];
         const problem = report(turn);
         if (problem) note(problem);
-        if (turn.nested?.length) note("Changed inside nested repositories, which /diff and /undo don't cover: " + visible(turn.nested.join(", ")));
+        if (turn.nested?.length)
+          note(
+            "Changed inside nested repositories, which /diff and /undo don't cover: " +
+              visible(turn.nested.join(", ")),
+          );
         if (turn.change && snapshots) {
-          note("\n" + readable((await snapshots.diff(turn.change.before, turn.change.after, true)).trimEnd()));
-          if (snapshots.skipped.length) note("Too big to undo: " + visible(snapshots.skipped.join(", ")));
+          note(
+            "\n" +
+              readable(
+                (await snapshots.diff(turn.change.before, turn.change.after, true)).trimEnd(),
+              ),
+          );
+          if (snapshots.skipped.length)
+            note("Too big to undo: " + visible(snapshots.skipped.join(", ")));
           note("/diff shows this, /undo takes it back, /commit keeps it");
         }
         continue;
@@ -279,31 +352,57 @@ async function main() {
       if (name === "exit" || name === "quit") break;
       else if (name === "help") note(HELP);
       else if (name === "diff" || name === "undo" || name === "redo" || name === "commit") {
-        if (!snapshots) note("This needs a Git repository. Run git init first, then start Keel again.");
+        if (!snapshots)
+          note("This needs a Git repository. Run git init first, then start Keel again.");
         else if (name === "diff") {
-          if (chat.missed) note(`Keel could not record ${chat.missed === "last" ? "your last message" : "an earlier message"}, so its changes are not shown here.`);
-          const [from, to] = [rest?.trim() === "all" ? chat.changes[0] : chat.changes.at(-1), chat.changes.at(-1)];
-          console.log(from && to ? colour(readable(await snapshots.diff(from.before, to.after))) : "Nothing changed yet.");
-        } else if (name === "commit") await commitChanges(chat, snapshots, input, guard.commandEnv, rest?.trim());
+          if (chat.missed)
+            note(
+              `Keel could not record ${chat.missed === "last" ? "your last message" : "an earlier message"}, so its changes are not shown here.`,
+            );
+          const [from, to] = [
+            rest?.trim() === "all" ? chat.changes[0] : chat.changes.at(-1),
+            chat.changes.at(-1),
+          ];
+          console.log(
+            from && to
+              ? colour(readable(await snapshots.diff(from.before, to.after)))
+              : "Nothing changed yet.",
+          );
+        } else if (name === "commit")
+          await commitChanges(chat, snapshots, input, guard.commandEnv, rest?.trim());
         else if (name === "undo" && chat.missed === "last") {
           chat.missed = "earlier";
-          note("Keel could not record your last message, so it can't undo it. /undo again takes back the change before it.");
+          note(
+            "Keel could not record your last message, so it can't undo it. /undo again takes back the change before it.",
+          );
         } else {
           const list = name === "undo" ? chat.changes : undone;
           const change = list.at(-1);
           if (!change) note("Nothing to " + name + ".");
           else {
             const { files, edited, kept } =
-              name === "undo" ? await snapshots.restore(change.before, change.after) : await snapshots.restore(change.after, change.before);
-            if (edited.length) note(`Nothing was changed, because you have changed these since: ${visible(edited.join(", "))}`);
+              name === "undo"
+                ? await snapshots.restore(change.before, change.after)
+                : await snapshots.restore(change.after, change.before);
+            if (edited.length)
+              note(
+                `Nothing was changed, because you have changed these since: ${visible(edited.join(", "))}`,
+              );
             else {
               list.pop();
               (name === "undo" ? undone : chat.changes).push(change);
               chat.save();
               const did = name === "undo" ? "undid" : "brought back";
-              chat.tell(`The developer ${did} the file changes made for: ${JSON.stringify(change.request)}`);
-              note(`${name === "undo" ? "Undid" : "Brought back"} ${files.length} file${files.length === 1 ? "" : "s"}: ${visible(files.join(", "))}`);
-              if (kept.length) note(`Left in place, because Git ignored them before and they may be yours: ${visible(kept.join(", "))}`);
+              chat.tell(
+                `The developer ${did} the file changes made for: ${JSON.stringify(change.request)}`,
+              );
+              note(
+                `${name === "undo" ? "Undid" : "Brought back"} ${files.length} file${files.length === 1 ? "" : "s"}: ${visible(files.join(", "))}`,
+              );
+              if (kept.length)
+                note(
+                  `Left in place, because Git ignored them before and they may be yours: ${visible(kept.join(", "))}`,
+                );
             }
           }
         }

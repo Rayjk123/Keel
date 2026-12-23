@@ -2,9 +2,22 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { clip } from "../tools.ts";
 
-export type ServerSettings = { command: string; args?: string[]; env?: Record<string, string>; trust?: boolean };
-export type RemoteTool = { server: string; name: string; description: string; parameters: Record<string, unknown> };
-type Reply = { result?: Record<string, unknown>; error?: { code?: number; message?: string; data?: { supported?: string[] } } };
+export type ServerSettings = {
+  command: string;
+  args?: string[];
+  env?: Record<string, string>;
+  trust?: boolean;
+};
+export type RemoteTool = {
+  server: string;
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+};
+type Reply = {
+  result?: Record<string, unknown>;
+  error?: { code?: number; message?: string; data?: { supported?: string[] } };
+};
 
 const MODERN = "2026-07-28";
 const LEGACY = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -24,17 +37,27 @@ export function inline(schema: unknown): Record<string, unknown> {
     nodes++;
     const { $ref, ...rest } = node as Record<string, unknown>;
     if (typeof $ref === "string") {
-      if (!$ref.startsWith("#/") || open.includes($ref) || open.length > 20 || nodes > MAX_NODES) return {};
+      if (!$ref.startsWith("#/") || open.includes($ref) || open.length > 20 || nodes > MAX_NODES)
+        return {};
       let at: unknown = root;
-      for (const key of $ref.slice(2).split("/")) at = (at as Record<string, unknown> | undefined)?.[decodeURIComponent(key).replace(/~1/g, "/").replace(/~0/g, "~")];
+      for (const key of $ref.slice(2).split("/"))
+        at = (at as Record<string, unknown> | undefined)?.[
+          decodeURIComponent(key).replace(/~1/g, "/").replace(/~0/g, "~")
+        ];
       return { ...(walk(at ?? {}, [...open, $ref]) as object), ...(walk(rest, open) as object) };
     }
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(rest)) {
       if (["$schema", "$id", "$defs", "definitions"].includes(k)) continue;
       // Names under these are the tool's own, whatever they are called.
-      const named = (k === "properties" || k === "patternProperties") && v && typeof v === "object" && !Array.isArray(v);
-      out[k] = named ? Object.fromEntries(Object.entries(v).map(([name, s]) => [name, walk(s, open)])) : walk(v, open);
+      const named =
+        (k === "properties" || k === "patternProperties") &&
+        v &&
+        typeof v === "object" &&
+        !Array.isArray(v);
+      out[k] = named
+        ? Object.fromEntries(Object.entries(v).map(([name, s]) => [name, walk(s, open)]))
+        : walk(v, open);
     }
     return out;
   };
@@ -67,7 +90,9 @@ export class Server {
   }
   private ended(why: string) {
     if (this.gone) return;
-    this.gone = Error(`MCP server ${this.name} ${why}${this.noise ? ": " + this.noise.trim().slice(-300) : ""}`);
+    this.gone = Error(
+      `MCP server ${this.name} ${why}${this.noise ? ": " + this.noise.trim().slice(-300) : ""}`,
+    );
     for (const done of this.waiting.values()) done({ error: { message: this.gone.message } });
     this.waiting.clear();
   }
@@ -82,7 +107,12 @@ export class Server {
     if (m.method && m.id !== undefined) {
       // Earlier versions let servers ask things too. Keel offers none of them.
       const { method, id } = m;
-      if (!this.gone) this.write(method === "ping" ? { id, result: {} } : { id, error: { code: -32601, message: "not supported" } });
+      if (!this.gone)
+        this.write(
+          method === "ping"
+            ? { id, result: {} }
+            : { id, error: { code: -32601, message: "not supported" } },
+        );
       return;
     }
     if (typeof m.id !== "number") return;
@@ -94,11 +124,17 @@ export class Server {
   }
   private launch() {
     const { command, args = [] } = this.settings;
-    const child = (this.child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"], env: this.env, detached: process.platform !== "win32" }));
+    const child = (this.child = spawn(command, args, {
+      stdio: ["pipe", "pipe", "pipe"],
+      env: this.env,
+      detached: process.platform !== "win32",
+    }));
     child.on("error", (e) => this.ended("could not start (" + e.message + ")"));
     child.on("exit", (code) => this.ended("stopped (exit " + code + ")"));
     child.stdin!.on("error", () => {});
-    child.stderr!.setEncoding("utf8").on("data", (s: string) => (this.noise = (this.noise + s).slice(-2000)));
+    child
+      .stderr!.setEncoding("utf8")
+      .on("data", (s: string) => (this.noise = (this.noise + s).slice(-2000)));
     let rest = "";
     child.stdout!.setEncoding("utf8").on("data", (s: string) => {
       const lines = (rest + s).split("\n");
@@ -110,7 +146,13 @@ export class Server {
       for (const line of lines) if (line.trim()) this.receive(line);
     });
   }
-  private request(method: string, params: Record<string, unknown>, timeout: number, signal?: AbortSignal, version = this.modern): Promise<Reply> {
+  private request(
+    method: string,
+    params: Record<string, unknown>,
+    timeout: number,
+    signal?: AbortSignal,
+    version = this.modern,
+  ): Promise<Reply> {
     if (this.gone) return Promise.reject(this.gone);
     signal?.throwIfAborted();
     const id = this.next++;
@@ -123,11 +165,20 @@ export class Server {
       const drop = (error: unknown) => {
         finish();
         try {
-          this.write({ method: "notifications/cancelled", params: { requestId: id, ...(meta ? { _meta: meta } : {}) } });
+          this.write({
+            method: "notifications/cancelled",
+            params: { requestId: id, ...(meta ? { _meta: meta } : {}) },
+          });
         } catch {}
         reject(error);
       };
-      const timer = setTimeout(() => drop(Error(`MCP server ${this.name} did not answer ${method} in ${timeout / 1000} seconds`)), timeout);
+      const timer = setTimeout(
+        () =>
+          drop(
+            Error(`MCP server ${this.name} did not answer ${method} in ${timeout / 1000} seconds`),
+          ),
+        timeout,
+      );
       const abort = () => drop(signal!.reason);
       const finish = () => {
         clearTimeout(timer);
@@ -143,9 +194,16 @@ export class Server {
     });
   }
   private async handshake(timeout: number) {
-    const r = await this.request("initialize", { protocolVersion: LEGACY[0], capabilities: {}, clientInfo: CLIENT }, timeout);
+    const r = await this.request(
+      "initialize",
+      { protocolVersion: LEGACY[0], capabilities: {}, clientInfo: CLIENT },
+      timeout,
+    );
     const version = r.result?.protocolVersion;
-    if (r.error || !LEGACY.includes(version as string)) throw Error(`MCP server ${this.name} uses an unknown protocol (${r.error?.message ?? version})`);
+    if (r.error || !LEGACY.includes(version as string))
+      throw Error(
+        `MCP server ${this.name} uses an unknown protocol (${r.error?.message ?? version})`,
+      );
     this.write({ method: "notifications/initialized" });
   }
   // A server of either era answers one of two openings. A silent one gets both.
@@ -154,7 +212,8 @@ export class Server {
       const offered = (r.result?.supportedVersions ?? r.error?.data?.supported) as unknown;
       if (!Array.isArray(offered)) return false;
       if (offered.includes(MODERN)) this.modern = MODERN;
-      else if (!offered.some((v) => LEGACY.includes(v))) throw Error(`MCP server ${this.name} needs a newer protocol (${offered.join(", ")})`);
+      else if (!offered.some((v) => LEGACY.includes(v)))
+        throw Error(`MCP server ${this.name} needs a newer protocol (${offered.join(", ")})`);
       return offered.includes(MODERN);
     });
     probe.catch(() => {});
@@ -166,9 +225,11 @@ export class Server {
     const hand = this.handshake(timeout);
     if (early === false) return hand;
     hand.catch(() => {});
-    await Promise.any([hand, probe.then((ok) => (ok ? undefined : hand))]).catch((e: AggregateError) => {
-      throw e.errors[0];
-    });
+    await Promise.any([hand, probe.then((ok) => (ok ? undefined : hand))]).catch(
+      (e: AggregateError) => {
+        throw e.errors[0];
+      },
+    );
   }
   async start(timeout = 60_000, patience = 5000): Promise<RemoteTool[]> {
     this.launch();
@@ -178,22 +239,51 @@ export class Server {
     for (let page = 0; page < 50; page++) {
       const r = await this.request("tools/list", cursor ? { cursor } : {}, timeout);
       if (r.error) throw Error(`MCP server ${this.name}: ${r.error.message}`);
-      for (const t of (r.result?.tools ?? []) as { name?: unknown; description?: unknown; inputSchema?: unknown }[])
-        if (typeof t?.name === "string") tools.push({ server: this.name, name: t.name, description: String(t.description ?? "").slice(0, 2000), parameters: inline(t.inputSchema) });
+      for (const t of (r.result?.tools ?? []) as {
+        name?: unknown;
+        description?: unknown;
+        inputSchema?: unknown;
+      }[])
+        if (typeof t?.name === "string")
+          tools.push({
+            server: this.name,
+            name: t.name,
+            description: String(t.description ?? "").slice(0, 2000),
+            parameters: inline(t.inputSchema),
+          });
       cursor = r.result?.nextCursor;
       if (!cursor) break;
     }
     return tools;
   }
-  async call(tool: string, args: unknown, signal?: AbortSignal): Promise<{ output: string; isError: boolean }> {
-    const r = await this.request("tools/call", { name: tool, arguments: args ?? {} }, 300_000, signal);
+  async call(
+    tool: string,
+    args: unknown,
+    signal?: AbortSignal,
+  ): Promise<{ output: string; isError: boolean }> {
+    const r = await this.request(
+      "tools/call",
+      { name: tool, arguments: args ?? {} },
+      300_000,
+      signal,
+    );
     if (r.error) return { output: "error: " + r.error.message, isError: true };
     const { content, structuredContent, isError, resultType } = r.result ?? {};
-    if (resultType !== undefined && resultType !== "complete") return { output: "error: this tool asked for more input, which Keel does not support", isError: true };
+    if (resultType !== undefined && resultType !== "complete")
+      return {
+        output: "error: this tool asked for more input, which Keel does not support",
+        isError: true,
+      };
     const parts = (Array.isArray(content) ? content : []).map((c) =>
-      c?.type === "text" ? String(c.text) : c?.type === "resource" && typeof c.resource?.text === "string" ? c.resource.text : `[${c?.type ?? "unknown"} left out]`,
+      c?.type === "text"
+        ? String(c.text)
+        : c?.type === "resource" && typeof c.resource?.text === "string"
+          ? c.resource.text
+          : `[${c?.type ?? "unknown"} left out]`,
     );
-    const output = parts.join("\n") || (structuredContent === undefined ? "(no output)" : JSON.stringify(structuredContent));
+    const output =
+      parts.join("\n") ||
+      (structuredContent === undefined ? "(no output)" : JSON.stringify(structuredContent));
     return { output: clip(output, MAX_RESULT), isError: isError === true };
   }
   stop() {
@@ -206,7 +296,10 @@ export class Server {
       } catch {}
     };
     // A server that ignores a closed input is told directly, then ended, so leaving never hangs.
-    const timers = [setTimeout(() => kill("SIGTERM"), 500), setTimeout(() => kill("SIGKILL"), 1500)];
+    const timers = [
+      setTimeout(() => kill("SIGTERM"), 500),
+      setTimeout(() => kill("SIGKILL"), 1500),
+    ];
     const atExit = () => kill("SIGKILL");
     process.once("exit", atExit);
     child.once("exit", () => {

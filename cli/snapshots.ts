@@ -4,11 +4,20 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { command } from "../subprocess.ts";
-import { real, within } from "./sandbox.ts";
+import { within } from "./sandbox.ts";
 
 const BIG_FILE = 20 * 1024 * 1024;
 const BIG_TOTAL = 500 * 1024 * 1024;
-const BULKY = new Set([".git", "node_modules", "target", "dist", "build", "__pycache__", ".venv", "venv"]);
+const BULKY = new Set([
+  ".git",
+  "node_modules",
+  "target",
+  "dist",
+  "build",
+  "__pycache__",
+  ".venv",
+  "venv",
+]);
 // Undefined when nothing is there, also when a file stands where a folder was.
 const stat = (at: string) => {
   try {
@@ -46,7 +55,14 @@ export class Snapshots {
     try {
       const [inside, objects, prefix] = execFileSync(
         "git",
-        ["rev-parse", "--path-format=absolute", "--is-inside-work-tree", "--git-path", "objects", "--show-prefix"],
+        [
+          "rev-parse",
+          "--path-format=absolute",
+          "--is-inside-work-tree",
+          "--git-path",
+          "objects",
+          "--show-prefix",
+        ],
         { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: plain() },
       ).split("\n");
       return inside === "true" ? new Snapshots(root, store, { objects, prefix }) : undefined;
@@ -56,13 +72,36 @@ export class Snapshots {
   }
   private async git(args: string[], input?: string, index = this.index, ok = [0]) {
     const r = await command(
-      ["git", "-C", this.root, "--no-pager", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.splitIndex=false", "-c", "core.quotePath=false", ...args],
+      [
+        "git",
+        "-C",
+        this.root,
+        "--no-pager",
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "core.splitIndex=false",
+        "-c",
+        "core.quotePath=false",
+        ...args,
+      ],
       120_000,
       undefined,
       input,
-      { env: { ...plain(), GIT_INDEX_FILE: index, GIT_OBJECT_DIRECTORY: this.objects, GIT_ALTERNATE_OBJECT_DIRECTORIES: this.own, GIT_OPTIONAL_LOCKS: "0" } },
+      {
+        env: {
+          ...plain(),
+          GIT_INDEX_FILE: index,
+          GIT_OBJECT_DIRECTORY: this.objects,
+          GIT_ALTERNATE_OBJECT_DIRECTORIES: this.own,
+          GIT_OPTIONAL_LOCKS: "0",
+        },
+      },
     );
-    if (r.error || !ok.includes(r.status ?? -1)) throw Error("git " + args[0] + ": " + (r.error?.message ?? r.stderr.trim().slice(0, 300)));
+    if (r.error || !ok.includes(r.status ?? -1))
+      throw Error("git " + args[0] + ": " + (r.error?.message ?? r.stderr.trim().slice(0, 300)));
     return r.stdout;
   }
   // Files Git tracks count even when a rule ignores them or they are big. Nested repositories stay out of the index:
@@ -72,24 +111,52 @@ export class Snapshots {
     const nested = (l: string) => l.startsWith("160000");
     const old = names(await this.git(["ls-files", "-s", "-z", "--full-name", "--", "."]));
     const gone = old.filter(nested).map(name);
-    if (gone.length) await this.git(["update-index", "-z", "--index-info"], gone.map((f) => `0 ${"0".repeat(40)}\t${f}\0`).join(""));
+    if (gone.length)
+      await this.git(
+        ["update-index", "-z", "--index-info"],
+        gone.map((f) => `0 ${"0".repeat(40)}\t${f}\0`).join(""),
+      );
     const mine = new Set(old.map(name));
-    const r = await command(["git", "-C", this.root, "ls-files", "-s", "-z", "--full-name", "--", "."], 120_000, undefined, undefined, { env: { ...plain(), GIT_OPTIONAL_LOCKS: "0" } });
-    if (r.error || r.status !== 0) throw Error("git ls-files: " + (r.error?.message ?? r.stderr.trim().slice(0, 300)));
+    const r = await command(
+      ["git", "-C", this.root, "ls-files", "-s", "-z", "--full-name", "--", "."],
+      120_000,
+      undefined,
+      undefined,
+      { env: { ...plain(), GIT_OPTIONAL_LOCKS: "0" } },
+    );
+    if (r.error || r.status !== 0)
+      throw Error("git ls-files: " + (r.error?.message ?? r.stderr.trim().slice(0, 300)));
     const tracked = names(r.stdout);
     this.inner = new Set(tracked.filter(nested).map((l) => name(l).slice(this.prefix.length)));
     const missing = tracked.filter((l) => !nested(l) && !mine.has(name(l)));
     // A conflicted file has several versions. Any one will do, because its content is read from disk next.
-    if (missing.length) await this.git(["update-index", "-z", "--index-info"], missing.map((l) => l.replace(/ \d\t/, " 0\t") + "\0").join(""));
+    if (missing.length)
+      await this.git(
+        ["update-index", "-z", "--index-info"],
+        missing.map((l) => l.replace(/ \d\t/, " 0\t") + "\0").join(""),
+      );
     // A file that was included in an earlier snapshot (e.g. the ignore rule was removed then restored)
     // may linger in the separate index after it becomes ignored again, causing redo to see it as changed.
     const trackedNames = new Set(tracked.filter((l) => !nested(l)).map(name));
     const isUnder = (f: string) => [...this.inner].some((d) => f === d || f.startsWith(d + "/"));
-    const stale = old.filter((l) => !nested(l) && !trackedNames.has(name(l)) && !isUnder(name(l))).map(name);
+    const stale = old
+      .filter((l) => !nested(l) && !trackedNames.has(name(l)) && !isUnder(name(l)))
+      .map(name);
     if (stale.length) {
       try {
-        const nowIgnored = names(await this.git(["check-ignore", "--no-index", "-z", "--stdin"], stale.map((f) => "./" + f + "\0").join(""), this.index, [0, 1])).map((f) => f.startsWith("./") ? f.slice(2) : f);
-        if (nowIgnored.length) await this.git(["update-index", "-z", "--index-info"], nowIgnored.map((f) => `0 ${"0".repeat(40)}\t${f}\0`).join(""));
+        const nowIgnored = names(
+          await this.git(
+            ["check-ignore", "--no-index", "-z", "--stdin"],
+            stale.map((f) => "./" + f + "\0").join(""),
+            this.index,
+            [0, 1],
+          ),
+        ).map((f) => (f.startsWith("./") ? f.slice(2) : f));
+        if (nowIgnored.length)
+          await this.git(
+            ["update-index", "-z", "--index-info"],
+            nowIgnored.map((f) => `0 ${"0".repeat(40)}\t${f}\0`).join(""),
+          );
       } catch {
         // Silently skip: check-ignore can fail for paths beyond symlinks or other edge cases.
         // The stale entry stays in the index, which is safe — take() will add it back anyway.
@@ -102,7 +169,9 @@ export class Snapshots {
     let total = 0;
     this.skipped = [];
     const exclude: string[] = [];
-    for (const file of names(await this.git(["ls-files", "-z", "--others", "--exclude-standard", "--", "."]))) {
+    for (const file of names(
+      await this.git(["ls-files", "-z", "--others", "--exclude-standard", "--", "."]),
+    )) {
       // Git lists a nested repository as a folder.
       if (file.endsWith("/")) {
         this.inner.add(file.slice(0, -1));
@@ -115,14 +184,20 @@ export class Snapshots {
       } else total += size;
     }
     for (const folder of this.inner) exclude.push(":(exclude,literal)" + folder);
-    if (total > BIG_TOTAL) throw Error("too many untracked files to keep a copy. Add them to .gitignore");
+    if (total > BIG_TOTAL)
+      throw Error("too many untracked files to keep a copy. Add them to .gitignore");
     await this.git(["add", "-A", "--", ".", ...exclude]);
     const tree = (await this.git(["write-tree"])).trim();
     // Record raw byte hashes so restore() can detect edits that a git clean filter would hide.
     const hashes = new Map<string, string>();
     for (const file of names(await this.git(["ls-tree", "-r", "--name-only", "-z", tree]))) {
       try {
-        hashes.set(file, createHash("sha256").update(fs.readFileSync(path.join(this.root, file))).digest("hex"));
+        hashes.set(
+          file,
+          createHash("sha256")
+            .update(fs.readFileSync(path.join(this.root, file)))
+            .digest("hex"),
+        );
       } catch {}
     }
     // Never overwrite: a later take() may produce the same tree SHA (e.g. a filter hides edits),
@@ -136,17 +211,48 @@ export class Snapshots {
   }
   // Snapshots live only until this store is cleared, so an old session may refer to one that is gone.
   async has(tree: string) {
-    return this.git(["cat-file", "-e", tree + "^{tree}"]).then(() => true, () => false);
+    return this.git(["cat-file", "-e", tree + "^{tree}"]).then(
+      () => true,
+      () => false,
+    );
   }
   async changed(before: string, after: string): Promise<string[]> {
-    return names(await this.git(["diff", "--name-only", "--no-renames", "-z", "--relative", before, after, "--", "."]));
+    return names(
+      await this.git([
+        "diff",
+        "--name-only",
+        "--no-renames",
+        "-z",
+        "--relative",
+        before,
+        after,
+        "--",
+        ".",
+      ]),
+    );
   }
   diff(before: string, after: string, summary = false): Promise<string> {
-    return this.git(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--relative", ...(summary ? ["--stat=100"] : []), before, after, "--", "."]);
+    return this.git([
+      "diff",
+      "--no-color",
+      "--no-ext-diff",
+      "--no-textconv",
+      "--relative",
+      ...(summary ? ["--stat=100"] : []),
+      before,
+      after,
+      "--",
+      ".",
+    ]);
   }
   // Every path in a tree, with whether it is a nested repository.
   private async list(tree: string): Promise<Map<string, boolean>> {
-    return new Map(names(await this.git(["ls-tree", "-r", "-z", tree])).map((l) => [l.slice(l.indexOf("\t") + 1), l.startsWith("160000")]));
+    return new Map(
+      names(await this.git(["ls-tree", "-r", "-z", tree])).map((l) => [
+        l.slice(l.indexOf("\t") + 1),
+        l.startsWith("160000"),
+      ]),
+    );
   }
   // Whether something of yours is where an old file has to go. Everything Keel left there is in the after tree, and is about to leave.
   private occupied(file: string, leaving: (file: string) => boolean): boolean {
@@ -167,7 +273,10 @@ export class Snapshots {
   }
   // Put back the files that changed between two trees. Refuses, and changes nothing, if any was edited since.
   // Kept files were ignored by Git before, so they may be your own.
-  async restore(before: string, after: string): Promise<{ files: string[]; edited: string[]; kept: string[] }> {
+  async restore(
+    before: string,
+    after: string,
+  ): Promise<{ files: string[]; edited: string[]; kept: string[] }> {
     const [had, has] = [await this.list(before), await this.list(after)];
     const files = (await this.changed(before, after)).filter((f) => !had.get(f) && !has.get(f));
     const since = new Set(await this.changed(after, await this.take()));
@@ -182,7 +291,11 @@ export class Snapshots {
       const recorded = afterHashes.get(f);
       if (recorded === undefined) return false;
       try {
-        return createHash("sha256").update(fs.readFileSync(path.join(this.root, f))).digest("hex") !== recorded;
+        return (
+          createHash("sha256")
+            .update(fs.readFileSync(path.join(this.root, f)))
+            .digest("hex") !== recorded
+        );
       } catch {
         return false;
       }
@@ -202,7 +315,12 @@ export class Snapshots {
         return false;
       }
     };
-    const edited = files.filter((f) => since.has(f) || rawEdited(f) || (had.has(f) && this.occupied(f, leaving) && !rawMatchesTarget(f)));
+    const edited = files.filter(
+      (f) =>
+        since.has(f) ||
+        rawEdited(f) ||
+        (had.has(f) && this.occupied(f, leaving) && !rawMatchesTarget(f)),
+    );
     if (edited.length || !files.length) return { files, edited, kept: [] };
     const isRule = (f: string) => path.posix.basename(f) === ".gitignore";
     // A file that differs only in case would remove what was just put back, so it goes first. So do rules that were not there before.
@@ -223,7 +341,10 @@ export class Snapshots {
     } catch (e) {
       // Go back to how it was, so that trying again starts from the same place.
       for (const file of back.filter((f) => !has.has(f))) this.remove(file);
-      await this.checkout(after, files.filter((f) => has.has(f))).catch(() => {});
+      await this.checkout(
+        after,
+        files.filter((f) => has.has(f)),
+      ).catch(() => {});
       throw e;
     }
   }
@@ -231,7 +352,10 @@ export class Snapshots {
   private sameFile(file: string, others: string[]) {
     const id = (f: string) => stat(path.join(this.root, f));
     const mine = id(file);
-    return !!mine && others.some((o) => o.toLowerCase() === file.toLowerCase() && id(o)?.ino === mine.ino);
+    return (
+      !!mine &&
+      others.some((o) => o.toLowerCase() === file.toLowerCase() && id(o)?.ino === mine.ino)
+    );
   }
   private async checkout(tree: string, files: string[]) {
     if (!files.length) return;
@@ -246,7 +370,14 @@ export class Snapshots {
   }
   private async ignored(files: string[]) {
     // Git says 1 when none are.
-    return names(await this.git(["check-ignore", "--no-index", "-z", "--stdin"], files.map((f) => "./" + f + "\0").join(""), this.index, [0, 1])).map((f) => f.slice(2));
+    return names(
+      await this.git(
+        ["check-ignore", "--no-index", "-z", "--stdin"],
+        files.map((f) => "./" + f + "\0").join(""),
+        this.index,
+        [0, 1],
+      ),
+    ).map((f) => f.slice(2));
   }
   // A mark that changes when files in a nested repository do, because snapshots leave them out.
   async nested(): Promise<Map<string, string>> {
@@ -277,13 +408,21 @@ export class Snapshots {
     // Use the literal path (not symlink-resolved) to prevent traversal through symlinks the model placed.
     if (!within(at, this.root)) return;
     // Refuse to remove files through any symlinked parent directory.
-    for (let dir = path.dirname(at); within(dir, this.root) && dir !== this.root; dir = path.dirname(dir)) {
+    for (
+      let dir = path.dirname(at);
+      within(dir, this.root) && dir !== this.root;
+      dir = path.dirname(dir)
+    ) {
       if (fs.lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()) return;
     }
     const st = stat(at);
     if (!st || st.isDirectory()) return;
     fs.rmSync(at, { force: true });
-    for (let dir = path.dirname(at); within(dir, this.root) && dir !== this.root; dir = path.dirname(dir)) {
+    for (
+      let dir = path.dirname(at);
+      within(dir, this.root) && dir !== this.root;
+      dir = path.dirname(dir)
+    ) {
       try {
         fs.rmdirSync(dir);
       } catch {
@@ -294,5 +433,7 @@ export class Snapshots {
 }
 
 function plain(): NodeJS.ProcessEnv {
-  return Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
+  return Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")),
+  );
 }

@@ -10,12 +10,14 @@ import { Snapshots } from "../cli/snapshots.ts";
 import { GitTools } from "../features/workspace.ts";
 
 let dir: string, root: string, scratch: string, snaps: Snapshots;
-const git = (...args: string[]) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8" }).trim();
+const git = (...args: string[]) =>
+  execFileSync("git", ["-C", root, ...args], { encoding: "utf8" }).trim();
 const put = (name: string, text: string | Buffer) => {
   fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
   fs.writeFileSync(path.join(root, name), text);
 };
-const get = (name: string) => (fs.existsSync(path.join(root, name)) ? fs.readFileSync(path.join(root, name), "utf8") : undefined);
+const get = (name: string) =>
+  fs.existsSync(path.join(root, name)) ? fs.readFileSync(path.join(root, name), "utf8") : undefined;
 beforeEach(() => {
   dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "keel-review-")));
   root = path.join(dir, "project");
@@ -50,7 +52,10 @@ test("undo and redo restore edits, new files, deletions, modes and links", async
   fs.chmodSync(path.join(root, "staged.txt"), 0o755);
   put("ignored", "2");
   const after = await snaps.take();
-  assert.deepEqual((await snaps.changed(before, after)).sort(), ["a.txt", "dir", "dir/b.txt", "link", "new/deep/é file\n.txt", "staged.txt"].sort());
+  assert.deepEqual(
+    (await snaps.changed(before, after)).sort(),
+    ["a.txt", "dir", "dir/b.txt", "link", "new/deep/é file\n.txt", "staged.txt"].sort(),
+  );
   assert.match(await snaps.diff(before, after), /-a\n\+changed/);
   assert.deepEqual((await snaps.restore(before, after)).edited, []);
   assert.equal(get("a.txt"), "a\n");
@@ -113,14 +118,21 @@ test("commit takes Keel's files, leaves yours, and points out shared ones", asyn
   const p = await plan(root, snaps, [change]);
   assert.deepEqual(p, { files: ["[new].txt", "a.txt", "dir/b.txt"], mixed: ["a.txt"], hooks: [] });
   assert.match(await commit(root, p.files, 'Do "it"'), /Do "it"$/);
-  assert.equal(git("show", "--name-status", "--format=", "HEAD"), "A\t[new].txt\nM\ta.txt\nD\tdir/b.txt");
+  assert.equal(
+    git("show", "--name-status", "--format=", "HEAD"),
+    "A\t[new].txt\nM\ta.txt\nD\tdir/b.txt",
+  );
   assert.equal(git("status", "--porcelain"), "M mine.txt\nA  staged.txt");
   assert.deepEqual((await plan(root, snaps, [change])).files, []);
 });
 
 test("a refused commit leaves the index as it was", async () => {
   fs.mkdirSync(path.join(root, ".git", "hooks"), { recursive: true });
-  fs.writeFileSync(path.join(root, ".git", "hooks", "pre-commit"), "#!/bin/sh\necho no way >&2\nexit 1\n", { mode: 0o755 });
+  fs.writeFileSync(
+    path.join(root, ".git", "hooks", "pre-commit"),
+    "#!/bin/sh\necho no way >&2\nexit 1\n",
+    { mode: 0o755 },
+  );
   put("n.txt", "n\n");
   await assert.rejects(commit(root, ["n.txt"], "x"), /no way/);
   assert.equal(git("status", "--porcelain"), "?? n.txt");
@@ -202,7 +214,17 @@ test("tracked files count even when ignored or big, and nested repositories are 
   execFileSync("git", ["init", "-q", path.join(root, "sub")]);
   put("sub/y", "1\n");
   execFileSync("git", ["-C", path.join(root, "sub"), "add", "."]);
-  execFileSync("git", ["-C", path.join(root, "sub"), "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-qm", "x"]);
+  execFileSync("git", [
+    "-C",
+    path.join(root, "sub"),
+    "-c",
+    "user.name=T",
+    "-c",
+    "user.email=t@example.com",
+    "commit",
+    "-qm",
+    "x",
+  ]);
   const before = await snaps.take();
   const nested = await snaps.nested();
   put("ignored", "2\n");
@@ -215,7 +237,16 @@ test("tracked files count even when ignored or big, and nested repositories are 
 
 test("a nested repository never runs its programs, breaks undo or gets committed", async () => {
   const sub = path.join(root, "sub");
-  const inner = (...args: string[]) => execFileSync("git", ["-C", sub, "-c", "user.name=T", "-c", "user.email=t@example.com", ...args]);
+  const inner = (...args: string[]) =>
+    execFileSync("git", [
+      "-C",
+      sub,
+      "-c",
+      "user.name=T",
+      "-c",
+      "user.email=t@example.com",
+      ...args,
+    ]);
   const before = await snaps.take();
   fs.mkdirSync(sub);
   inner("init", "-q");
@@ -241,7 +272,8 @@ test("a nested repository never runs its programs, breaks undo or gets committed
   const from = process.cwd();
   process.chdir(root);
   try {
-    for (const action of ["status", "diff", "staged"]) await new GitTools().run({ action }, false, undefined, () => false);
+    for (const action of ["status", "diff", "staged"])
+      await new GitTools().run({ action }, false, undefined, () => false);
   } finally {
     process.chdir(from);
   }
@@ -258,7 +290,11 @@ test("a hook sees its files, a name with a star is one file, and colours stay ou
   const after = await snaps.take();
   assert.match(await snaps.diff(before, after), /^diff --git/);
   fs.mkdirSync(path.join(root, ".git", "hooks"), { recursive: true });
-  fs.writeFileSync(path.join(root, ".git", "hooks", "pre-commit"), `#!/bin/sh\ngit diff --cached --name-only -- '*.js' > ${path.join(dir, "seen")}\n`, { mode: 0o755 });
+  fs.writeFileSync(
+    path.join(root, ".git", "hooks", "pre-commit"),
+    `#!/bin/sh\ngit diff --cached --name-only -- '*.js' > ${path.join(dir, "seen")}\n`,
+    { mode: 0o755 },
+  );
   await commit(root, ["*.js"], "x");
   assert.match(fs.readFileSync(path.join(dir, "seen"), "utf8"), /\*\.js/);
   assert.equal(git("show", "--name-only", "--format="), "*.js");
@@ -274,9 +310,20 @@ test("commit points out your later edits, skips files ignored by now, and names 
   const after = await snaps.take();
   put("a.txt", "keel\nmy unfinished work\n");
   fs.mkdirSync(path.join(root, ".git", "hooks"), { recursive: true });
-  fs.writeFileSync(path.join(root, ".git", "hooks", "pre-commit"), '#!/bin/sh\n[ -z "$MY_TOKEN" ]\n', { mode: 0o755 });
-  const p = await plan(root, snaps, [{ before, after: middle, request: "" }, { before: middle, after, request: "" }]);
-  assert.deepEqual(p, { files: [".gitignore", "a.txt", "new.ts"], mixed: ["a.txt"], hooks: ["pre-commit"] });
+  fs.writeFileSync(
+    path.join(root, ".git", "hooks", "pre-commit"),
+    '#!/bin/sh\n[ -z "$MY_TOKEN" ]\n',
+    { mode: 0o755 },
+  );
+  const p = await plan(root, snaps, [
+    { before, after: middle, request: "" },
+    { before: middle, after, request: "" },
+  ]);
+  assert.deepEqual(p, {
+    files: [".gitignore", "a.txt", "new.ts"],
+    mixed: ["a.txt"],
+    hooks: ["pre-commit"],
+  });
   await assert.rejects(commit(root, p.files, "x", { ...process.env, MY_TOKEN: "x" }));
   assert.match(git("status", "--porcelain"), /\?\? new\.ts/);
   await commit(root, p.files, "x");
@@ -287,18 +334,21 @@ test("staged changes mark a file as mixed so the developer's index is not silent
   // the working tree to HEAD content, then Keel edits a.txt. plan() must mark it mixed.
   // Before fix: only working-tree changes between messages were checked; staged-only
   // changes (index ≠ HEAD, working tree = HEAD) were invisible to plan().
-  const before = await snaps.take();            // HEAD has a.txt = "a\n"
+  const before = await snaps.take(); // HEAD has a.txt = "a\n"
   // Developer stages their own version
   put("a.txt", "staged-version");
   execFileSync("git", ["-C", root, "add", "a.txt"]);
-  put("a.txt", "a\n");  // restore working tree to HEAD (staged change remains in index)
+  put("a.txt", "a\n"); // restore working tree to HEAD (staged change remains in index)
   // Keel then edits the file
   put("a.txt", "keel-edit");
   const after = await snaps.take();
   const p = await plan(root, snaps, [{ before, after, request: "edit" }]);
   // a.txt must be in files (Keel changed it) and marked mixed (developer has content staged)
   assert.ok(p.files.includes("a.txt"), "a.txt must be in plan files");
-  assert.ok(p.mixed.includes("a.txt"), "a.txt with staged change must be mixed: " + JSON.stringify(p));
+  assert.ok(
+    p.mixed.includes("a.txt"),
+    "a.txt with staged change must be mixed: " + JSON.stringify(p),
+  );
 });
 
 test("a new file at a path HEAD tracks as a directory is marked mixed because the commit would silently delete its contents", async () => {
@@ -307,13 +357,16 @@ test("a new file at a path HEAD tracks as a directory is marked mixed because th
   // dir/b.txt is tracked in HEAD. Developer deletes the directory before Keel's message
   // (but doesn't stage the deletion). Keel then creates a file at the same path.
   fs.rmSync(path.join(root, "dir"), { recursive: true });
-  const before = await snaps.take();         // dir/b.txt not on disk, absent from snapshot
+  const before = await snaps.take(); // dir/b.txt not on disk, absent from snapshot
   put("dir", "keel file replacing directory");
   const after = await snaps.take();
   const p = await plan(root, snaps, [{ before, after, request: "add dir" }]);
   // "dir" must be in files (Keel changed it) but also mixed (committing it would implicitly delete dir/b.txt)
   assert.ok(p.files.includes("dir"), "dir must be in plan files");
-  assert.ok(p.mixed.includes("dir"), "dir must be mixed because it would implicitly delete dir/b.txt: " + JSON.stringify(p));
+  assert.ok(
+    p.mixed.includes("dir"),
+    "dir must be mixed because it would implicitly delete dir/b.txt: " + JSON.stringify(p),
+  );
 });
 
 test("commit aborts when a file has been replaced by a directory since the plan", async () => {
@@ -344,7 +397,11 @@ test("when a hook commits extra files the returned message names them so the dev
   // A hook adds an unlisted file to the commit.
   put("unlisted.txt", "sensitive\n");
   fs.mkdirSync(path.join(root, ".git", "hooks"), { recursive: true });
-  fs.writeFileSync(path.join(root, ".git", "hooks", "pre-commit"), "#!/bin/sh\ngit add -- unlisted.txt\n", { mode: 0o755 });
+  fs.writeFileSync(
+    path.join(root, ".git", "hooks", "pre-commit"),
+    "#!/bin/sh\ngit add -- unlisted.txt\n",
+    { mode: 0o755 },
+  );
   const result = await commit(root, p.files, "test");
   // The summary must name the extra file so the developer is not silently surprised.
   assert.match(result, /unlisted\.txt/);
@@ -367,7 +424,10 @@ test("undo refuses when a developer added content that a git clean filter remove
   put("a.txt", "public content\nPRIVATE secret\n");
   const { edited } = await snaps.restore(before, after);
   // restore must see the developer's edit and refuse, naming a.txt.
-  assert.ok(edited.includes("a.txt"), "a.txt must be in edited because developer added a PRIVATE line: " + JSON.stringify({ edited }));
+  assert.ok(
+    edited.includes("a.txt"),
+    "a.txt must be in edited because developer added a PRIVATE line: " + JSON.stringify({ edited }),
+  );
 });
 
 test("undo never deletes a file whose original content was too big to snapshot", async () => {
@@ -388,7 +448,10 @@ test("undo never deletes a file whose original content was too big to snapshot",
   const after = await snaps.take();
   // Undo: big.bin should be kept (original was never recorded), not deleted.
   const { kept, files } = await snaps.restore(before, after);
-  assert.ok(kept.includes("big.bin") || !files.includes("big.bin"), "big.bin must be kept, not deleted: " + JSON.stringify({ kept, files }));
+  assert.ok(
+    kept.includes("big.bin") || !files.includes("big.bin"),
+    "big.bin must be kept, not deleted: " + JSON.stringify({ kept, files }),
+  );
   assert.ok(fs.existsSync(path.join(root, "big.bin")), "big.bin must still be on disk after undo");
 });
 
@@ -413,7 +476,11 @@ test("redo succeeds after undo keeps an ignored file in place", async () => {
   assert.equal(fs.readFileSync(path.join(root, ".gitignore"), "utf8"), ignoreContent);
   // Redo: should succeed — developer hasn't touched anything.
   const redoResult = await snaps.restore(after, before);
-  assert.deepEqual(redoResult.edited, [], "redo must see no developer edits, got: " + JSON.stringify(redoResult.edited));
+  assert.deepEqual(
+    redoResult.edited,
+    [],
+    "redo must see no developer edits, got: " + JSON.stringify(redoResult.edited),
+  );
 });
 
 test("redo refuses when a developer replaces a kept-ignored file with a symlink of matching content", async () => {
@@ -427,9 +494,9 @@ test("redo refuses when a developer replaces a kept-ignored file with a symlink 
   git("add", ".gitignore");
   git("commit", "-m", "add-gitignore-x");
 
-  const stateIgnored = await snaps.take();         // x is ignored, .gitignore has "x"
-  put(".gitignore", "ignored\n");                  // Keel removes x from ignore list
-  const stateTracked = await snaps.take();         // x is now tracked
+  const stateIgnored = await snaps.take(); // x is ignored, .gitignore has "x"
+  put(".gitignore", "ignored\n"); // Keel removes x from ignore list
+  const stateTracked = await snaps.take(); // x is now tracked
 
   // Undo: restore .gitignore with x rule; undo keeps x on disk.
   const { kept } = await snaps.restore(stateIgnored, stateTracked);
@@ -445,8 +512,14 @@ test("redo refuses when a developer replaces a kept-ignored file with a symlink 
   // redo succeeds and replaces the symlink with a regular file (losing the developer's symlink).
   // After fix: symlink at x is treated as a developer change.
   const { edited } = await snaps.restore(stateTracked, stateIgnored);
-  assert.ok(edited.includes("x"), "symlink must be treated as developer change: " + JSON.stringify({ edited }));
-  assert.ok(fs.lstatSync(path.join(root, "x")).isSymbolicLink(), "x must remain a symlink after refused redo");
+  assert.ok(
+    edited.includes("x"),
+    "symlink must be treated as developer change: " + JSON.stringify({ edited }),
+  );
+  assert.ok(
+    fs.lstatSync(path.join(root, "x")).isSymbolicLink(),
+    "x must remain a symlink after refused redo",
+  );
 });
 
 test("hook-triggered merge commit does not break the extra-files report", async () => {
@@ -468,12 +541,12 @@ test("hook-triggered merge commit does not break the extra-files report", async 
   fs.writeFileSync(
     path.join(root, ".git", "hooks", "pre-commit"),
     `#!/bin/sh\ngit add -- unlisted.txt\n`,
-    { mode: 0o755 }
+    { mode: 0o755 },
   );
   fs.writeFileSync(
     path.join(root, ".git", "hooks", "post-commit"),
     `#!/bin/sh\nPREV=$(git rev-parse HEAD^)\nORPHAN=$(git commit-tree HEAD^{tree} -m "orphan")\nMERGE=$(git commit-tree HEAD^{tree} -p "$PREV" -p "$ORPHAN" -m "$(git log -1 --format=%s)")\ngit reset --soft "$MERGE"\n`,
-    { mode: 0o755 }
+    { mode: 0o755 },
   );
 
   // Before fix: throws "fatal: ambiguous argument '<sha1> <sha2>'" after a successful commit.
