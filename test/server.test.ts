@@ -316,6 +316,71 @@ test("POST /api/sessions/:id/send sends a message and model replies", async () =
   assert.ok(turnEnd, "no turn_end event");
 });
 
+test("SSE emits tool message event after tool call completes", async () => {
+  // The scripted model returns a bash tool call, then a text reply after the result.
+  // The SSE stream must emit: assistant (tool_call), tool (tool_result), assistant (text).
+  // This shape was previously unverified — the scripted tests only checked text replies.
+  script.push({
+    tool_calls: [
+      {
+        id: "call-1",
+        type: "function",
+        function: { name: "bash", arguments: JSON.stringify({ command: "echo hello" }) },
+      },
+    ],
+  });
+  script.push({ content: "Done." });
+
+  const { id } = await post("/api/sessions", {}).then((r) => r.json());
+  const ctrl = new AbortController();
+  const received: unknown[] = [];
+  const fetchDone = (async () => {
+    const res = await fetch(sseUrl(id), { signal: ctrl.signal, headers: { host } });
+    const reader = res.body!.getReader();
+    let buf = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += new TextDecoder().decode(value);
+      const parts = buf.split("\n\n");
+      for (let i = 0; i < parts.length - 1; i++) {
+        const line = parts[i].trim();
+        if (line.startsWith("data:")) received.push(JSON.parse(line.slice(5).trim()));
+      }
+      buf = parts.at(-1)!;
+      if (received.some((e) => (e as { type: string }).type === "turn_end")) break;
+    }
+    ctrl.abort();
+  })();
+
+  await new Promise((r) => setTimeout(r, 100));
+  await post(`/api/sessions/${id}/send`, { text: "run echo" });
+  await fetchDone;
+
+  const msgs = received.filter((e) => (e as { type: string }).type === "message");
+  const asstWithCall = msgs.find(
+    (e) =>
+      (e as { role: string; parts?: { type: string }[] }).role === "assistant" &&
+      (e as { parts?: { type: string }[] }).parts?.some((p) => p.type === "tool_call"),
+  );
+  assert.ok(asstWithCall, "no assistant message with tool_call");
+
+  const toolMsg = msgs.find(
+    (e) =>
+      (e as { role: string }).role === "tool" &&
+      (e as { parts?: { type: string }[] }).parts?.some((p) => p.type === "tool_result"),
+  );
+  assert.ok(toolMsg, "no tool message with tool_result — tool status would stay 'running…'");
+
+  const toolCallId = (asstWithCall as { parts: { type: string; id?: string }[] }).parts.find(
+    (p) => p.type === "tool_call",
+  )?.id;
+  const resultPart = (toolMsg as { parts: { type: string; callId?: string }[] }).parts.find(
+    (p) => p.type === "tool_result",
+  );
+  assert.equal(resultPart?.callId, toolCallId, "tool_result callId does not match tool_call id");
+});
+
 test("POST send on unknown session returns 404", async () => {
   const r = await post("/api/sessions/no-such-id-ever/send", { text: "hi" });
   assert.equal(r.status, 404);

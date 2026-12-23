@@ -221,6 +221,7 @@ export async function nativeLoop(
         return { type: "tool_result", callId: c.id, ...result, output };
       });
       messages.push({ role: "tool", parts });
+      run.options.onMessage?.({ role: "tool", parts });
       try {
         run.observe(calls, parts, messages);
       } finally {

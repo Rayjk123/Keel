@@ -113,7 +113,6 @@ a{color:var(--accent);text-decoration:none}
   border:1px solid var(--border);
   border-radius:var(--r);
   padding:10px 14px;
-  white-space:pre-wrap;
   word-break:break-word;
   line-height:1.65;
 }
@@ -152,6 +151,20 @@ a{color:var(--accent);text-decoration:none}
 .tool-body{padding:8px 10px;overflow:auto;max-height:300px}
 .tool-body pre{font-size:12px;font-family:'SF Mono','Fira Mono',monospace;white-space:pre-wrap;word-break:break-word;color:#b0c4d8}
 .tool-body.hidden{display:none}
+
+/* Markdown in assistant bubbles */
+.bubble p{margin:.5em 0}
+.bubble p:first-child{margin-top:0}
+.bubble p:last-child{margin-bottom:0}
+.bubble ul{margin:.4em 0;padding-left:1.4em}
+.bubble li{margin:.15em 0}
+.bubble strong{font-weight:600}
+.bubble code{background:#1a1f2a;border:1px solid #2a3040;border-radius:3px;padding:1px 5px;font-family:'SF Mono','Fira Mono',monospace;font-size:.88em;color:#b0c4d8}
+.bubble a{color:var(--accent)}
+.code-block{position:relative;background:#0d1117;border:1px solid #2a3040;border-radius:var(--r);margin:.6em 0;overflow:auto;max-height:400px}
+.code-block pre{padding:10px 12px;font-size:12px;font-family:'SF Mono','Fira Mono',monospace;white-space:pre;color:#b0c4d8}
+.copy-btn{position:absolute;top:6px;right:6px;padding:2px 8px;font-size:11px;background:#1e2a38;border:1px solid #2a3a52;color:var(--muted);border-radius:4px;cursor:pointer;opacity:.7}
+.copy-btn:hover{opacity:1}
 
 /* Diff */
 .diff-block{
@@ -541,7 +554,18 @@ let historyAll = [];
 let historyOffset = 0; // how many from the start have been prepended
 
 function renderHistory(messages) {
-  historyAll = messages.filter(m => m.role === "user" || m.role === "assistant");
+  // Merge tool messages into the preceding assistant message so tool call
+  // statuses show correctly without a live SSE stream.
+  const merged = [];
+  for (const m of messages) {
+    if (m.role === "tool" && merged.length && merged[merged.length-1].role === "assistant") {
+      const prev = merged[merged.length-1];
+      merged[merged.length-1] = { ...prev, parts: [...prev.parts, ...m.parts] };
+    } else if (m.role === "user" || m.role === "assistant") {
+      merged.push(m);
+    }
+  }
+  historyAll = merged;
   historyOffset = 0;
   const el = $("messages");
   el.innerHTML = "";
@@ -596,7 +620,11 @@ function buildMessageEl(m) {
     if (part.type === "text" && part.text) {
       const b = document.createElement("div");
       b.className = "bubble";
-      b.textContent = part.text;
+      if (m.role === "assistant") {
+        b.innerHTML = renderMarkdown(part.text);
+      } else {
+        b.textContent = part.text;
+      }
       div.appendChild(b);
     } else if (part.type === "tool_call") {
       div.appendChild(renderToolCall(part, null));
@@ -715,12 +743,28 @@ function handleEvent(ev) {
       if (ev.role === "user" || ev.role === "assistant") {
         appendMessage(ev);
         scrollToBottom();
+      } else if (ev.role === "tool") {
+        // Tool results arrive separately; update matching tool call status blocks.
+        for (const part of (ev.parts ?? [])) {
+          if (part.type === "tool_result") {
+            const block = document.querySelector(`[data-call-id="${CSS.escape(part.callId)}"]`);
+            if (block) updateToolResult(block, part);
+          }
+        }
+        scrollToBottom();
       }
       if (ev.role === "user") {
         $("toolbar-title").textContent = ev.parts?.find(p => p.type === "text")?.text?.slice(0, 60) || "Session";
       }
       break;
     case "turn_end":
+      // Mark any tool calls still showing "running…" as stopped/error.
+      for (const statusEl of document.querySelectorAll(".tool-status")) {
+        if (statusEl.textContent === "running\u2026") {
+          statusEl.textContent = ev.termination === "cancelled" ? "stopped" : "error";
+          statusEl.className = "tool-status error";
+        }
+      }
       setBusy(false);
       if (ev.termination === "cancelled") {
         appendNote("Stopped.");
@@ -947,6 +991,71 @@ function esc(s) {
 }
 function escHtml(s) {
   return s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+}
+
+// ── Safe Markdown renderer (no external deps, no live HTML from model output) ─
+// Security: all literal text goes through esc(); only fixed tags we produce are
+// inserted as HTML. Links are allowed only with http/https schemes.
+function inlineMd(raw) {
+  // Extract inline code spans before escaping (`` ` `` is a placeholder char).
+  const codes = [];
+  raw = raw.replace(/`([^`\n]+)`/g, (_, c) => { codes.push(esc(c)); return "\x02C" + (codes.length-1) + "\x02"; });
+  // Escape everything else.
+  let s = esc(raw);
+  // Bold (**text** or __text__)
+  s = s.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
+  s = s.replace(/__([^_\n]+)__/g, "<strong>$1</strong>");
+  // Safe links: [label](https?://...)
+  s = s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s"<>]+)\)/g, (_, lbl, url) =>
+    `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${lbl}</a>`);
+  // Restore inline code
+  s = s.replace(/\x02C(\d+)\x02/g, (_, i) => `<code>${codes[i]}</code>`);
+  return s;
+}
+
+function renderMarkdown(raw) {
+  // 1. Extract fenced code blocks first (they may span multiple lines).
+  const blocks = [];
+  raw = raw.replace(/```([^\n]*)\n([\s\S]*?)```/g, (_, lang, code) => {
+    blocks.push({ lang: lang.trim(), code });
+    return "\x02B" + (blocks.length-1) + "\x02";
+  });
+
+  const lines = raw.split("\n");
+  const out = [];
+  let inList = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    // Code block placeholder (always on its own line after the split).
+    const bm = line.match(/^\x02B(\d+)\x02$/);
+    if (bm) {
+      if (inList) { out.push("</ul>"); inList = false; }
+      const { code } = blocks[+bm[1]];
+      const safe = esc(code.replace(/\n$/, ""));
+      out.push(
+        `<div class="code-block"><button type="button" class="copy-btn" data-code="${esc(code)}" onclick="this.textContent='Copied!';navigator.clipboard.writeText(this.dataset.code).then(()=>setTimeout(()=>this.textContent='Copy',1500))">Copy</button><pre>${safe}</pre></div>`
+      );
+      continue;
+    }
+    // List item (- or *)
+    if (/^[ \t]*[-*] /.test(line)) {
+      if (!inList) { out.push("<ul>"); inList = true; }
+      out.push("<li>" + inlineMd(line.replace(/^[ \t]*[-*] /, "")) + "</li>");
+      continue;
+    }
+    // End of list on blank or non-list line
+    if (inList) { out.push("</ul>"); inList = false; }
+    if (line.trim() === "") {
+      out.push("<br>");
+      continue;
+    }
+    out.push("<p>" + inlineMd(line) + "</p>");
+  }
+  if (inList) out.push("</ul>");
+
+  // Collapse consecutive <br> into one, strip leading/trailing <br>
+  return out.join("").replace(/(<br>)+/g, "<br>").replace(/^<br>|<br>$/g, "");
 }
 
 // ── Boot ──────────────────────────────────────────────────────────────────────
