@@ -43,7 +43,10 @@ export const trace = (usage: Usage) => active.get(usage);
 // Full mode is a debugging aid. Keep it opt-in even with best-effort filtering.
 export function redact(s: string) {
   return s
-    .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*PRIVATE KEY-----|$)/gi, "[redacted]")
+    .replace(
+      /-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*PRIVATE KEY-----|$)/gi,
+      "[redacted]",
+    )
     .replace(/\b(?:bearer|basic)\s+[^\s"']+/gi, "[redacted]")
     .replace(
       /(["']?(?<![\w-])[\w-]*(?:password|token|secret|api[_-]?key|authorization|cookie)["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi,
@@ -144,7 +147,9 @@ export class Recorder {
     execute: () => Promise<Part>,
     isSubmission: (error: unknown) => boolean = () => false,
   ) {
-    const tool = ["bash", "read", "edit", "write", "patch", "keel", ...codingNames].includes(call.name)
+    const tool = ["bash", "read", "edit", "write", "patch", "keel", ...codingNames].includes(
+      call.name,
+    )
       ? call.name
       : "unknown";
     const args = JSON.stringify(call.args) ?? "";
@@ -162,7 +167,8 @@ export class Recorder {
       const result = await execute();
       if (result.type === "tool_result") {
         const output = result.output;
-        const exit = tool === "bash" ? /(?:^exit=|\[exit code: )(-?\d+)/.exec(output)?.[1] : undefined;
+        const exit =
+          tool === "bash" ? /(?:^exit=|\[exit code: )(-?\d+)/.exec(output)?.[1] : undefined;
         this.end(span, {
           tool,
           error: !!result.isError,
@@ -224,7 +230,13 @@ async function sourceHash() {
   return hash.digest("hex");
 }
 
-export async function begin(usage: Usage, task: string, model: string, features: Features, maxSteps: number) {
+export async function begin(
+  usage: Usage,
+  task: string,
+  model: string,
+  features: Features,
+  maxSteps: number,
+) {
   const mode = process.env.TRACE;
   if (mode !== "metrics" && mode !== "full") return;
   try {
@@ -287,7 +299,10 @@ export async function begin(usage: Usage, task: string, model: string, features:
     };
     recorder.event("run.started", manifest);
     const json = (name: string, data: unknown) =>
-      writeFile(join(directory, name + ".json"), JSON.stringify(data) + "\n", { mode: 0o600, flag: "wx" });
+      writeFile(join(directory, name + ".json"), JSON.stringify(data) + "\n", {
+        mode: 0o600,
+        flag: "wx",
+      });
     try {
       await json("manifest", manifest);
     } catch {
@@ -307,14 +322,16 @@ export async function begin(usage: Usage, task: string, model: string, features:
         tools: run?.tools,
       };
       if (["passed", "failed"].includes(result.verification))
-        await json("verification", { run_id: recorder.run, result: result.verification }).catch(() =>
-          console.error("trace: verification unavailable"),
+        await json("verification", { run_id: recorder.run, result: result.verification }).catch(
+          () => console.error("trace: verification unavailable"),
         );
       recorder.end(recorder.root, result);
       active.delete(usage);
       const recording = await recorder.close();
       if (!recording.complete) console.error("trace: incomplete recording");
-      await json("summary", { ...result, recording }).catch(() => console.error("trace: summary unavailable"));
+      await json("summary", { ...result, recording }).catch(() =>
+        console.error("trace: summary unavailable"),
+      );
     };
   } catch {
     console.error("trace: could not start recording");

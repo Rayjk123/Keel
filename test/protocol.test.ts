@@ -9,10 +9,16 @@ test("an adapter is explicitly selected, never inferred from a model or arbitrar
     assert.equal(profile({ model }).recovery, undefined);
     assert.throws(() => profile({ model, recovery: policy }), /explicit protocol/);
     for (const protocol of ["toString", "__proto__", "./function-tags.ts", null, "", {}])
-      assert.throws(() => profile({ model, recovery: { ...policy, protocol } }), /explicit protocol/);
+      assert.throws(
+        () => profile({ model, recovery: { ...policy, protocol } }),
+        /explicit protocol/,
+      );
     const recovery = { ...policy, protocol: "function-tags" };
     assert.deepEqual(profile({ model, recovery }).recovery, recovery);
-    assert.throws(() => profile({ recovery: { ...recovery, trigger: "stall" } }), /protocol requires/);
+    assert.throws(
+      () => profile({ recovery: { ...recovery, trigger: "stall" } }),
+      /protocol requires/,
+    );
   }
 });
 

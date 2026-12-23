@@ -30,7 +30,10 @@ export function withChecks(profile: Profile, checks: Files, mode: CheckMode): Pr
   const [program, file] = checkCommand({ hidden: checks })!;
   return {
     ...profile,
-    features: { ...profile.features, verification_graph: { control: mode === "observe" ? "observe" : "harness" } },
+    features: {
+      ...profile.features,
+      verification_graph: { control: mode === "observe" ? "observe" : "harness" },
+    },
     verificationGraph: {
       version: 1,
       entry: "tests",
@@ -44,11 +47,14 @@ export function withChecks(profile: Profile, checks: Files, mode: CheckMode): Pr
           seconds: 30,
           on: { pass: "done", fail: mode === "repair" ? "repair" : "failed" },
         },
-        ...(mode === "repair" ? { repair: { type: "repair" as const, on: { changed: "tests" } } } : { failed: { type: "failure" as const } }),
+        ...(mode === "repair"
+          ? { repair: { type: "repair" as const, on: { changed: "tests" } } }
+          : { failed: { type: "failure" as const } }),
         done: { type: "success" },
       },
     },
   };
 }
 
-export const withoutChecks = (tasks: Task[]) => tasks.filter((t) => !Object.keys(t.checks).length).map((t) => t.id);
+export const withoutChecks = (tasks: Task[]) =>
+  tasks.filter((t) => !Object.keys(t.checks).length).map((t) => t.id);

@@ -89,7 +89,8 @@ const protocol = {
   completionPolicy: "preserve_format" as const,
 };
 writeFileSync(join(out, "protocol.json"), JSON.stringify(protocol, null, 2) + "\n");
-for (const k of ["API_KEY", "EFFORT", "USAGE_FILE", "TRACEPARENT", "KEEL_REVISION"]) delete process.env[k];
+for (const k of ["API_KEY", "EFFORT", "USAGE_FILE", "TRACEPARENT", "KEEL_REVISION"])
+  delete process.env[k];
 Object.assign(process.env, {
   MODEL: model,
   TRACE: "metrics",
@@ -146,12 +147,15 @@ for (const [i, [id, prompt, expected]] of tasks.entries()) {
             cp.status !== 0 ||
             !result ||
             (!directEdit &&
-              events.some((e) => e.item && e.item.type !== "agent_message" && e.item.type !== "reasoning"))
+              events.some(
+                (e) => e.item && e.item.type !== "agent_message" && e.item.type !== "reasoning",
+              ))
           )
             throw new Halt("reference_error");
           if (directEdit)
             for (const e of events)
-              if (e.type === "item.completed" && e.item.type !== "agent_message") calls.push(e.item.type);
+              if (e.type === "item.completed" && e.item.type !== "agent_message")
+                calls.push(e.item.type);
           usage.push(
             events
               .slice()
@@ -209,7 +213,8 @@ for (const [i, [id, prompt, expected]] of tasks.entries()) {
         readdirSync(fixture).length === 1 &&
         lstatSync(path).isFile() &&
         readFileSync(path, "utf8") === corrected;
-      const passed = (!editing || validEdit) && termination === "model_finished" && answer === expected;
+      const passed =
+        (!editing || validEdit) && termination === "model_finished" && answer === expected;
       appendFileSync(
         join(out, "results.jsonl"),
         JSON.stringify({

@@ -53,7 +53,9 @@ function validate(s: Snapshot) {
       !t.failed.every((x) => typeof x === "string" && x.length) ||
       typeof t.termination !== "string" ||
       !t.termination ||
-      metrics.some((m) => !Number.isFinite(t[m]) || t[m] < 0 || (m !== "ms" && !Number.isSafeInteger(t[m])))
+      metrics.some(
+        (m) => !Number.isFinite(t[m]) || t[m] < 0 || (m !== "ms" && !Number.isSafeInteger(t[m])),
+      )
     )
       throw Error("Invalid trial " + name);
     if (t.failed.includes("runner error") || t.failed.includes("incomplete trace"))
@@ -136,7 +138,9 @@ export function freeze(dir: string, path: string) {
     ([name, t]) => "    " + JSON.stringify(name) + ": " + JSON.stringify(t),
   );
   const header = JSON.stringify(metadata, null, 2).slice(0, -2);
-  writeFileSync(path, header + ',\n  "trials": {\n' + entries.join(",\n") + "\n  }\n}\n", { flag: "wx" });
+  writeFileSync(path, header + ',\n  "trials": {\n' + entries.join(",\n") + "\n  }\n}\n", {
+    flag: "wx",
+  });
 }
 function total(s: Snapshot, m: Metric) {
   return Object.values(s.trials).reduce((sum, t) => sum + t[m], 0);
@@ -222,7 +226,11 @@ export function markdown(diff: ReturnType<typeof compare>) {
   const lines = [
     "# Keel regression comparison · " + diff.model,
     "",
-    "Baseline `" + diff.baseline.slice(0, 12) + "` → candidate `" + diff.candidate.slice(0, 12) + "`",
+    "Baseline `" +
+      diff.baseline.slice(0, 12) +
+      "` → candidate `" +
+      diff.candidate.slice(0, 12) +
+      "`",
     "",
     diff.matched +
       " matched trials · " +
@@ -248,9 +256,13 @@ export function markdown(diff: ReturnType<typeof compare>) {
   for (const t of diff.totals)
     lines.push(
       "| " +
-        [t.metric, t.before, t.after, signed(t.delta), t.percent === null ? "—" : signed(t.percent) + "%"].join(
-          " | ",
-        ) +
+        [
+          t.metric,
+          t.before,
+          t.after,
+          signed(t.delta),
+          t.percent === null ? "—" : signed(t.percent) + "%",
+        ].join(" | ") +
         " |",
     );
   lines.push(
@@ -264,7 +276,9 @@ export function markdown(diff: ReturnType<typeof compare>) {
     const scores = t.beforePassed + "/" + t.matched + " → " + t.afterPassed + "/" + t.matched;
     lines.push(
       "| " +
-        [t.task, scores, ...metrics.map((m) => (m in t.delta ? signed(t.delta[m]) : "—"))].join(" | ") +
+        [t.task, scores, ...metrics.map((m) => (m in t.delta ? signed(t.delta[m]) : "—"))].join(
+          " | ",
+        ) +
         " |",
     );
   }
@@ -273,7 +287,11 @@ export function markdown(diff: ReturnType<typeof compare>) {
     const changes = Object.entries(p.delta)
       .filter(([m, d]) => m !== "ms" && d)
       .map(([m, d]) => m + " " + signed(d));
-    if (p.outcome === "still passing" && !changes.length && p.before.termination === p.after.termination)
+    if (
+      p.outcome === "still passing" &&
+      !changes.length &&
+      p.before.termination === p.after.termination
+    )
       continue;
     const details = (t: Trial) => [t.termination, ...t.failed].join(", ");
     lines.push(
@@ -300,7 +318,9 @@ export function compareRun(baseline: string, dir: string) {
 export function publish(diff: ReturnType<typeof compare>, dir?: string) {
   const md = markdown(diff);
   if (dir) {
-    writeFileSync(join(dir, "comparison.json"), JSON.stringify(diff, null, 2) + "\n", { flag: "wx" });
+    writeFileSync(join(dir, "comparison.json"), JSON.stringify(diff, null, 2) + "\n", {
+      flag: "wx",
+    });
     writeFileSync(join(dir, "comparison.md"), md, { flag: "wx" });
   }
   console.log(md);

@@ -21,7 +21,10 @@ export function rejectedCall(body: string): string | undefined {
   if (typeof said !== "string" || !/^\s*error parsing tool call\b/i.test(said)) return;
   const at = said.lastIndexOf("err=");
   if (at < 0) return "it could not be parsed";
-  const reason = said.slice(at + 4).trim().slice(0, 200);
+  const reason = said
+    .slice(at + 4)
+    .trim()
+    .slice(0, 200);
   const raw = /raw='([\s\S]*)'/.exec(said.slice(0, at))?.[1];
   return raw ? `${reason}. It began with ${raw.slice(0, 40).replaceAll("err=", "err =")}` : reason;
 }

@@ -27,7 +27,16 @@ import {
   type ReviewUsage,
   type State,
 } from "./verification-graph.ts";
-import { changedFiles, discard, isSecretFile, originOf, revisionOf, snapshot, type Origin, type Snapshot } from "./workspace.ts";
+import {
+  changedFiles,
+  discard,
+  isSecretFile,
+  originOf,
+  revisionOf,
+  snapshot,
+  type Origin,
+  type Snapshot,
+} from "./workspace.ts";
 
 export type Summary = {
   hash: string;
@@ -62,12 +71,25 @@ const REVIEWER = path.join(import.meta.dirname, "../scripts/review.ts");
 const TIMED_OUT = 124; // How the reviewer says that it ran out of time.
 
 // What a finished check says: its exit code, and its JSON when it was asked for that.
-export function judge(node: CommandNode, r: Output, ms: number): { outcome: string; output: string; state?: Result["state"] } {
-  const said = (outcome: string, output: string, state?: Result["state"]) => ({ outcome, output, state });
-  const text = node.review ? r.stderr.trim().slice(-1500) : [r.stdout, r.stderr].filter(Boolean).join("\n");
-  if (r.error?.code === "ETIMEDOUT" || (node.review && r.status === TIMED_OUT)) return said("timeout", text + "\n[stopped after " + ms + " ms]");
-  if (r.error || r.signal) return said("error", (r.error?.message ?? "stopped by " + r.signal) + "\n" + text);
-  const mapped = node.exits && Object.hasOwn(node.exits, r.status!) ? node.exits[r.status!] : undefined;
+export function judge(
+  node: CommandNode,
+  r: Output,
+  ms: number,
+): { outcome: string; output: string; state?: Result["state"] } {
+  const said = (outcome: string, output: string, state?: Result["state"]) => ({
+    outcome,
+    output,
+    state,
+  });
+  const text = node.review
+    ? r.stderr.trim().slice(-1500)
+    : [r.stdout, r.stderr].filter(Boolean).join("\n");
+  if (r.error?.code === "ETIMEDOUT" || (node.review && r.status === TIMED_OUT))
+    return said("timeout", text + "\n[stopped after " + ms + " ms]");
+  if (r.error || r.signal)
+    return said("error", (r.error?.message ?? "stopped by " + r.signal) + "\n" + text);
+  const mapped =
+    node.exits && Object.hasOwn(node.exits, r.status!) ? node.exits[r.status!] : undefined;
   // Shells use 126 and 127 for a program that could not run, which says nothing about the code.
   if (!mapped && (r.status === 126 || r.status === 127)) return said("error", text);
   const outcome = mapped ?? (r.status === 0 ? "pass" : "fail");
@@ -79,9 +101,12 @@ export function judge(node: CommandNode, r: Output, ms: number): { outcome: stri
     const extra = Object.keys(v).find((k) => !["outcome", "state", "feedback"].includes(k));
     if (extra) throw Error("unknown field " + extra);
     const claimed = v.outcome ?? outcome;
-    if (!outcomes(node).includes(claimed)) throw Error("undeclared outcome " + JSON.stringify(claimed));
-    if (claimed === "pass" && outcome !== "pass") throw Error("said pass but exited with " + r.status);
-    if (v.feedback !== undefined && typeof v.feedback !== "string") throw Error("feedback must be text");
+    if (!outcomes(node).includes(claimed))
+      throw Error("undeclared outcome " + JSON.stringify(claimed));
+    if (claimed === "pass" && outcome !== "pass")
+      throw Error("said pass but exited with " + r.status);
+    if (v.feedback !== undefined && typeof v.feedback !== "string")
+      throw Error("feedback must be text");
     const state = v.state ?? {};
     if (
       typeof state !== "object" ||
@@ -171,10 +196,15 @@ export class Verifier {
     try {
       this.baseline = await this.files();
       if (Object.values(this.graph.nodes).some((n) => n.type === "command" && n.review))
-        this.origin = await originOf(this.baseline.keys(), isSecretFile, this.run.signal).catch((e: Error) => {
-          this.run.check();
-          throw new Halt("verification_error", "could not read the files a reviewer compares with: " + e.message);
-        });
+        this.origin = await originOf(this.baseline.keys(), isSecretFile, this.run.signal).catch(
+          (e: Error) => {
+            this.run.check();
+            throw new Halt(
+              "verification_error",
+              "could not read the files a reviewer compares with: " + e.message,
+            );
+          },
+        );
       const talk = this.run.options.conversation;
       if (talk) {
         this.opened = revisionOf(this.baseline);
@@ -182,13 +212,26 @@ export class Verifier {
         if (talk.unverified?.hash === this.hash) {
           this.baseline = talk.unverified.files;
           this.origin = talk.unverified.origin;
-          talk.unverified = { ...talk.unverified, asked: [...(talk.unverified.asked ?? []), this.run.task] };
-        }
-        else talk.unverified = { hash: this.hash, files: this.baseline, origin: this.origin, asked: [this.run.task] };
+          talk.unverified = {
+            ...talk.unverified,
+            asked: [...(talk.unverified.asked ?? []), this.run.task],
+          };
+        } else
+          talk.unverified = {
+            hash: this.hash,
+            files: this.baseline,
+            origin: this.origin,
+            asked: [this.run.task],
+          };
       }
     } catch (e) {
       // Nothing is enforced in these modes, so a folder Keel cannot read must not end the run.
-      if (!(e instanceof Halt) || e.reason !== "verification_error" || !["observe", "model"].includes(this.control)) throw e;
+      if (
+        !(e instanceof Halt) ||
+        e.reason !== "verification_error" ||
+        !["observe", "model"].includes(this.control)
+      )
+        throw e;
       this.broken = e.message;
     }
     this.started = true;
@@ -203,14 +246,19 @@ export class Verifier {
       try {
         folder = realpathSync(folder);
       } catch {}
-      return path.relative(here, path.join(folder, path.basename(f))).split(path.sep).join("/");
+      return path
+        .relative(here, path.join(folder, path.basename(f)))
+        .split(path.sep)
+        .join("/");
     };
     // Keel writes these while it runs. They are not the project's files.
     const current = relative(trace(this.run.usage)?.directory);
     if (current && !this.traces.includes(current)) this.traces.push(current);
     const own = [record, checkpoint, resume, process.env.USAGE_FILE].map(relative).filter(Boolean);
     const skip = (f: string) =>
-      own.some((o) => f === o || (f.startsWith(o + ".") && /^[0-9a-f-]{36}$/.test(f.slice(o!.length + 1)))) ||
+      own.some(
+        (o) => f === o || (f.startsWith(o + ".") && /^[0-9a-f-]{36}$/.test(f.slice(o!.length + 1))),
+      ) ||
       this.traces.some((t) => f.startsWith(t + "/")) ||
       this.graph.ignore.some((g) => glob(f, g));
     try {
@@ -218,14 +266,22 @@ export class Verifier {
       return await snapshot(skip, this.known, this.run.signal);
     } catch (e) {
       this.run.check();
-      throw new Halt("verification_error", "could not read the workspace files: " + (e as Error).message);
+      throw new Halt(
+        "verification_error",
+        "could not read the workspace files: " + (e as Error).message,
+      );
     }
   }
   private look(files: Snapshot): Look {
     return { revision: revisionOf(files), changed: changedFiles(this.baseline, files) };
   }
 
-  private async execute(name: string, node: CommandNode, s: State, answer: string): Promise<Result> {
+  private async execute(
+    name: string,
+    node: CommandNode,
+    s: State,
+    answer: string,
+  ): Promise<Result> {
     const files = await this.files();
     const before = this.look(files);
     const left = this.graph.limits.seconds * 1000 - s.ms;
@@ -239,10 +295,19 @@ export class Verifier {
       } catch {
         why = "there is no folder " + node.cwd;
       }
-      if (!(folder + path.sep).startsWith(here + path.sep)) why = node.cwd + " leads outside the workspace";
+      if (!(folder + path.sep).startsWith(here + path.sep))
+        why = node.cwd + " leads outside the workspace";
       if (why) {
         const { revision, changed } = before;
-        return { outcome: "error", revision, after: revision, changed, exit: null, ms: 0, output: node.private ? "" : why };
+        return {
+          outcome: "error",
+          revision,
+          after: revision,
+          changed,
+          exit: null,
+          ms: 0,
+          output: node.private ? "" : why,
+        };
       }
     }
     const start = performance.now();
@@ -261,11 +326,25 @@ export class Verifier {
     const argv = node.argv ?? [];
     const guard = this.run.options.guard;
     // A reviewer is Keel's own program. It puts limits on what its model runs, and needs the network to reach that model.
-    const refused = node.review ? undefined : await guard?.checks([...Object.entries(node.env ?? {}).map(([k, v]) => k + "=" + v), ...argv], this.run.signal);
+    const refused = node.review
+      ? undefined
+      : await guard?.checks(
+          [...Object.entries(node.env ?? {}).map(([k, v]) => k + "=" + v), ...argv],
+          this.run.signal,
+        );
     if (refused)
-      return { outcome: "error", revision: before.revision, after: before.revision, changed: before.changed, exit: null, ms: 0, output: node.private ? "" : refused };
+      return {
+        outcome: "error",
+        revision: before.revision,
+        after: before.revision,
+        changed: before.changed,
+        exit: null,
+        ms: 0,
+        output: node.private ? "" : refused,
+      };
     let r: Output;
-    if (node.review) [r, usage] = await this.review(node.review, limit, JSON.stringify(input) + "\n");
+    if (node.review)
+      [r, usage] = await this.review(node.review, limit, JSON.stringify(input) + "\n");
     else {
       const run = guard?.launch(argv);
       r = await command(run?.argv ?? argv, limit, this.run.signal, JSON.stringify(input) + "\n", {
@@ -296,17 +375,34 @@ export class Verifier {
   private asks() {
     const asked = this.run.options.conversation?.unverified?.asked ?? [];
     if (asked.length < 2) return this.run.task;
-    return "These requests came one after another, and the change below is for all of them:\n\n" + asked.slice(-20).map((t, i) => `${i + 1}. ${t}`).join("\n\n");
+    return (
+      "These requests came one after another, and the change below is for all of them:\n\n" +
+      asked
+        .slice(-20)
+        .map((t, i) => `${i + 1}. ${t}`)
+        .join("\n\n")
+    );
   }
   // The reviewer's temporary files go in a folder that is removed even if it had to be stopped.
-  private async review(review: Review, limit: number, input: string): Promise<[Output, ReviewUsage | undefined]> {
+  private async review(
+    review: Review,
+    limit: number,
+    input: string,
+  ): Promise<[Output, ReviewUsage | undefined]> {
     const folder = mkdtempSync(path.join(tmpdir(), "keel-reviewer-"));
     const report = path.join(folder, "usage.json");
-    const env: NodeJS.ProcessEnv = { ...process.env, KEEL_REVIEW_FOLDER: folder, KEEL_REVIEW_USAGE: report };
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      KEEL_REVIEW_FOLDER: folder,
+      KEEL_REVIEW_USAGE: report,
+    };
     const { connection = "openai", baseUrl } = review;
     const key = review.apiKeyEnv && process.env[review.apiKeyEnv];
     // Never send the key for one service to another.
-    if (connection !== (this.run.options.connection ?? "openai") || (baseUrl && baseUrl !== env.BASE_URL))
+    if (
+      connection !== (this.run.options.connection ?? "openai") ||
+      (baseUrl && baseUrl !== env.BASE_URL)
+    )
       for (const k of ["API_KEY", "BASE_URL", "CONTEXT_WINDOW"]) delete env[k];
     if (review.model !== env.MODEL) delete env.CONTEXT_WINDOW;
     if (review.apiKeyEnv) env.API_KEY = key || undefined;
@@ -322,21 +418,35 @@ export class Verifier {
 
   // Follow the graph until the model has to act or the graph ends.
   // `taped` steps go on the recording and count against limits. A model-run or observed walk is one step from outside.
-  private async walk(s: State, answer: string, taped: boolean, most = Infinity): Promise<[State, Stop]> {
+  private async walk(
+    s: State,
+    answer: string,
+    taped: boolean,
+    most = Infinity,
+  ): Promise<[State, Stop]> {
     let ran = 0;
-    const step = async <T extends object>(args: Record<string, unknown>, fn: () => Promise<T>, runs: boolean): Promise<T> => {
+    const step = async <T extends object>(
+      args: Record<string, unknown>,
+      fn: () => Promise<T>,
+      runs: boolean,
+    ): Promise<T> => {
       if (taped) return this.run.graphStep(args, fn, runs);
       this.run.check();
       return fn();
     };
     let at = await step({ look: s.transitions }, async () => this.look(await this.files()), false);
-    if (s.waiting !== undefined) s = this.move(s, s.waiting === at.revision ? "unchanged" : "changed", undefined, at.changed);
+    if (s.waiting !== undefined)
+      s = this.move(s, s.waiting === at.revision ? "unchanged" : "changed", undefined, at.changed);
     while (!s.end) {
       const name = s.node;
       const node = this.graph.nodes[name];
       if (node.type === "command") {
         if (!taped && node.private) return [s, "private"];
-        if (ran++ >= most) return [{ ...s, end: { result: "limit", reason: "no tool calls left for more checks" } }, "end"];
+        if (ran++ >= most)
+          return [
+            { ...s, end: { result: "limit", reason: "no tool calls left for more checks" } },
+            "end",
+          ];
         const now = s;
         const run = () => this.execute(name, node, now, answer);
         const r = await step({ node: name, step: s.transitions }, run, this.control !== "observe");
@@ -346,11 +456,13 @@ export class Verifier {
         }
         if (r.usage) {
           const sum = (this.summary.reviews ??= { requests: 0, input_tokens: 0, output_tokens: 0 });
-          for (const k of ["requests", "input_tokens", "output_tokens"] as const) sum[k] += r.usage[k];
+          for (const k of ["requests", "input_tokens", "output_tokens"] as const)
+            sum[k] += r.usage[k];
         }
         at = { revision: r.after, changed: r.changed };
         s = this.move(s, r.outcome, r);
-      } else if (node.type === "branch") s = this.move(s, matches(node.when, s, at.changed) ? "matched" : "unmatched");
+      } else if (node.type === "branch")
+        s = this.move(s, matches(node.when, s, at.changed) ? "matched" : "unmatched");
       else if (node.type === "repair") {
         const next = repair(this.graph, s, at.revision);
         if (next.waiting !== undefined) return [next, "repair"];
@@ -376,7 +488,16 @@ export class Verifier {
     this.drawn = true;
     const nodes = Object.entries(this.graph.nodes).map(([name, n]) => {
       const { private: hidden, advisory, review } = n as Partial<CommandNode>;
-      return [name, { type: n.type, private: hidden, advisory, review: review && { model: review.model }, on: "on" in n ? n.on : undefined }];
+      return [
+        name,
+        {
+          type: n.type,
+          private: hidden,
+          advisory,
+          review: review && { model: review.model },
+          on: "on" in n ? n.on : undefined,
+        },
+      ];
     });
     const { entry, limits, required } = this.graph;
     trace(this.run.usage)?.event("verification_graph.graph", {
@@ -403,7 +524,10 @@ export class Verifier {
       ...(rec.full && r?.output ? { output: redact(r.output) } : {}),
       ...(rec.full && files ? { changed: files.slice(0, 50).map(redact) } : {}),
     });
-    if (r) console.error(`verify ${s.node}: ${outcome} (${(r.ms / 1000).toFixed(1)}s)${next.retries > s.retries ? ", trying again" : ""}`);
+    if (r)
+      console.error(
+        `verify ${s.node}: ${outcome} (${(r.ms / 1000).toFixed(1)}s)${next.retries > s.retries ? ", trying again" : ""}`,
+      );
   }
   // Private checks never appear here, not even by name.
   private failures(s: State) {
@@ -468,7 +592,11 @@ export class Verifier {
     }
     const [s, stop] = walked;
     this.record(s, stop, old);
-    this.run.lifecycle.emit("decision", "verification_graph", stop === "repair" ? "repair" : s.end!.result);
+    this.run.lifecycle.emit(
+      "decision",
+      "verification_graph",
+      stop === "repair" ? "repair" : s.end!.result,
+    );
     if (talk && s.end?.result === "passed") talk.unverified = undefined;
     if (observe) return;
     if (stop === "repair") {
@@ -492,7 +620,10 @@ export class Verifier {
     let s: State = { ...initial(this.graph), ms: this.asked };
     let stop: Stop = "end";
     if (s.ms >= this.graph.limits.seconds * 1000)
-      s.end = { result: "limit", reason: `the checks you ran used their ${this.graph.limits.seconds} seconds` };
+      s.end = {
+        result: "limit",
+        reason: `the checks you ran used their ${this.graph.limits.seconds} seconds`,
+      };
     else
       try {
         [s, stop] = await this.walk(s, "", false, most);
@@ -505,9 +636,18 @@ export class Verifier {
     // Stopping at a private check says nothing about it, so judge only what ran before it.
     const results = Object.entries(s.results);
     const counted = results.filter(([name]) => !(this.graph.nodes[name] as CommandNode).advisory);
-    const good = stop === "private" ? counted.every(([, r]) => r.outcome === "pass") : s.end?.result === "passed";
-    const verdict = !good ? "FAIL" : counted.length ? "PASS" : "INCOMPLETE: no check you can run was reached";
-    const ran = s.path.filter((p) => this.graph.nodes[p.slice(0, p.lastIndexOf(":"))].type === "command").length;
+    const good =
+      stop === "private"
+        ? counted.every(([, r]) => r.outcome === "pass")
+        : s.end?.result === "passed";
+    const verdict = !good
+      ? "FAIL"
+      : counted.length
+        ? "PASS"
+        : "INCOMPLETE: no check you can run was reached";
+    const ran = s.path.filter(
+      (p) => this.graph.nodes[p.slice(0, p.lastIndexOf(":"))].type === "command",
+    ).length;
     return {
       output: [
         verdict,

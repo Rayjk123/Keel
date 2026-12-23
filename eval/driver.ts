@@ -18,11 +18,18 @@ export function guard(c: Case, calls: ToolCallPart[]) {
     throw new Halt("guard_blocked");
   }
 }
-type Wire = { messages: { role: string; content: string | null }[]; tools?: { function: { name: string } }[] };
-const action = (name: string, args: object) => ({ function: { name, arguments: JSON.stringify(args) } });
+type Wire = {
+  messages: { role: string; content: string | null }[];
+  tools?: { function: { name: string } }[];
+};
+const action = (name: string, args: object) => ({
+  function: { name, arguments: JSON.stringify(args) },
+});
 const read = (path: string) => action("read", { path });
-const runtime = (actionName: string, params = {}) => action("keel", { action: actionName, ...params });
-const response = (message: object) => Response.json({ choices: [{ message, finish_reason: "stop" }] });
+const runtime = (actionName: string, params = {}) =>
+  action("keel", { action: actionName, ...params });
+const response = (message: object) =>
+  Response.json({ choices: [{ message, finish_reason: "stop" }] });
 const calls = (...tool_calls: ReturnType<typeof action>[]) => response({ tool_calls });
 const text = (content: string) => response({ content });
 
@@ -67,7 +74,9 @@ export function scripted(c: Case) {
       return text(String(JSON.parse(last).limits.tools));
     }
     if (c.name === "missing")
-      return !index ? calls(read(target)) : text(last.includes("file not found") ? "MISSING" : "unexpected");
+      return !index
+        ? calls(read(target))
+        : text(last.includes("file not found") ? "MISSING" : "unexpected");
     if (c.name === "arguments" && !index)
       return calls(action("read", { path: target, offset: c.variant + 1, limit: 2 }));
     if (c.name === "loop-escape") {
@@ -79,7 +88,8 @@ export function scripted(c: Case) {
     if (c.name === "recovery" && !index) return calls(read("old.txt"));
     if (
       !index ||
-      (((c.name === "discovery" && c.exposure === "progressive") || c.name === "recovery") && index === 1)
+      (((c.name === "discovery" && c.exposure === "progressive") || c.name === "recovery") &&
+        index === 1)
     )
       return calls(read(target));
     if (c.name === "restore") {

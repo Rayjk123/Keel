@@ -51,7 +51,8 @@ export function loadTask(id: string, root = ROOT): Task {
   if (!kinds.includes(task.kind) || !["compare", "held"].includes(task.split))
     throw Error(id + ": invalid kind or split");
   if (typeof task.prompt !== "string" || !task.prompt.trim()) throw Error(id + ": missing prompt");
-  if (!Array.isArray(task.mayChange) || !task.mayChange.length) throw Error(id + ": missing mayChange");
+  if (!Array.isArray(task.mayChange) || !task.mayChange.length)
+    throw Error(id + ": missing mayChange");
   if (!Object.keys(task.files).length) throw Error(id + ": no files");
   if (Object.keys(task.checks).length && !checkCommand({ hidden: task.checks }))
     throw Error(id + ": checks/ needs check.mjs or check.py");

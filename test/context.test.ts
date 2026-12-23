@@ -32,10 +32,12 @@ const server = http.createServer(async (req, res) => {
   }
   res.writeHead(200, { "Content-Type": "application/json" });
   const message = { role: "assistant", content: typeof reply === "string" ? reply : reply.partial };
-  res.end(JSON.stringify({
-    choices: [{ message, finish_reason: typeof reply === "string" ? "stop" : "length" }],
-    usage: { prompt_tokens: 100, completion_tokens: 20 },
-  }));
+  res.end(
+    JSON.stringify({
+      choices: [{ message, finish_reason: typeof reply === "string" ? "stop" : "length" }],
+      usage: { prompt_tokens: 100, completion_tokens: 20 },
+    }),
+  );
 });
 
 let dir: string;
@@ -66,12 +68,17 @@ const SUMMARY = "## Task\nFix the parser.\n\n## Next step\nRun the tests.";
 let n = 0;
 function turn(lines: number, reasoning = true): Message[] {
   const id = `c${n++}`;
-  const output = Array.from({ length: lines }, (_, i) => `line ${i} of the output from step ${id}`).join("\n");
+  const output = Array.from(
+    { length: lines },
+    (_, i) => `line ${i} of the output from step ${id}`,
+  ).join("\n");
   return [
     {
       role: "assistant",
       parts: [
-        ...(reasoning ? [{ type: "reasoning" as const, text: "thinking it through ".repeat(20) }] : []),
+        ...(reasoning
+          ? [{ type: "reasoning" as const, text: "thinking it through ".repeat(20) }]
+          : []),
         { type: "tool_call", id, name: "bash", args: { command: `step ${id}` } },
       ],
     },
@@ -80,10 +87,15 @@ function turn(lines: number, reasoning = true): Message[] {
 }
 
 function history(turns: number, lines = 40, reasoning = true, task = "the task"): Message[] {
-  return [say("system", "you are a coding agent"), say("user", task), ...Array.from({ length: turns }, () => turn(lines, reasoning)).flat()];
+  return [
+    say("system", "you are a coding agent"),
+    say("user", task),
+    ...Array.from({ length: turns }, () => turn(lines, reasoning)).flat(),
+  ];
 }
 
-const measure = (messages: Message[], usage: Usage) => estimate(nativeAdapter("fake"), messages, usage, ALL);
+const measure = (messages: Message[], usage: Usage) =>
+  estimate(nativeAdapter("fake"), messages, usage, ALL);
 const setWindow = (messages: Message[], usage: Usage, fraction: number) => {
   process.env.CONTEXT_WINDOW = String(Math.ceil(measure(messages, usage) / fraction));
   return Number(process.env.CONTEXT_WINDOW);
@@ -112,7 +124,12 @@ describe("trimming", () => {
     await contextManager(ALL)(nativeAdapter("fake"), messages, usage);
     assert.ok(measure(messages, usage) <= window * 0.4);
     assert.deepEqual(outputs(messages).slice(-3), latest);
-    assert.ok(messages.filter((m) => m.role === "assistant").slice(-3).every(hasReasoning));
+    assert.ok(
+      messages
+        .filter((m) => m.role === "assistant")
+        .slice(-3)
+        .every(hasReasoning),
+    );
     assert.equal(usage.trims, 1);
     assert.equal(requests.length, 0);
   });
@@ -181,8 +198,14 @@ describe("compaction", () => {
     assert.ok(!("tools" in requests[0]));
     assert.match(requests[0].messages[0].content!, /Summarize/);
     assert.equal(messages.length, 5);
-    assert.deepEqual(messages.slice(0, 2), [say("system", "you are a coding agent"), say("user", "the task")]);
-    assert.match(messages[2].parts[0].type === "text" ? messages[2].parts[0].text : "", /summary of the work so far[\s\S]*Fix the parser/);
+    assert.deepEqual(messages.slice(0, 2), [
+      say("system", "you are a coding agent"),
+      say("user", "the task"),
+    ]);
+    assert.match(
+      messages[2].parts[0].type === "text" ? messages[2].parts[0].text : "",
+      /summary of the work so far[\s\S]*Fix the parser/,
+    );
     assert.deepEqual(messages.slice(3), latest);
     assert.equal(usage.compactions, 1);
     assert.equal(usage.trims, 0);
@@ -293,17 +316,21 @@ describe("compaction", () => {
 });
 
 describe("window and accounting", () => {
-  test("a cold Ollama model is checked again after loading, then cached; explicit window wins", async t => {
+  test("a cold Ollama model is checked again after loading, then cached; explicit window wins", async (t) => {
     const url = process.env.BASE_URL!;
     process.env.BASE_URL = "http://localhost:11434/v1";
-    t.after(() => { process.env.BASE_URL = url; });
+    t.after(() => {
+      process.env.BASE_URL = url;
+    });
     const usage = newUsage();
     const fetchMock = t.mock.method(globalThis, "fetch", async (url: URL) => {
       assert.equal(url.pathname, "/api/ps");
-      return Response.json({ models: [
-        { name: "other", context_length: 64000 },
-        ...(usage.steps ? [{ name: "fake:latest", context_length: 32768 }] : []),
-      ] });
+      return Response.json({
+        models: [
+          { name: "other", context_length: 64000 },
+          ...(usage.steps ? [{ name: "fake:latest", context_length: 32768 }] : []),
+        ],
+      });
     });
     assert.equal(await resolveWindow("fake", usage), 4096);
     usage.steps++;
@@ -316,7 +343,10 @@ describe("window and accounting", () => {
 
   test("rejects invalid windows only when enabled", async () => {
     process.env.CONTEXT_WINDOW = "-1";
-    await assert.rejects(contextManager(ALL)(nativeAdapter("fake"), history(1), newUsage()), /positive integer/);
+    await assert.rejects(
+      contextManager(ALL)(nativeAdapter("fake"), history(1), newUsage()),
+      /positive integer/,
+    );
     await contextManager(OFF)(nativeAdapter("fake"), history(1), newUsage());
   });
 
@@ -349,10 +379,13 @@ describe("recovery and recall", () => {
     assert.equal(requests.length, 2);
     for (const request of requests) {
       assert.ok(JSON.stringify(request).length / 3 < 4096 * 0.9);
-      const output = request.messages.find(m => m.role === "tool");
+      const output = request.messages.find((m) => m.role === "tool");
       assert.match(output!.content!, /^start[\s\S]+end$/);
     }
-    assert.deepEqual(messages.slice(-2).map(m => m.role), ["assistant", "tool"]);
+    assert.deepEqual(
+      messages.slice(-2).map((m) => m.role),
+      ["assistant", "tool"],
+    );
     assert.ok(usage.emergency_trims);
   });
 
@@ -374,16 +407,24 @@ describe("recovery and recall", () => {
   });
 
   for (const bad of [{ partial: "unfinished summary" }, overflow, "x".repeat(30000)]) {
-    test("preserves history after " + (typeof bad === "string" ? "an oversized summary" : "partial" in bad ? "a cutoff" : "a rejected summary"), async () => {
-      const usage = newUsage();
-      const messages = history(12, 3, false);
-      const before = structuredClone(messages);
-      setWindow(messages, usage, 0.87);
-      replies = [bad];
-      await contextManager(ALL)(nativeAdapter("fake"), messages, usage);
-      assert.deepEqual(messages, before);
-      assert.equal(usage.failed_compactions, 1);
-    });
+    test(
+      "preserves history after " +
+        (typeof bad === "string"
+          ? "an oversized summary"
+          : "partial" in bad
+            ? "a cutoff"
+            : "a rejected summary"),
+      async () => {
+        const usage = newUsage();
+        const messages = history(12, 3, false);
+        const before = structuredClone(messages);
+        setWindow(messages, usage, 0.87);
+        replies = [bad];
+        await contextManager(ALL)(nativeAdapter("fake"), messages, usage);
+        assert.deepEqual(messages, before);
+        assert.equal(usage.failed_compactions, 1);
+      },
+    );
   }
 
   for (const adapter of [nativeAdapter("fake"), textAdapter("fake")]) {
@@ -401,8 +442,14 @@ describe("recovery and recall", () => {
     replies = [{ error: "unknown model" }, overflow];
     const messages = history(2);
     const before = structuredClone(messages);
-    await assert.rejects(managedChat(ALL)(nativeAdapter("fake"), messages, newUsage()), /unknown model/);
-    await assert.rejects(managedChat(OFF)(nativeAdapter("fake"), messages, newUsage()), /maximum context/);
+    await assert.rejects(
+      managedChat(ALL)(nativeAdapter("fake"), messages, newUsage()),
+      /unknown model/,
+    );
+    await assert.rejects(
+      managedChat(OFF)(nativeAdapter("fake"), messages, newUsage()),
+      /maximum context/,
+    );
     assert.equal(requests.length, 2);
     assert.deepEqual(messages, before);
   });
@@ -411,7 +458,10 @@ describe("recovery and recall", () => {
     process.env.CONTEXT_WINDOW = "4096";
     const messages = history(0, 0, false, "x".repeat(20000));
     const before = structuredClone(messages);
-    await assert.rejects(managedChat(ALL)(nativeAdapter("fake"), messages, newUsage()), /cannot fit/);
+    await assert.rejects(
+      managedChat(ALL)(nativeAdapter("fake"), messages, newUsage()),
+      /cannot fit/,
+    );
     assert.equal(requests.length, 0);
     assert.deepEqual(messages, before);
   });
@@ -447,7 +497,10 @@ test("trimming keeps a significant line from the middle of an older result", asy
 
 test("a second overflow stops without a retry loop", async () => {
   replies = [overflow, overflow];
-  await assert.rejects(managedChat(ALL)(nativeAdapter("fake"), history(2), newUsage()), /maximum context/);
+  await assert.rejects(
+    managedChat(ALL)(nativeAdapter("fake"), history(2), newUsage()),
+    /maximum context/,
+  );
   assert.equal(requests.length, 2);
 });
 

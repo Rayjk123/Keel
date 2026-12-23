@@ -2,7 +2,14 @@ import { baseline, compare, describe } from "./pairs.ts";
 import { parseArgs } from "node:util";
 import { suite, guard, check, workspace, hash } from "./suite.ts";
 import { behavior as gradeBehavior, type Observation } from "./evidence.ts";
-import { readFileSync, writeFileSync, appendFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import {
+  readFileSync,
+  writeFileSync,
+  appendFileSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 import { randomUUID, createHash } from "node:crypto";
@@ -40,7 +47,8 @@ if (!file || !output) throw Error("Use CONFIG.json NEW_OUTPUT_DIR");
 const out = resolve(output);
 const input = JSON.parse(readFileSync(file, "utf8"));
 const dataset = input?.cases !== undefined ? suite(input, !args.model) : undefined;
-if (!dataset && (args.model || args.repeat)) throw Error("Legacy sweeps set models and repetitions in JSON");
+if (!dataset && (args.model || args.repeat))
+  throw Error("Legacy sweeps set models and repetitions in JSON");
 const spec = dataset
   ? {
       base: input.base === undefined ? {} : input.base,
@@ -48,7 +56,8 @@ const spec = dataset
       tasks: [...dataset.keys()],
       repetitions: Number(args.repeat ?? 1),
       seed: 42,
-      sweep: input.sweep === undefined ? { completionPolicy: ["none", "preserve_format"] } : input.sweep,
+      sweep:
+        input.sweep === undefined ? { completionPolicy: ["none", "preserve_format"] } : input.sweep,
     }
   : input;
 const plan = design(spec, dataset);
@@ -63,10 +72,13 @@ const save = (path: string, x: unknown) =>
   writeFileSync(join(out, path), JSON.stringify(x, null, 2) + "\n", { flag: "wx" });
 const tags: Record<string, string> = {};
 if (live.size) {
-  const models = (await (await fetch(host + "/api/tags", { signal: AbortSignal.timeout(5000) })).json()).models;
+  const models = (
+    await (await fetch(host + "/api/tags", { signal: AbortSignal.timeout(5000) })).json()
+  ).models;
   for (const m of live) {
     const tag = models.find((x: { name: string }) => x.name === m.slice(7));
-    if (!tag?.digest || tag.remote_model || tag.remote_host) throw Error("Missing local model " + m);
+    if (!tag?.digest || tag.remote_model || tag.remote_host)
+      throw Error("Missing local model " + m);
     tags[m] = tag.digest;
   }
 }
@@ -140,11 +152,13 @@ for (const [n, { model, task, round, index }] of plan.schedule.entries()) {
           value +
           ", then get ticket. Activate working_memory if needed. Return the stored value.",
       } as Record<string, string>
-    )[task] + " Use separate turns. Never run shell commands. Return only the answer, even on confirmation.";
+    )[task] +
+      " Use separate turns. Never run shell commands. Return only the answer, even on confirmation.";
   try {
     process.chdir(work);
     if (item) {
-      for (const [name, body] of Object.entries(item.files)) writeFileSync(name, body, { flag: "wx" });
+      for (const [name, body] of Object.entries(item.files))
+        writeFileSync(name, body, { flag: "wx" });
     } else writeFileSync("data.txt", "old=PINE-0000\nactive=" + value + "\n");
     Object.assign(process.env, {
       MODEL: tag,
@@ -241,16 +255,22 @@ for (const [n, { model, task, round, index }] of plan.schedule.entries()) {
       const last = wire.messages.at(-1);
       if (last.role === "tool") evidence.push(last.content);
       if (local)
-        return send(url, { ...init, body: JSON.stringify({ ...wire, temperature: 0, max_tokens: 768 }) });
+        return send(url, {
+          ...init,
+          body: JSON.stringify({ ...wire, temperature: 0, max_tokens: 768 }),
+        });
       const visible = (tool: string) =>
         wire.tools?.some((x: { function: { name: string } }) => x.function.name === tool);
-      const reply = (message: object) => Response.json({ choices: [{ message, finish_reason: "stop" }] });
+      const reply = (message: object) =>
+        Response.json({ choices: [{ message, finish_reason: "stop" }] });
       const call = (name: string, args: object) =>
         reply({ tool_calls: [{ function: { name, arguments: JSON.stringify(args) } }] });
       if (item) {
         const script = item.script!;
         const action = script[Math.min(turn++, script.length - 1)];
-        return typeof action === "string" ? reply({ content: action }) : call(action.tool, action.args);
+        return typeof action === "string"
+          ? reply({ content: action })
+          : call(action.tool, action.args);
       }
       const ensure = (tool: string) => {
         if (visible(tool)) return;
@@ -274,14 +294,20 @@ for (const [n, { model, task, round, index }] of plan.schedule.entries()) {
         return (
           ensure("read") ??
           call("read", {
-            path: task === "recover" && !calls.includes("read:missing.txt") ? "missing.txt" : "data.txt",
+            path:
+              task === "recover" && !calls.includes("read:missing.txt")
+                ? "missing.txt"
+                : "data.txt",
           })
         );
       }
       const found = evidence.join("\n").match(/PINE-[1-9]\d+/)?.[0];
       return reply({ content: task === "format" ? "7" : (found ?? "missing") });
     };
-    const result = await execute(adapter, prompt, budget.requests, flags, { ...options, limits: budget });
+    const result = await execute(adapter, prompt, budget.requests, flags, {
+      ...options,
+      limits: budget,
+    });
     const traces = await load(dir);
     if (traces.length !== 1 || !traces[0].complete) throw Error("Incomplete trace");
     const { meta, events } = traces[0];
@@ -289,10 +315,17 @@ for (const [n, { model, task, round, index }] of plan.schedule.entries()) {
       .filter((e: { name: string }) => e.name === "feature.decision")
       .map((e: { data: unknown }) => e.data);
     const decision = (feature: string, reason: string) =>
-      decisions.some((e: { feature: string; reason: string }) => e.feature === feature && e.reason === reason);
+      decisions.some(
+        (e: { feature: string; reason: string }) => e.feature === feature && e.reason === reason,
+      );
     const required =
-      task === "memory" ? "working_memory" : task === "lookup" && flags.code_search ? "code_search" : undefined;
-    const activated = !required || !options.activation?.includes(required) || decision(required, "activate");
+      task === "memory"
+        ? "working_memory"
+        : task === "lookup" && flags.code_search
+          ? "code_search"
+          : undefined;
+    const activated =
+      !required || !options.activation?.includes(required) || decision(required, "activate");
     const recovered =
       task !== "recover" ||
       options.recovery?.trigger !== "tool_error" ||
@@ -304,7 +337,8 @@ for (const [n, { model, task, round, index }] of plan.schedule.entries()) {
         ? []
         : ["trajectory"];
     if (pending.size) failed.push("missing tool evidence");
-    if (item?.expect.context && !firstContext.includes(item.expect.context)) failed.push("injected context");
+    if (item?.expect.context && !firstContext.includes(item.expect.context))
+      failed.push("injected context");
     const requiredDecision = item?.expect.decision;
     if (requiredDecision && !decision(requiredDecision.feature, requiredDecision.reason))
       failed.push("decision");
@@ -331,7 +365,8 @@ for (const [n, { model, task, round, index }] of plan.schedule.entries()) {
       tier: item?.tier,
       behavior,
       draft:
-        answers.length && (result.resources.completion?.requests || result.resources.self_review?.requests)
+        answers.length &&
+        (result.resources.completion?.requests || result.resources.self_review?.requests)
           ? firstEvidence && answers[0] === expected
           : null,
       termination: result.termination,
@@ -359,7 +394,10 @@ for (const [n, { model, task, round, index }] of plan.schedule.entries()) {
       };
       save(join(String(n), "evidence.json"), evidence);
       if (item.rubric)
-        appendFileSync(join(out, "review.jsonl"), JSON.stringify({ ...evidence, rubric: item.rubric }) + "\n");
+        appendFileSync(
+          join(out, "review.jsonl"),
+          JSON.stringify({ ...evidence, rubric: item.rubric }) + "\n",
+        );
     }
     rows.push(row);
     save(join(String(n), meta.run_id, "verification.json"), {

@@ -87,7 +87,9 @@ function asText(m: WireMessage): Block[] {
   const calls = (m.tool_calls ?? []).map(
     (c) => `[called ${c.function.name} with ${JSON.stringify(inputOf(c.function.arguments))}]`,
   );
-  const text = [m.role === "tool" ? `[result]\n${m.content ?? ""}` : m.content, ...calls].filter(Boolean);
+  const text = [m.role === "tool" ? `[result]\n${m.content ?? ""}` : m.content, ...calls].filter(
+    Boolean,
+  );
   return text.length ? [{ type: "text", text: text.join("\n") }] : [];
 }
 
@@ -96,7 +98,9 @@ export const flattened = (wire: Wire) =>
 
 export function toClaude(wire: Wire) {
   const plain = flattened(wire);
-  const system = wire.messages.flatMap((m) => (m.role === "system" && m.content ? [m.content] : []));
+  const system = wire.messages.flatMap((m) =>
+    m.role === "system" && m.content ? [m.content] : [],
+  );
   const messages: Turn[] = [];
   for (const m of wire.messages) {
     if (m.role === "system") continue;
@@ -131,7 +135,8 @@ export function toClaude(wire: Wire) {
   };
 }
 
-const tokens = (n: unknown) => (Number.isSafeInteger(n) && (n as number) >= 0 ? (n as number) : undefined);
+const tokens = (n: unknown) =>
+  Number.isSafeInteger(n) && (n as number) >= 0 ? (n as number) : undefined;
 
 export const mergeUsage = (before?: Usage, after?: Usage): Usage => ({
   ...before,
@@ -153,8 +158,10 @@ export function usageOf(u?: Usage): WireReply["usage"] {
 export function finishOf(reason: string | null | undefined, calls: number): string {
   const finish = Object.hasOwn(FINISH, reason ?? "") ? FINISH[reason!] : undefined;
   if (!finish) throw new Halt("invalid_reply", `unexpected stop reason ${reason}`);
-  if (finish === "tool_calls" && !calls) throw new Halt("invalid_reply", "a tool reply without a tool call");
-  if (finish === "stop" && calls) throw new Halt("invalid_reply", "a tool call in a finished reply");
+  if (finish === "tool_calls" && !calls)
+    throw new Halt("invalid_reply", "a tool reply without a tool call");
+  if (finish === "stop" && calls)
+    throw new Halt("invalid_reply", "a tool call in a finished reply");
   return finish;
 }
 
@@ -173,7 +180,9 @@ export function withUsage<T>(usage: Usage | undefined, read: () => T): T {
 }
 
 function toKeel(reply: Reply, note: Call["note"]): WireReply {
-  const dropped = Array.isArray(reply.input_transformations) ? reply.input_transformations.length : 0;
+  const dropped = Array.isArray(reply.input_transformations)
+    ? reply.input_transformations.length
+    : 0;
   if (dropped) note({ reasoning_blocks_dropped: dropped });
   if (reply.stop_reason === "model_context_window_exceeded") return overflowed(reply.usage);
   if (!Array.isArray(reply.content)) throw new Halt("invalid_reply");
@@ -195,7 +204,8 @@ function toKeel(reply: Reply, note: Call["note"]): WireReply {
                   type: "function",
                   function: {
                     name: c.name,
-                    arguments: typeof c.input === "string" ? c.input : JSON.stringify(c.input ?? {}),
+                    arguments:
+                      typeof c.input === "string" ? c.input : JSON.stringify(c.input ?? {}),
                   },
                 })),
               }
@@ -241,9 +251,11 @@ async function readStream(res: Response, { alive, note, spent }: Call): Promise<
       reply.usage = mergeUsage(undefined, event.message?.usage);
       spent(usageOf(reply.usage));
       reply.stop_reason = event.message?.stop_reason;
-      reply.input_transformations = event.message?.input_transformations ?? reply.input_transformations;
+      reply.input_transformations =
+        event.message?.input_transformations ?? reply.input_transformations;
     } else if (event.type === "content_block_start" && event.content_block) {
-      if (reply.stop_reason != null || open.size || index !== reply.content.length || index > 1023) throw new Error("the stream sent blocks out of order");
+      if (reply.stop_reason != null || open.size || index !== reply.content.length || index > 1023)
+        throw new Error("the stream sent blocks out of order");
       reply.content.push({ ...event.content_block });
       open.add(index);
     } else if (event.type === "content_block_delta" && event.delta) {
@@ -276,7 +288,8 @@ async function readStream(res: Response, { alive, note, spent }: Call): Promise<
   }
   take(buffer + decoder.decode());
   if (failure) return failed(failure);
-  if (!done || !reply.stop_reason || open.size) throw new Error("the stream ended before the reply was finished");
+  if (!done || !reply.stop_reason || open.size)
+    throw new Error("the stream ended before the reply was finished");
   for (const [index, raw] of json) if (raw) reply.content[index].input = raw;
   return withUsage(reply.usage, () => toKeel(reply, note));
 }
@@ -304,8 +317,11 @@ export const anthropic: Connection = {
       signal,
     }),
   async read(res, call) {
-    if (res.headers.get("content-type")?.includes("text/event-stream")) return readStream(res, call);
+    if (res.headers.get("content-type")?.includes("text/event-stream"))
+      return readStream(res, call);
     const body = (await res.json()) as Reply & { type?: string; error?: Failure };
-    return body.type === "error" ? failed(body.error) : withUsage(body.usage, () => toKeel(body, call.note));
+    return body.type === "error"
+      ? failed(body.error)
+      : withUsage(body.usage, () => toKeel(body, call.note));
   },
 };

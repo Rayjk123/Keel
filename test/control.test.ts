@@ -19,7 +19,12 @@ writeFileSync(file, secret);
 const original = { ...process.env },
   fetch = globalThis.fetch;
 beforeEach(() => {
-  Object.assign(process.env, { TRACE: "off", MODEL: "mock", CONTEXT_WINDOW: "32000", RETRY_DELAY_MS: "0" });
+  Object.assign(process.env, {
+    TRACE: "off",
+    MODEL: "mock",
+    CONTEXT_WINDOW: "32000",
+    RETRY_DELAY_MS: "0",
+  });
   delete process.env.USAGE_FILE;
 });
 afterEach(() => {
@@ -32,7 +37,9 @@ type Request = {
   tools?: { function: { name: string } }[];
 };
 const seen: Request[] = [];
-const call = (name: string, args: unknown) => ({ function: { name, arguments: JSON.stringify(args) } });
+const call = (name: string, args: unknown) => ({
+  function: { name, arguments: JSON.stringify(args) },
+});
 const ctl = (action: string, args: object = {}) => call("keel", { action, ...args });
 const read = call("read", { path: file });
 function serve(...turns: unknown[]) {
@@ -41,7 +48,9 @@ function serve(...turns: unknown[]) {
     seen.push(JSON.parse(String(init!.body)));
     const turn = turns.shift() ?? "done";
     const message =
-      typeof turn === "string" ? { content: turn } : { tool_calls: Array.isArray(turn) ? turn : [turn] };
+      typeof turn === "string"
+        ? { content: turn }
+        : { tool_calls: Array.isArray(turn) ? turn : [turn] };
     return Response.json({
       choices: [{ message, finish_reason: "stop" }],
       usage: { prompt_tokens: 100, completion_tokens: 5 },
@@ -171,7 +180,13 @@ test("hybrid delays automatic intervention until its configured threshold", asyn
     [0.5, 1],
   ]) {
     const u = newUsage();
-    new Session(u, ALL, { context: { control: "hybrid", fallbackThreshold: threshold } }, "task", "mock");
+    new Session(
+      u,
+      ALL,
+      { context: { control: "hybrid", fallbackThreshold: threshold } },
+      "task",
+      "mock",
+    );
     const msgs: Message[] = [say("system", "test"), say("user", "task")];
     for (let i = 0; i < 4; i++)
       msgs.push({
@@ -221,7 +236,10 @@ test("metrics include policy, discovery and edit effects without observation con
   assert.match(events, /capability.advertised/);
   assert.match(events, /capability.invoked/);
   assert.match(events, /before_chars/);
-  assert.equal(JSON.parse(readFileSync(join(path, "manifest.json"), "utf8")).controls.context.control, "model");
+  assert.equal(
+    JSON.parse(readFileSync(join(path, "manifest.json"), "utf8")).controls.context.control,
+    "model",
+  );
 });
 test("a provider overflow in model control cannot trigger an automatic recovery", async () => {
   let requests = 0;
@@ -235,7 +253,8 @@ test("a provider overflow in model control cannot trigger an automatic recovery"
 
 test("the offline fixture exercises controls and rejects a changed operation", async () => {
   const tape = JSON.parse(readFileSync("fixtures/control.json", "utf8"));
-  const play = (replay: string) => execute(nativeAdapter("offline"), tape.task, 10, ALL, { replay });
+  const play = (replay: string) =>
+    execute(nativeAdapter("offline"), tape.task, 10, ALL, { replay });
   assert.equal((await play("fixtures/control.json")).output, "COPPER-8472");
   tape.entries[6].reply.choices[0].message.tool_calls[0].function.arguments.id = 42;
   tape.entries[7].args.id = 42;
@@ -244,7 +263,10 @@ test("the offline fixture exercises controls and rejects a changed operation", a
   assert.equal((await play(changed)).termination, "replay_mismatch");
 });
 test("optional fields for other actions cannot load a tool or mutate history", async () => {
-  serve(ctl("list", { tool: "read", id: 1, summary: "" }), ctl("drop", { tool: "write", summary: "" }));
+  serve(
+    ctl("list", { tool: "read", id: 1, summary: "" }),
+    ctl("drop", { tool: "write", summary: "" }),
+  );
   await run({ ...model, tools: { exposure: "progressive" } });
   assert.equal(output(1), "[]");
   assert.match(output(2), /Unknown observation/);

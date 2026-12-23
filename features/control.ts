@@ -24,7 +24,8 @@ export class Control {
         : { control: "harness" };
     if (!f.native_tools && o.tools?.exposure === "progressive")
       throw Error("progressive tool exposure requires native_tools");
-    if (!f.native_tools && o.tools?.native === "bash") throw Error("tools.native requires native_tools");
+    if (!f.native_tools && o.tools?.native === "bash")
+      throw Error("tools.native requires native_tools");
   }
   get settings() {
     return {
@@ -43,7 +44,8 @@ export class Control {
     return this.run.options.tools?.exposure !== undefined;
   }
   get builtins(): ToolDef[] {
-    const tools = this.run.options.tools?.native === "bash" ? TOOLS.filter((t) => t.name === "bash") : TOOLS;
+    const tools =
+      this.run.options.tools?.native === "bash" ? TOOLS.filter((t) => t.name === "bash") : TOOLS;
     return this.run.options.guard?.describe(tools) ?? tools;
   }
   hides(name: string) {
@@ -58,7 +60,9 @@ export class Control {
     );
   }
   active(name: string) {
-    return !this.run.options.activation?.some((n) => n === name) || !!this.state.active?.includes(name);
+    return (
+      !this.run.options.activation?.some((n) => n === name) || !!this.state.active?.includes(name)
+    );
   }
   get catalog(): ToolDef[] {
     const own = this.run.coding.enabled
@@ -121,7 +125,10 @@ export class Control {
               ? { feature: { type: "string", enum: this.run.options.activation } }
               : {}),
             ...(this.editable
-              ? { id: { type: "integer", minimum: 1 }, summary: { type: "string", maxLength: 2000 } }
+              ? {
+                  id: { type: "integer", minimum: 1 },
+                  summary: { type: "string", maxLength: 2000 },
+                }
               : {}),
             ...(this.loading
               ? { tool: { type: "string", enum: this.catalog.map((t) => t.name) } }
@@ -159,12 +166,17 @@ export class Control {
     if (!this.run.features.native_tools)
       notes.push(
         "Use one standalone fenced bash line: keel help, keel status" +
-          (this.editable ? ", keel list, keel drop ID, keel replace ID SUMMARY, keel restore ID" : "") +
+          (this.editable
+            ? ", keel list, keel drop ID, keel replace ID SUMMARY, keel restore ID"
+            : "") +
           ". These are built-in runtime actions.",
       );
     if (this.run.features.native_tools && this.loading)
-      notes.push("Call keel with action load and tool name before using a missing tool. Wait for its schema.");
-    if (this.run.options.resourceFeedback) notes.push("Keel status " + JSON.stringify(this.status()));
+      notes.push(
+        "Call keel with action load and tool name before using a missing tool. Wait for its schema.",
+      );
+    if (this.run.options.resourceFeedback)
+      notes.push("Keel status " + JSON.stringify(this.status()));
     if (!notes.length) return messages;
     if (charge)
       for (const note of notes)
@@ -179,7 +191,11 @@ export class Control {
     const command = (call.args as { command?: unknown })?.command;
     if (typeof command !== "string" || !/^keel(?:\s|$)/.test(command.trim())) return;
     const [, action = "help", id, ...words] = command.trim().split(/\s+/);
-    return { action, ...(id ? { id: Number(id) } : {}), ...(words.length ? { summary: words.join(" ") } : {}) };
+    return {
+      action,
+      ...(id ? { id: Number(id) } : {}),
+      ...(words.length ? { summary: words.join(" ") } : {}),
+    };
   }
   tag(call: ToolCallPart, p: Part) {
     if (this.editable && p.type === "tool_result" && this.args(call) === undefined)
@@ -203,7 +219,8 @@ export class Control {
       return;
     }
     const a = (raw ?? {}) as Record<string, unknown>;
-    const action = typeof a.action === "string" && this.actions.includes(a.action) ? a.action : "invalid";
+    const action =
+      typeof a.action === "string" && this.actions.includes(a.action) ? a.action : "invalid";
     const done = (value: unknown, error = false, metrics: Record<string, number | string> = {}) => {
       rec?.event("capability.invoked", { action, error, ...metrics });
       return result(typeof value === "string" ? value : JSON.stringify(value), error);
@@ -236,7 +253,8 @@ export class Control {
       const active = new Set(this.state.active);
       if (action === "activate") {
         active.add(feature);
-        if (this.progressive && !this.state.loaded.includes(feature)) this.state.loaded.push(feature);
+        if (this.progressive && !this.state.loaded.includes(feature))
+          this.state.loaded.push(feature);
       } else {
         active.delete(feature);
         this.state.loaded = this.state.loaded.filter((n) => n !== feature);
@@ -283,7 +301,9 @@ export class Control {
       )
         return done("Provide a short summary.", true);
       const replacement =
-        action === "drop" ? "[archived " + meta.id + "]" : "[model summary " + meta.id + "] " + a.summary;
+        action === "drop"
+          ? "[archived " + meta.id + "]"
+          : "[model summary " + meta.id + "] " + a.summary;
       if (replacement.length >= before) return done("Replacement must be shorter.", true);
       meta.original = item.output;
       item.output = replacement;

@@ -15,7 +15,10 @@ export type Turn = Awaited<ReturnType<typeof execute>> & { change?: Change; nest
 export type Listeners = { onMessage?: (message: Message) => void; hooks?: Hook[] };
 
 const stamp = () => new Date().toISOString();
-const newId = () => stamp().slice(0, 16).replace(/[-:]/g, "").replace("T", "-") + "-" + randomBytes(3).toString("hex");
+const newId = () =>
+  stamp().slice(0, 16).replace(/[-:]/g, "").replace("T", "-") +
+  "-" +
+  randomBytes(3).toString("hex");
 
 export class Chat {
   readonly config: Config;
@@ -32,7 +35,13 @@ export class Chat {
   private news = "";
   missed?: "last" | "earlier"; // a message whose changes were not recorded
 
-  constructor(config: Config, store: Store, listeners: Listeners = {}, saved?: Saved, snapshots?: Snapshots) {
+  constructor(
+    config: Config,
+    store: Store,
+    listeners: Listeners = {},
+    saved?: Saved,
+    snapshots?: Snapshots,
+  ) {
     this.snapshots = snapshots;
     this.config = config;
     this.store = store;
@@ -68,8 +77,13 @@ export class Chat {
       parts: parts.filter((p) => p.type !== "reasoning"),
     }));
     this.saved.updated = stamp();
-    if (this.kept !== this.conversation.unverified) this.store.saveUnverified(this.saved.id, (this.kept = this.conversation.unverified));
-    this.store.save({ ...this.saved, coding: this.conversation.coding && { ...this.conversation.coding, graph: undefined }, messages });
+    if (this.kept !== this.conversation.unverified)
+      this.store.saveUnverified(this.saved.id, (this.kept = this.conversation.unverified));
+    this.store.save({
+      ...this.saved,
+      coding: this.conversation.coding && { ...this.conversation.coding, graph: undefined },
+      messages,
+    });
   }
   // Something the model should hear with your next message.
   tell(news: string) {
@@ -95,11 +109,15 @@ export class Chat {
       this.news = "";
       this.conversation.opened = false;
       // Edits in a nested repository are not in a snapshot, but still need checking.
-      const inside = async () => (before && (await this.snapshots?.nested().catch(() => undefined))) || new Map<string, string>();
+      const inside = async () =>
+        (before && (await this.snapshots?.nested().catch(() => undefined))) ||
+        new Map<string, string>();
       const nested = await inside();
       const moved = async () => {
         const now = await inside();
-        return [...new Set([...nested.keys(), ...now.keys()])].filter((folder) => nested.get(folder) !== now.get(folder));
+        return [...new Set([...nested.keys(), ...now.keys()])].filter(
+          (folder) => nested.get(folder) !== now.get(folder),
+        );
       };
       let turn: Turn;
       let after: string | undefined;
@@ -110,7 +128,9 @@ export class Chat {
           ...this.listeners,
           conversation: this.conversation,
           signal: controller.signal,
-          changed: before ? async () => (await this.look()) !== before || (await moved()).length > 0 : undefined,
+          changed: before
+            ? async () => (await this.look()) !== before || (await moved()).length > 0
+            : undefined,
         });
       } finally {
         // Stopped before the loop began, so the model has yet to hear this.

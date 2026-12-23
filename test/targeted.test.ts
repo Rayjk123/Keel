@@ -7,20 +7,44 @@ import { redact } from "../observability.ts";
 import { registry } from "../features/registry.ts";
 import { rejectedReply, rejection } from "../text-mode.ts";
 import { inBatches, lock, wellFormed } from "../eval/targeted/run.ts";
-import { faultOf, live, recording, scripted, Spending, type Exchange } from "../eval/targeted/models.ts";
+import {
+  faultOf,
+  live,
+  recording,
+  scripted,
+  Spending,
+  type Exchange,
+} from "../eval/targeted/models.ts";
 import { checkModes, withChecks, withoutChecks } from "../eval/targeted/checks.ts";
 import { profile } from "../config.ts";
 import type { Graph } from "../features/verification-graph.ts";
 import { command } from "../subprocess.ts";
 import { coverPairs, makePlan } from "../eval/targeted/plan.ts";
 import { changes, loadTask, selectTasks, taskNames } from "../eval/targeted/tasks.ts";
-import { holm, interval, signFlip, verdicts, type Row, noticeable } from "../eval/targeted/verdict.ts";
+import {
+  holm,
+  interval,
+  signFlip,
+  verdicts,
+  type Row,
+  noticeable,
+} from "../eval/targeted/verdict.ts";
 
 const EVALS = new URL("../eval/targeted/evals/", import.meta.url).pathname;
 const read = (name: string) => JSON.parse(readFileSync(join(EVALS, name), "utf8"));
 const limits = { requests: 5, tools: 5, milliseconds: 60_000 };
 const plan = (extra: object, tasks = ["a", "b"]) =>
-  makePlan({ version: 1, name: "t", models: ["scripted/solve"], limits, setups: { one: {}, two: { "tools.native": "bash" } }, ...extra }, tasks);
+  makePlan(
+    {
+      version: 1,
+      name: "t",
+      models: ["scripted/solve"],
+      limits,
+      setups: { one: {}, two: { "tools.native": "bash" } },
+      ...extra,
+    },
+    tasks,
+  );
 
 test("a rejected text reply records why", () => {
   const block = (tag: string) => "```" + tag + "\nls\n```";
@@ -35,8 +59,12 @@ test("a rejected text reply records why", () => {
     ['{"command": "ls"}', "tool_markup"],
     ["I will look at the files.", "no_block"],
   ];
-  for (const [reply, reason] of reasons) assert.equal(rejection(reply).reason, reason, JSON.stringify(reply));
-  assert.equal(rejection(block("bash") + "\n" + block("python") + "\n" + block("bash")).other_blocks, 1);
+  for (const [reply, reason] of reasons)
+    assert.equal(rejection(reply).reason, reason, JSON.stringify(reply));
+  assert.equal(
+    rejection(block("bash") + "\n" + block("python") + "\n" + block("bash")).other_blocks,
+    1,
+  );
 });
 
 test("a tool call in place of a block is named as the reason", () => {
@@ -50,7 +78,7 @@ test("a long unbroken reply is handled quickly, and control characters are not p
   redact(long);
   assert.ok(performance.now() - started < 1000);
   assert.doesNotMatch(rejectedReply("\x1b[2Jhi", rejection("hi")), /\x1b/);
-  assert.equal(redact('my-api_key="x y" z'), 'my-api_key=[redacted] z');
+  assert.equal(redact('my-api_key="x y" z'), "my-api_key=[redacted] z");
 });
 
 test("a failed job waits for the ones already started and begins no more", async () => {
@@ -67,14 +95,37 @@ test("a failed job waits for the ones already started and begins no more", async
 });
 
 test("a damaged result row is refused", () => {
-  const good = { valid: true, passed: false, failed: ["hidden checks"], rejected: [], extra: [], termination: "x", classification: "y", requests: 1, tools: 1, commands: 1, tokens: null, spent: 0, ms: 1 };
-  const check = (change: object) => wellFormed({ ...good, ...change } as unknown as Parameters<typeof wellFormed>[0]);
+  const good = {
+    valid: true,
+    passed: false,
+    failed: ["hidden checks"],
+    rejected: [],
+    extra: [],
+    termination: "x",
+    classification: "y",
+    requests: 1,
+    tools: 1,
+    commands: 1,
+    tokens: null,
+    spent: 0,
+    ms: 1,
+  };
+  const check = (change: object) =>
+    wellFormed({ ...good, ...change } as unknown as Parameters<typeof wellFormed>[0]);
   assert.ok(check({}));
-  for (const change of [{ passed: "false" }, { passed: true }, { requests: null }, { failed: "x" }, { valid: 1 }]) assert.ok(!check(change), JSON.stringify(change));
+  for (const change of [
+    { passed: "false" },
+    { passed: true },
+    { requests: null },
+    { failed: "x" },
+    { valid: 1 },
+  ])
+    assert.ok(!check(change), JSON.stringify(change));
 });
 
 test("every line of a saved reply is marked, and long replies are cut", () => {
-  const reply = "stopped: request timed out\r\nTraceback\rError: x\u2028TimeoutError\x85a\n" + "y".repeat(9000);
+  const reply =
+    "stopped: request timed out\r\nTraceback\rError: x\u2028TimeoutError\x85a\n" + "y".repeat(9000);
   const saved = rejectedReply(reply, rejection(reply));
   const lines = saved.split(/\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/);
   assert.equal(lines.length, 8);
@@ -89,38 +140,108 @@ test("a plan runs every setup on every task in a repeatable shuffled order", () 
   assert.equal(p.schedule.length, 12);
   assert.equal(new Set(p.schedule.map((s) => JSON.stringify(s))).size, 12);
   assert.deepEqual(p.schedule, plan({ repetitions: 3, compare: [["one", "two"]] }).schedule);
-  assert.notDeepEqual(p.schedule, plan({ repetitions: 3, seed: 7, compare: [["one", "two"]] }).schedule);
+  assert.notDeepEqual(
+    p.schedule,
+    plan({ repetitions: 3, seed: 7, compare: [["one", "two"]] }).schedule,
+  );
 });
 
 test("an explicit tool exposure and unset nested values are understood", () => {
   assert.equal(plan({ setups: { one: {}, two: { "tools.exposure": "all" } } }).setups.length, 2);
-  assert.deepEqual(plan({ setups: { one: { "recovery.protocol": null, "features.context_management.strategy": null } } }).setups[0].profile, {});
-  assert.equal(plan({ setups: undefined, coverage: "pairs", sweep: { "features.loop_detection": [true, false] } }).setups.length, 2);
+  assert.deepEqual(
+    plan({
+      setups: { one: { "recovery.protocol": null, "features.context_management.strategy": null } },
+    }).setups[0].profile,
+    {},
+  );
+  assert.equal(
+    plan({
+      setups: undefined,
+      coverage: "pairs",
+      sweep: { "features.loop_detection": [true, false] },
+    }).setups.length,
+    2,
+  );
 });
 
 test("a plan refuses mistakes before anything runs", () => {
-  const sweep = { "features.loop_detection": [true, false], "features.adaptive_retry": [true, false] };
+  const sweep = {
+    "features.loop_detection": [true, false],
+    "features.adaptive_retry": [true, false],
+  };
   const cases: [object, RegExp][] = [
     [{ typo: 1 }, /Unknown eval settings/],
     [{ setups: { one: {}, two: {} } }, /same setup/],
     [{ setups: { one: {}, two: { "tools.native": "all" } } }, /same setup/],
     [{ setups: { one: {}, two: { systemPrompt: "shared" } } }, /same setup/],
-    [{ base: { completionPolicy: "none" }, setups: { one: { completionPolicy: null }, two: { completionPolicy: "summary" } } }, /same setup/],
+    [
+      {
+        base: { completionPolicy: "none" },
+        setups: { one: { completionPolicy: null }, two: { completionPolicy: "summary" } },
+      },
+      /same setup/,
+    ],
     [{ setups: { one: {}, two: { "features.context_management": true } } }, /same setup/],
     [{ setups: { one: {}, two: { "features.planning": false } } }, /same setup/],
-    [{ base: { features: { self_review: true } }, setups: { one: {}, two: { completionPolicy: "self_review" } } }, /same setup/],
+    [
+      {
+        base: { features: { self_review: true } },
+        setups: { one: {}, two: { completionPolicy: "self_review" } },
+      },
+      /same setup/,
+    ],
     [{ setups: { one: {}, two: { "features.checkpoints": false } } }, /same setup/],
-    [{ setups: { one: {}, two: { "features.context_management.control": "harness", "features.context_management.threshold": 0.85 } } }, /same setup/],
-    [{ setups: { one: { "features.working_memory": true }, two: { "features.working_memory.control": "model", "features.working_memory.capacity": 12 } } }, /same setup/],
+    [
+      {
+        setups: {
+          one: {},
+          two: {
+            "features.context_management.control": "harness",
+            "features.context_management.threshold": 0.85,
+          },
+        },
+      },
+      /same setup/,
+    ],
+    [
+      {
+        setups: {
+          one: { "features.working_memory": true },
+          two: {
+            "features.working_memory.control": "model",
+            "features.working_memory.capacity": 12,
+          },
+        },
+      },
+      /same setup/,
+    ],
     [{ base: { features: 17 } }, /./],
     [{ setups: { one: {}, two: { "features.streaming": false } } }, /cannot be compared/],
     [{ base: { features: { execution_budgets: false } } }, /execution_budgets on/],
-    [{ setups: undefined, sweep: { ...sweep, systemPrompt: ["shared", "typo"] }, coverage: "pairs" }, /No working setup has systemPrompt/],
+    [
+      {
+        setups: undefined,
+        sweep: { ...sweep, systemPrompt: ["shared", "typo"] },
+        coverage: "pairs",
+      },
+      /No working setup has systemPrompt/,
+    ],
     [{ setups: { one: { "features.nope": true } } }, /not a registered setting/],
     [{ compare: [["one", "three"]] }, /compare must list/],
-    [{ compare: [["one", "two"], ["two", "one"]] }, /same pair twice/],
+    [
+      {
+        compare: [
+          ["one", "two"],
+          ["two", "one"],
+        ],
+      },
+      /same pair twice/,
+    ],
     [{ repetitions: 3, temperature: 0 }, /temperature 0/],
-    [{ setups: undefined, sweep, coverage: "pairs", compare: [["s0-0", "s1-1"]] }, /cannot compare/],
+    [
+      { setups: undefined, sweep, coverage: "pairs", compare: [["s0-0", "s1-1"]] },
+      /cannot compare/,
+    ],
     [{ setups: { one: { "features.test_feedback": true } } }, /test command/],
     [{ setups: { one: { "features.verification_graph": true } } }, /Use checks/],
     [{ setups: { one: { checks: "always" } } }, /checks must be/],
@@ -129,7 +250,8 @@ test("a plan refuses mistakes before anything runs", () => {
     [{ models: ["ollama/x:cloud"] }, /models must list/],
     [{ limits: { requests: 1 } }, /limits needs/],
   ];
-  for (const [change, message] of cases) assert.throws(() => plan(change), message, JSON.stringify(change));
+  for (const [change, message] of cases)
+    assert.throws(() => plan(change), message, JSON.stringify(change));
 });
 
 test("pairs coverage includes every allowed pair and reports the rest", () => {
@@ -138,7 +260,10 @@ test("pairs coverage includes every allowed pair and reports the rest", () => {
   const { rows, impossible } = coverPairs(sizes, valid, 1);
   assert.ok(rows.every(valid));
   assert.ok(rows.length <= 20, `${rows.length} rows`);
-  assert.deepEqual(impossible, [[0, 1, 1, 2], [4, 1, 5, 0]]);
+  assert.deepEqual(impossible, [
+    [0, 1, 1, 2],
+    [4, 1, 5, 0],
+  ]);
   for (let i = 0; i < sizes.length; i++)
     for (let j = i + 1; j < sizes.length; j++)
       for (let a = 0; a < sizes[i]; a++)
@@ -159,14 +284,18 @@ test("the breakage sweep covers every registered setting", () => {
   const swept = Object.keys(read("pairs.json").sweep);
   const missing = registry
     .map((r) => r.path)
-    .filter((path) => !(path in skipped) && !swept.some((s) => s === path || s.startsWith(path + ".")));
+    .filter(
+      (path) => !(path in skipped) && !swept.some((s) => s === path || s.startsWith(path + ".")),
+    );
   assert.deepEqual(missing, [], "add new settings to eval/targeted/evals/pairs.json");
 });
 
 test("pairs that only work after two other changes are still covered", () => {
   const { tasks: _, ...rest } = read("pairs.json");
   const p = makePlan(rest, ["a"]);
-  assert.ok(p.setups.some((s) => s.profile.activation && s.profile.completionPolicy === "self_review"));
+  assert.ok(
+    p.setups.some((s) => s.profile.activation && s.profile.completionPolicy === "self_review"),
+  );
   assert.deepEqual(p.impossible, [
     'activation=["planning"] with features.native_tools=false',
     'activation=["planning"] with features.planning=false',
@@ -177,9 +306,16 @@ test("pairs that only work after two other changes are still covered", () => {
     'features.native_tools=false with tools.exposure="progressive"',
     'features.native_tools=false with tools.native="bash"',
   ]);
-  for (const activation of [["planning", "code_search"], ["planning", "code_search", "repository_map"]]) {
-    const q = makePlan({ ...rest, sweep: { ...rest.sweep, activation: [null, activation] } }, ["a"]);
-    assert.ok(q.setups.some((s) => s.profile.activation && s.profile.completionPolicy === "self_review"));
+  for (const activation of [
+    ["planning", "code_search"],
+    ["planning", "code_search", "repository_map"],
+  ]) {
+    const q = makePlan({ ...rest, sweep: { ...rest.sweep, activation: [null, activation] } }, [
+      "a",
+    ]);
+    assert.ok(
+      q.setups.some((s) => s.profile.activation && s.profile.completionPolicy === "self_review"),
+    );
     assert.ok(!q.impossible.some((x) => x.startsWith("activation") && x.includes("self_review")));
   }
   const linked = plan({
@@ -196,17 +332,34 @@ test("pairs that only work after two other changes are still covered", () => {
 test("every saved eval file makes a plan", () => {
   for (const file of readdirSync(EVALS)) {
     const { tasks, ...rest } = read(file);
-    assert.ok(makePlan(rest, selectTasks(tasks, false).map((t) => t.id)).schedule.length, file);
+    assert.ok(
+      makePlan(
+        rest,
+        selectTasks(tasks, false).map((t) => t.id),
+      ).schedule.length,
+      file,
+    );
   }
 });
 
 const row = (task: string, setup: string, passed: boolean, more: Partial<Row> = {}): Row => ({
-  model: "m", task, round: 1, setup, valid: true, passed, requests: 2, tokens: 10, ms: 1, ...more,
+  model: "m",
+  task,
+  round: 1,
+  setup,
+  valid: true,
+  passed,
+  requests: 2,
+  tokens: 10,
+  ms: 1,
+  ...more,
 });
 const names = Array.from({ length: 8 }, (_, i) => "t" + i);
 const both = (rounds = 1) =>
   names.flatMap((task) =>
-    Array.from({ length: rounds }, (_, r) => ["a", "b"].map((setup) => ({ model: "m", task, round: r + 1, setup }))).flat(),
+    Array.from({ length: rounds }, (_, r) =>
+      ["a", "b"].map((setup) => ({ model: "m", task, round: r + 1, setup })),
+    ).flat(),
   );
 
 test("the verdict maths matches hand-worked values", () => {
@@ -215,13 +368,17 @@ test("the verdict maths matches hand-worked values", () => {
   assert.equal(signFlip([0, 0]), 1);
   assert.equal(signFlip([1, 1, 1, -1]), 10 / 16);
   assert.ok(Math.abs(signFlip(Array(20).fill(1))) < 0.001);
-  [0.03, 0.06, 0.06].forEach((want, i) => assert.ok(Math.abs(holm([0.01, 0.04, 0.03])[i] - want) < 1e-12));
+  [0.03, 0.06, 0.06].forEach((want, i) =>
+    assert.ok(Math.abs(holm([0.01, 0.04, 0.03])[i] - want) < 1e-12),
+  );
   assert.deepEqual(interval([1, 1, 1]), [1, 1]);
 });
 
 test("a comparison counts each task once, however often it was repeated", () => {
   const schedule = both(3);
-  const rows = schedule.map((s) => row(s.task, s.setup, s.task === "t0" && s.setup === "b", { round: s.round }));
+  const rows = schedule.map((s) =>
+    row(s.task, s.setup, s.task === "t0" && s.setup === "b", { round: s.round }),
+  );
   const [v] = verdicts(rows, { compare: [["a", "b"]], schedule });
   assert.equal(v.tasks, 8);
   assert.equal(v.lift, 1 / 8);
@@ -235,9 +392,17 @@ test("verdicts report better, worse and incomplete", () => {
   const better = schedule.map((s) => row(s.task, s.setup, s.setup === "b"));
   assert.equal(verdicts(better, { compare: [["a", "b"]], schedule })[0].result, "better");
   assert.equal(verdicts(better, { compare: [["b", "a"]], schedule })[0].result, "worse");
-  assert.equal(verdicts(better.slice(1), { compare: [["a", "b"]], schedule })[0].result, "incomplete");
-  const three = names.flatMap((task) => ["a", "b", "c"].map((setup) => ({ model: "m", task, round: 1, setup })));
-  const compare: [string, string][] = [["a", "b"], ["a", "c"]];
+  assert.equal(
+    verdicts(better.slice(1), { compare: [["a", "b"]], schedule })[0].result,
+    "incomplete",
+  );
+  const three = names.flatMap((task) =>
+    ["a", "b", "c"].map((setup) => ({ model: "m", task, round: 1, setup })),
+  );
+  const compare: [string, string][] = [
+    ["a", "b"],
+    ["a", "c"],
+  ];
   const rows = three.map((s) => row(s.task, s.setup, s.setup === "b" && s.task < "t6"));
   const whole = verdicts(rows, { compare, schedule: three });
   const part = verdicts(rows.slice(0, -1), { compare, schedule: three });
@@ -250,10 +415,23 @@ test("verdicts report better, worse and incomplete", () => {
 
 test("two versions of Keel can share the same settings, but the same version twice is refused", () => {
   const versions = (before?: unknown, after?: unknown) =>
-    plan({ setups: { before: before === undefined ? {} : { keel: before }, after: after === undefined ? {} : { keel: after } }, compare: [["before", "after"]] }, names);
-  assert.deepEqual(versions("main").setups.map((s) => s.keel), ["main", undefined]);
+    plan(
+      {
+        setups: {
+          before: before === undefined ? {} : { keel: before },
+          after: after === undefined ? {} : { keel: after },
+        },
+        compare: [["before", "after"]],
+      },
+      names,
+    );
+  assert.deepEqual(
+    versions("main").setups.map((s) => s.keel),
+    ["main", undefined],
+  );
   assert.throws(() => versions("main", "main"), /same setup/);
-  for (const bad of ["--output=x", "", 3, "a b", "a:b"]) assert.throws(() => versions(bad), /must be a Git commit/);
+  for (const bad of ["--output=x", "", 3, "a b", "a:b"])
+    assert.throws(() => versions(bad), /must be a Git commit/);
 });
 
 test("a verdict says how small a gain it could have noticed", () => {
@@ -265,7 +443,13 @@ test("a verdict says how small a gain it could have noticed", () => {
 });
 
 test("a two by two sweep reports the extra effect of both together", () => {
-  const p = plan({ setups: undefined, sweep: { "features.loop_detection": [true, false], "features.adaptive_retry": [true, false] } }, names);
+  const p = plan(
+    {
+      setups: undefined,
+      sweep: { "features.loop_detection": [true, false], "features.adaptive_retry": [true, false] },
+    },
+    names,
+  );
   const last = p.setups[3].name;
   const rows = p.schedule.map((s) => row(s.task, s.setup, s.setup === last, { model: s.model }));
   const [v] = verdicts(rows, p);
@@ -278,18 +462,30 @@ test("the spending cap stops a request before it is sent", async (t) => {
   let sent = 0;
   let savedWhenSent = 0;
   const original = globalThis.fetch;
-  globalThis.fetch = async () => (sent++, (savedWhenSent = saved.length), new Response(JSON.stringify({ usage: { prompt_tokens: 100, completion_tokens: 10 } })));
+  globalThis.fetch = async () => (
+    sent++,
+    (savedWhenSent = saved.length),
+    new Response(JSON.stringify({ usage: { prompt_tokens: 100, completion_tokens: 10 } }))
+  );
   t.after(() => (globalThis.fetch = original));
   const saved: number[] = [];
   const spending = new Spending(0.05, 0, (usd) => saved.push(usd));
-  const ask = live("http://x.test/v1", "k", { maxReplyTokens: 1000 }, { price: { input: 1, output: 10 }, spending });
+  const ask = live(
+    "http://x.test/v1",
+    "k",
+    { maxReplyTokens: 1000 },
+    { price: { input: 1, output: 10 }, spending },
+  );
   const body = JSON.stringify({ model: "m", messages: [] });
   await ask("/v1/chat/completions", body, new AbortController().signal);
   assert.ok(Math.abs(spending.spent - 0.0002) < 1e-9);
   assert.equal(savedWhenSent, 1);
   assert.equal(saved.at(-1), spending.spent);
   spending.spent = 0.045;
-  await assert.rejects(ask("/v1/chat/completions", body, new AbortController().signal), /Spending cap/);
+  await assert.rejects(
+    ask("/v1/chat/completions", body, new AbortController().signal),
+    /Spending cap/,
+  );
   assert.equal(sent, 1);
 });
 
@@ -340,7 +536,12 @@ test("a request that fails after it was sent keeps its full reserved cost", asyn
   globalThis.fetch = async () => Promise.reject(Error("lost"));
   t.after(() => (globalThis.fetch = original));
   const spending = new Spending(1, 0);
-  const ask = live("http://x.test/v1", undefined, { maxReplyTokens: 1000 }, { price: { input: 1, output: 10 }, spending });
+  const ask = live(
+    "http://x.test/v1",
+    undefined,
+    { maxReplyTokens: 1000 },
+    { price: { input: 1, output: 10 }, spending },
+  );
   await assert.rejects(ask("/v1/chat/completions", "{}", new AbortController().signal), /lost/);
   assert.ok(spending.spent >= 0.01);
 });
@@ -348,7 +549,11 @@ test("a request that fails after it was sent keeps its full reserved cost", asyn
 test("every raw reply is recorded", async () => {
   const exchanges: Exchange[] = [];
   const ask = recording(scripted("two-blocks", loadTask("page-edges")), exchanges);
-  await ask("/v1/chat/completions", JSON.stringify({ model: "m", messages: [{ role: "user", content: "x" }] }), new AbortController().signal);
+  await ask(
+    "/v1/chat/completions",
+    JSON.stringify({ model: "m", messages: [{ role: "user", content: "x" }] }),
+    new AbortController().signal,
+  );
   assert.equal(exchanges.length, 1);
   assert.match(JSON.stringify(exchanges[0].reply), /pwd/);
 });
@@ -377,16 +582,26 @@ test("each check mode makes a valid graph, and only one of them repairs", () => 
     const graph = p.verificationGraph as { limits: { repairs: number }; nodes: object };
     assert.equal(graph.limits.repairs, mode === "repair" ? 3 : 0);
     assert.equal("repair" in graph.nodes, mode === "repair");
-    assert.equal((p.features!.verification_graph as { control: string }).control, mode === "observe" ? "observe" : "harness");
+    assert.equal(
+      (p.features!.verification_graph as { control: string }).control,
+      mode === "observe" ? "observe" : "harness",
+    );
   }
 });
 
 test("the visible checks run without leaving a file the model could read", async () => {
   const work = mkdtempSync(join(tmpdir(), "keel-checks-"));
-  const file = 'import sys\nprint(open("answer").read(), __file__, file=sys.stderr)\nsys.exit(open("answer").read() != "good")';
-  const node = (withChecks({}, { "check.py": Buffer.from(file).toString("base64") }, "stop").verificationGraph as Graph).nodes.tests;
+  const file =
+    'import sys\nprint(open("answer").read(), __file__, file=sys.stderr)\nsys.exit(open("answer").read() != "good")';
+  const node = (
+    withChecks({}, { "check.py": Buffer.from(file).toString("base64") }, "stop")
+      .verificationGraph as Graph
+  ).nodes.tests;
   assert.ok(node.type === "command");
-  for (const [answer, status] of [["good", 0], ["bad", 1]] as const) {
+  for (const [answer, status] of [
+    ["good", 0],
+    ["bad", 1],
+  ] as const) {
     writeFileSync(join(work, "answer"), answer);
     const r = await command(node.argv!, 30_000, undefined, "", { env: process.env, cwd: work });
     assert.equal(r.status, status, r.stderr);
@@ -400,7 +615,10 @@ test("editing or deleting a protected file fails a run, and a new file is only n
   const task = loadTask("page-edges");
   const after = { ...task.files, ...task.solution };
   assert.deepEqual(changes(task, after), { damaged: [], extra: [] });
-  assert.deepEqual(changes(task, { ...after, "example.mjs": "eA==", "notes.txt": "" }), { damaged: ["example.mjs"], extra: ["notes.txt"] });
+  assert.deepEqual(changes(task, { ...after, "example.mjs": "eA==", "notes.txt": "" }), {
+    damaged: ["example.mjs"],
+    extra: ["notes.txt"],
+  });
   const { "example.mjs": _, ...rest } = after;
   assert.deepEqual(changes(task, rest).damaged, ["example.mjs"]);
 });
@@ -410,6 +628,9 @@ test("a task folder with a missing part is refused", (t) => {
   t.after(() => rmSync(root, { recursive: true }));
   mkdirSync(join(root, "x", "files"), { recursive: true });
   writeFileSync(join(root, "x", "files", "a.txt"), "a");
-  writeFileSync(join(root, "x", "task.json"), JSON.stringify({ kind: "shell", split: "compare", prompt: "p", mayChange: ["a.txt"] }));
+  writeFileSync(
+    join(root, "x", "task.json"),
+    JSON.stringify({ kind: "shell", split: "compare", prompt: "p", mayChange: ["a.txt"] }),
+  );
   assert.throws(() => loadTask("x", root), /hidden\/check/);
 });

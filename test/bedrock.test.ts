@@ -1,9 +1,18 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { fromConverse, streamConverter, toConverse, type OpenAIRequest, type StreamEvent } from "../bedrock/convert.ts";
+import {
+  fromConverse,
+  streamConverter,
+  toConverse,
+  type OpenAIRequest,
+  type StreamEvent,
+} from "../bedrock/convert.ts";
 import { readReply } from "../features/streaming.ts";
 
-const req = (messages: OpenAIRequest["messages"], extra: Partial<OpenAIRequest> = {}): OpenAIRequest => ({
+const req = (
+  messages: OpenAIRequest["messages"],
+  extra: Partial<OpenAIRequest> = {},
+): OpenAIRequest => ({
   model: "m",
   messages,
   ...extra,
@@ -11,11 +20,13 @@ const req = (messages: OpenAIRequest["messages"], extra: Partial<OpenAIRequest> 
 
 describe("toConverse", () => {
   test("moves system messages out and keeps user and assistant turns", () => {
-    const out = toConverse(req([
-      { role: "system", content: "be brief" },
-      { role: "user", content: "hi" },
-      { role: "assistant", content: "hello" },
-    ]));
+    const out = toConverse(
+      req([
+        { role: "system", content: "be brief" },
+        { role: "user", content: "hi" },
+        { role: "assistant", content: "hello" },
+      ]),
+    );
     assert.deepEqual(out.system, [{ text: "be brief" }]);
     assert.deepEqual(out.messages, [
       { role: "user", content: [{ text: "hi" }] },
@@ -25,43 +36,81 @@ describe("toConverse", () => {
   });
 
   test("turns tool definitions into a tool config", () => {
-    const out = toConverse(req([{ role: "user", content: "x" }], {
-      tools: [{ type: "function", function: { name: "bash", description: "run", parameters: { type: "object", properties: {} } } }],
-    }));
+    const out = toConverse(
+      req([{ role: "user", content: "x" }], {
+        tools: [
+          {
+            type: "function",
+            function: {
+              name: "bash",
+              description: "run",
+              parameters: { type: "object", properties: {} },
+            },
+          },
+        ],
+      }),
+    );
     assert.deepEqual(out.toolConfig, {
-      tools: [{ toolSpec: { name: "bash", description: "run", inputSchema: { json: { type: "object", properties: {} } } } }],
+      tools: [
+        {
+          toolSpec: {
+            name: "bash",
+            description: "run",
+            inputSchema: { json: { type: "object", properties: {} } },
+          },
+        },
+      ],
     });
   });
 
   test("turns assistant tool calls into toolUse blocks after the text", () => {
-    const out = toConverse(req([
-      { role: "user", content: "task" },
-      {
-        role: "assistant",
-        content: "Looking.",
-        tool_calls: [{ id: "t1", type: "function", function: { name: "bash", arguments: '{"command":"ls"}' } }],
-      },
-    ]));
+    const out = toConverse(
+      req([
+        { role: "user", content: "task" },
+        {
+          role: "assistant",
+          content: "Looking.",
+          tool_calls: [
+            {
+              id: "t1",
+              type: "function",
+              function: { name: "bash", arguments: '{"command":"ls"}' },
+            },
+          ],
+        },
+      ]),
+    );
     assert.deepEqual(out.messages[1], {
       role: "assistant",
-      content: [{ text: "Looking." }, { toolUse: { toolUseId: "t1", name: "bash", input: { command: "ls" } } }],
+      content: [
+        { text: "Looking." },
+        { toolUse: { toolUseId: "t1", name: "bash", input: { command: "ls" } } },
+      ],
     });
   });
 
   test("puts reasoning blocks first, in order, with signatures and redacted bytes, before text and toolUse", () => {
-    const out = toConverse(req([
-      { role: "user", content: "task" },
-      {
-        role: "assistant",
-        content: "Looking.",
-        tool_calls: [{ id: "t1", type: "function", function: { name: "bash", arguments: '{"command":"ls"}' } }],
-        reasoning_details: [
-          { type: "reasoning.text", text: "", signature: "sig-1" },
-          { type: "reasoning.encrypted", data: "AAEC/w==" },
-          { type: "reasoning.text", text: "plain" },
-        ],
-      },
-    ]));
+    const out = toConverse(
+      req([
+        { role: "user", content: "task" },
+        {
+          role: "assistant",
+          content: "Looking.",
+          tool_calls: [
+            {
+              id: "t1",
+              type: "function",
+              function: { name: "bash", arguments: '{"command":"ls"}' },
+            },
+          ],
+          reasoning_details: [
+            { type: "reasoning.text", text: "", signature: "sig-1" },
+            { type: "reasoning.encrypted", data: "AAEC/w==" },
+            { type: "reasoning.text", text: "plain" },
+          ],
+        },
+      ]),
+    );
     assert.deepEqual(out.messages[1].content, [
       { reasoningContent: { reasoningText: { text: "", signature: "sig-1" } } },
       { reasoningContent: { redactedContent: Buffer.from([0, 1, 2, 255]) } },
@@ -72,56 +121,106 @@ describe("toConverse", () => {
   });
 
   test("a reply with only reasoning still has a text block after it", () => {
-    const out = toConverse(req([
-      { role: "user", content: "task" },
-      { role: "assistant", content: "", reasoning_details: [{ type: "reasoning.text", text: "hm" }] },
-    ]));
-    assert.deepEqual(out.messages[1].content, [{ reasoningContent: { reasoningText: { text: "hm" } } }, { text: "(empty)" }]);
+    const out = toConverse(
+      req([
+        { role: "user", content: "task" },
+        {
+          role: "assistant",
+          content: "",
+          reasoning_details: [{ type: "reasoning.text", text: "hm" }],
+        },
+      ]),
+    );
+    assert.deepEqual(out.messages[1].content, [
+      { reasoningContent: { reasoningText: { text: "hm" } } },
+      { text: "(empty)" },
+    ]);
   });
 
   test("skips thinking with neither text nor a signature", () => {
     type Details = OpenAIRequest["messages"][number]["reasoning_details"];
-    const details = [{ type: "reasoning.text", text: "" }, { type: "reasoning.text", text: "kept" }] as Details;
-    const out = toConverse(req([{ role: "user", content: "task" }, { role: "assistant", content: "ok", reasoning_details: details }]));
-    assert.deepEqual(out.messages[1].content, [{ reasoningContent: { reasoningText: { text: "kept" } } }, { text: "ok" }]);
+    const details = [
+      { type: "reasoning.text", text: "" },
+      { type: "reasoning.text", text: "kept" },
+    ] as Details;
+    const out = toConverse(
+      req([
+        { role: "user", content: "task" },
+        { role: "assistant", content: "ok", reasoning_details: details },
+      ]),
+    );
+    assert.deepEqual(out.messages[1].content, [
+      { reasoningContent: { reasoningText: { text: "kept" } } },
+      { text: "ok" },
+    ]);
   });
 
   test("ignores reasoning details of a type it doesn't know", () => {
-    const details = [{ type: "reasoning.summary", summary: "x" }] as unknown as OpenAIRequest["messages"][number]["reasoning_details"];
-    const out = toConverse(req([{ role: "user", content: "task" }, { role: "assistant", content: "ok", reasoning_details: details }]));
+    const details = [
+      { type: "reasoning.summary", summary: "x" },
+    ] as unknown as OpenAIRequest["messages"][number]["reasoning_details"];
+    const out = toConverse(
+      req([
+        { role: "user", content: "task" },
+        { role: "assistant", content: "ok", reasoning_details: details },
+      ]),
+    );
     assert.deepEqual(out.messages[1].content, [{ text: "ok" }]);
   });
 
   test("replays a tool name Bedrock would reject with only the characters it accepts", () => {
-    const out = toConverse(req([
-      { role: "user", content: "task" },
-      { role: "assistant", content: null, tool_calls: [{ id: "t1", type: "function", function: { name: "<|channel|>", arguments: "{}" } }] },
-    ]));
-    assert.equal((out.messages[1].content[0] as { toolUse: { name: string } }).toolUse.name, "__channel__");
+    const out = toConverse(
+      req([
+        { role: "user", content: "task" },
+        {
+          role: "assistant",
+          content: null,
+          tool_calls: [
+            { id: "t1", type: "function", function: { name: "<|channel|>", arguments: "{}" } },
+          ],
+        },
+      ]),
+    );
+    assert.equal(
+      (out.messages[1].content[0] as { toolUse: { name: string } }).toolUse.name,
+      "__channel__",
+    );
   });
 
   test("an assistant message with only tool calls has no empty text block", () => {
-    const out = toConverse(req([
-      { role: "user", content: "task" },
-      { role: "assistant", content: null, tool_calls: [{ id: "t1", type: "function", function: { name: "read", arguments: '{"path":"a"}' } }] },
-    ]));
-    assert.deepEqual(out.messages[1].content, [{ toolUse: { toolUseId: "t1", name: "read", input: { path: "a" } } }]);
+    const out = toConverse(
+      req([
+        { role: "user", content: "task" },
+        {
+          role: "assistant",
+          content: null,
+          tool_calls: [
+            { id: "t1", type: "function", function: { name: "read", arguments: '{"path":"a"}' } },
+          ],
+        },
+      ]),
+    );
+    assert.deepEqual(out.messages[1].content, [
+      { toolUse: { toolUseId: "t1", name: "read", input: { path: "a" } } },
+    ]);
   });
 
   test("groups consecutive tool results into one user turn", () => {
-    const out = toConverse(req([
-      { role: "user", content: "task" },
-      {
-        role: "assistant",
-        content: null,
-        tool_calls: [
-          { id: "a", type: "function", function: { name: "bash", arguments: "{}" } },
-          { id: "b", type: "function", function: { name: "bash", arguments: "{}" } },
-        ],
-      },
-      { role: "tool", tool_call_id: "a", content: "out a" },
-      { role: "tool", tool_call_id: "b", content: "" },
-    ]));
+    const out = toConverse(
+      req([
+        { role: "user", content: "task" },
+        {
+          role: "assistant",
+          content: null,
+          tool_calls: [
+            { id: "a", type: "function", function: { name: "bash", arguments: "{}" } },
+            { id: "b", type: "function", function: { name: "bash", arguments: "{}" } },
+          ],
+        },
+        { role: "tool", tool_call_id: "a", content: "out a" },
+        { role: "tool", tool_call_id: "b", content: "" },
+      ]),
+    );
     assert.equal(out.messages.length, 3);
     assert.deepEqual(out.messages[2], {
       role: "user",
@@ -133,12 +232,18 @@ describe("toConverse", () => {
   });
 
   test("puts tool results before any text in the same user turn", () => {
-    const out = toConverse(req([
-      { role: "user", content: "task" },
-      { role: "assistant", content: null, tool_calls: [{ id: "a", type: "function", function: { name: "bash", arguments: "{}" } }] },
-      { role: "tool", tool_call_id: "a", content: "out" },
-      { role: "user", content: "keep going" },
-    ]));
+    const out = toConverse(
+      req([
+        { role: "user", content: "task" },
+        {
+          role: "assistant",
+          content: null,
+          tool_calls: [{ id: "a", type: "function", function: { name: "bash", arguments: "{}" } }],
+        },
+        { role: "tool", tool_call_id: "a", content: "out" },
+        { role: "user", content: "keep going" },
+      ]),
+    );
     assert.deepEqual(out.messages[2].content, [
       { toolResult: { toolUseId: "a", content: [{ text: "out" }] } },
       { text: "keep going" },
@@ -146,11 +251,21 @@ describe("toConverse", () => {
   });
 
   test("keeps arguments that are not valid JSON so the model can see them", () => {
-    const out = toConverse(req([
-      { role: "user", content: "task" },
-      { role: "assistant", content: null, tool_calls: [{ id: "a", type: "function", function: { name: "bash", arguments: "{oops" } }] },
-    ]));
-    assert.deepEqual(out.messages[1].content, [{ toolUse: { toolUseId: "a", name: "bash", input: { raw: "{oops" } } }]);
+    const out = toConverse(
+      req([
+        { role: "user", content: "task" },
+        {
+          role: "assistant",
+          content: null,
+          tool_calls: [
+            { id: "a", type: "function", function: { name: "bash", arguments: "{oops" } },
+          ],
+        },
+      ]),
+    );
+    assert.deepEqual(out.messages[1].content, [
+      { toolUse: { toolUseId: "a", name: "bash", input: { raw: "{oops" } } },
+    ]);
   });
 
   test("starts with a user turn even if the history doesn't", () => {
@@ -159,14 +274,22 @@ describe("toConverse", () => {
   });
 
   test("merges consecutive plain user messages", () => {
-    const out = toConverse(req([{ role: "user", content: "a" }, { role: "user", content: "b" }]));
+    const out = toConverse(
+      req([
+        { role: "user", content: "a" },
+        { role: "user", content: "b" },
+      ]),
+    );
     assert.deepEqual(out.messages, [{ role: "user", content: [{ text: "a" }, { text: "b" }] }]);
   });
 });
 
 describe("fromConverse", () => {
   test("returns plain text as an assistant message", () => {
-    const out = fromConverse({ output: { message: { content: [{ text: "done" }] } }, stopReason: "end_turn" }, "m");
+    const out = fromConverse(
+      { output: { message: { content: [{ text: "done" }] } }, stopReason: "end_turn" },
+      "m",
+    );
     assert.deepEqual(out.choices[0].message, { role: "assistant", content: "done" });
     assert.equal(out.choices[0].finish_reason, "stop");
   });
@@ -174,7 +297,14 @@ describe("fromConverse", () => {
   test("returns toolUse blocks as tool calls with JSON arguments", () => {
     const out = fromConverse(
       {
-        output: { message: { content: [{ text: "Checking." }, { toolUse: { toolUseId: "x1", name: "read", input: { path: "a.py" } } }] } },
+        output: {
+          message: {
+            content: [
+              { text: "Checking." },
+              { toolUse: { toolUseId: "x1", name: "read", input: { path: "a.py" } } },
+            ],
+          },
+        },
         stopReason: "tool_use",
         usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
       },
@@ -183,7 +313,9 @@ describe("fromConverse", () => {
     assert.deepEqual(out.choices[0].message, {
       role: "assistant",
       content: "Checking.",
-      tool_calls: [{ id: "x1", type: "function", function: { name: "read", arguments: '{"path":"a.py"}' } }],
+      tool_calls: [
+        { id: "x1", type: "function", function: { name: "read", arguments: '{"path":"a.py"}' } },
+      ],
     });
     assert.equal(out.choices[0].finish_reason, "tool_calls");
     assert.deepEqual(out.usage, {
@@ -195,27 +327,53 @@ describe("fromConverse", () => {
   });
 
   test("counts cache reads and writes as input and reports them in prompt_tokens_details", () => {
-    const usage = { inputTokens: 4, outputTokens: 7, totalTokens: 911, cacheReadInputTokens: 800, cacheWriteInputTokens: 100 };
-    assert.deepEqual(fromConverse({ output: { message: { content: [{ text: "hi" }] } }, usage }, "m").usage, {
-      prompt_tokens: 904,
-      completion_tokens: 7,
-      total_tokens: 911,
-      prompt_tokens_details: { cached_tokens: 800, cache_write_tokens: 100 },
-    });
+    const usage = {
+      inputTokens: 4,
+      outputTokens: 7,
+      totalTokens: 911,
+      cacheReadInputTokens: 800,
+      cacheWriteInputTokens: 100,
+    };
+    assert.deepEqual(
+      fromConverse({ output: { message: { content: [{ text: "hi" }] } }, usage }, "m").usage,
+      {
+        prompt_tokens: 904,
+        completion_tokens: 7,
+        total_tokens: 911,
+        prompt_tokens_details: { cached_tokens: 800, cache_write_tokens: 100 },
+      },
+    );
   });
 
   test("rejects a reply cut off by the context window as a client error", () => {
-    const out = { output: { message: { content: [{ text: "partial" }] } }, stopReason: "model_context_window_exceeded" };
-    assert.throws(() => fromConverse(out, "m"), { name: "ContextWindowExceeded", status: 400, message: /maximum context length/ });
+    const out = {
+      output: { message: { content: [{ text: "partial" }] } },
+      stopReason: "model_context_window_exceeded",
+    };
+    assert.throws(() => fromConverse(out, "m"), {
+      name: "ContextWindowExceeded",
+      status: 400,
+      message: /maximum context length/,
+    });
   });
 
   test("a tool-only reply has null content", () => {
-    const out = fromConverse({ output: { message: { content: [{ toolUse: { toolUseId: "x", name: "bash", input: {} } }] } } }, "m");
+    const out = fromConverse(
+      {
+        output: {
+          message: { content: [{ toolUse: { toolUseId: "x", name: "bash", input: {} } }] },
+        },
+      },
+      "m",
+    );
     assert.equal(out.choices[0].message.content, null);
   });
 
   test("reports a cut-off reply as length", () => {
-    const out = fromConverse({ output: { message: { content: [{ text: "partial" }] } }, stopReason: "max_tokens" }, "m");
+    const out = fromConverse(
+      { output: { message: { content: [{ text: "partial" }] } }, stopReason: "max_tokens" },
+      "m",
+    );
     assert.equal(out.choices[0].finish_reason, "length");
   });
 
@@ -226,16 +384,20 @@ describe("fromConverse", () => {
       { reasoningContent: { reasoningText: { text: "Second." } } },
       { text: "Done." },
     ];
-    assert.deepEqual(fromConverse({ output: { message: { content } }, stopReason: "end_turn" }, "m").choices[0].message, {
-      role: "assistant",
-      content: "Done.",
-      reasoning: "First. Second.",
-      reasoning_details: [
-        { type: "reasoning.text", text: "First. ", signature: "sig" },
-        { type: "reasoning.encrypted", data: "AAEC/w==" },
-        { type: "reasoning.text", text: "Second." },
-      ],
-    });
+    assert.deepEqual(
+      fromConverse({ output: { message: { content } }, stopReason: "end_turn" }, "m").choices[0]
+        .message,
+      {
+        role: "assistant",
+        content: "Done.",
+        reasoning: "First. Second.",
+        reasoning_details: [
+          { type: "reasoning.text", text: "First. ", signature: "sig" },
+          { type: "reasoning.encrypted", data: "AAEC/w==" },
+          { type: "reasoning.text", text: "Second." },
+        ],
+      },
+    );
   });
 
   test("reasoning with a signature but no text has details and no reasoning text", () => {
@@ -245,11 +407,14 @@ describe("fromConverse", () => {
     ];
     const message = fromConverse({ output: { message: { content } } }, "m").choices[0].message;
     assert.equal("reasoning" in message, false);
-    assert.deepEqual(message.reasoning_details, [{ type: "reasoning.text", text: "", signature: "sig" }]);
+    assert.deepEqual(message.reasoning_details, [
+      { type: "reasoning.text", text: "", signature: "sig" },
+    ]);
   });
 
   test("a reply without reasoning has no reasoning fields", () => {
-    const message = fromConverse({ output: { message: { content: [{ text: "hi" }] } } }, "m").choices[0].message;
+    const message = fromConverse({ output: { message: { content: [{ text: "hi" }] } } }, "m")
+      .choices[0].message;
     assert.ok(!("reasoning" in message) && !("reasoning_details" in message));
   });
 
@@ -260,7 +425,11 @@ describe("fromConverse", () => {
       { text: "Running." },
       { toolUse: { toolUseId: "r", name: "bash", input: { command: "ls" } } },
     ];
-    const reply = JSON.parse(JSON.stringify(fromConverse({ output: { message: { content } }, stopReason: "tool_use" }, "m")));
+    const reply = JSON.parse(
+      JSON.stringify(
+        fromConverse({ output: { message: { content } }, stopReason: "tool_use" }, "m"),
+      ),
+    );
     const back = toConverse(req([{ role: "user", content: "task" }, reply.choices[0].message]));
     assert.deepEqual(back.messages[1].content, [
       { reasoningContent: { reasoningText: { text: "Plan.", signature: "c2ln" } } },
@@ -272,34 +441,56 @@ describe("fromConverse", () => {
 
   test("a round trip through both directions keeps the tool call", () => {
     const reply = fromConverse(
-      { output: { message: { content: [{ toolUse: { toolUseId: "r", name: "bash", input: { command: "ls" } } }] } } },
+      {
+        output: {
+          message: {
+            content: [{ toolUse: { toolUseId: "r", name: "bash", input: { command: "ls" } } }],
+          },
+        },
+      },
       "m",
     );
-    const back = toConverse(req([{ role: "user", content: "task" }, reply.choices[0].message as OpenAIRequest["messages"][number]]));
-    assert.deepEqual(back.messages[1].content, [{ toolUse: { toolUseId: "r", name: "bash", input: { command: "ls" } } }]);
+    const back = toConverse(
+      req([
+        { role: "user", content: "task" },
+        reply.choices[0].message as OpenAIRequest["messages"][number],
+      ]),
+    );
+    assert.deepEqual(back.messages[1].content, [
+      { toolUse: { toolUseId: "r", name: "bash", input: { command: "ls" } } },
+    ]);
   });
 });
 
-const delta = (contentBlockIndex: number, d: NonNullable<StreamEvent["contentBlockDelta"]>["delta"]): StreamEvent => ({
+const delta = (
+  contentBlockIndex: number,
+  d: NonNullable<StreamEvent["contentBlockDelta"]>["delta"],
+): StreamEvent => ({
   contentBlockDelta: { contentBlockIndex, delta: d },
 });
 const toolStart = (contentBlockIndex: number, toolUseId: string, name: string): StreamEvent => ({
   contentBlockStart: { contentBlockIndex, start: { toolUse: { toolUseId, name } } },
 });
-const stop = (contentBlockIndex: number): StreamEvent => ({ contentBlockStop: { contentBlockIndex } });
-const end = (stopReason: string, usage = { inputTokens: 3, outputTokens: 2, totalTokens: 5 }): StreamEvent[] => [
-  { messageStop: { stopReason } },
-  { metadata: { usage } },
-];
+const stop = (contentBlockIndex: number): StreamEvent => ({
+  contentBlockStop: { contentBlockIndex },
+});
+const end = (
+  stopReason: string,
+  usage = { inputTokens: 3, outputTokens: 2, totalTokens: 5 },
+): StreamEvent[] => [{ messageStop: { stopReason } }, { metadata: { usage } }];
 
 function convert(events: StreamEvent[]) {
   const c = streamConverter("m");
   const chunks = events.flatMap((e) => c.push(e));
-  type Chunk = { choices: { delta: Record<string, unknown>; finish_reason: string | null }[]; usage?: unknown };
+  type Chunk = {
+    choices: { delta: Record<string, unknown>; finish_reason: string | null }[];
+    usage?: unknown;
+  };
   return { chunks: [...chunks, ...c.end()] as Chunk[], seen: c.seen };
 }
 
-const deltas = (events: StreamEvent[]) => convert(events).chunks.flatMap((c) => c.choices.map((ch) => ch.delta));
+const deltas = (events: StreamEvent[]) =>
+  convert(events).chunks.flatMap((c) => c.choices.map((ch) => ch.delta));
 
 async function assemble(chunks: object[]) {
   const body = chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("") + "data: [DONE]\n\n";
@@ -308,8 +499,17 @@ async function assemble(chunks: object[]) {
 
 describe("streamConverter", () => {
   test("streams text as content deltas and ends with the finish reason and usage", () => {
-    const { chunks } = convert([delta(0, { text: "" }), delta(0, { text: "Hel" }), delta(0, { text: "lo" }), stop(0), ...end("end_turn")]);
-    assert.deepEqual(chunks.map((c) => c.choices[0]?.delta), [{ content: "Hel" }, { content: "lo" }, {}, undefined]);
+    const { chunks } = convert([
+      delta(0, { text: "" }),
+      delta(0, { text: "Hel" }),
+      delta(0, { text: "lo" }),
+      stop(0),
+      ...end("end_turn"),
+    ]);
+    assert.deepEqual(
+      chunks.map((c) => c.choices[0]?.delta),
+      [{ content: "Hel" }, { content: "lo" }, {}, undefined],
+    );
     assert.equal(chunks.at(-2)!.choices[0].finish_reason, "stop");
     assert.deepEqual(chunks.at(-1), {
       id: (chunks[0] as unknown as { id: string }).id,
@@ -338,10 +538,18 @@ describe("streamConverter", () => {
       ...end("tool_use"),
     ];
     assert.deepEqual(deltas(events).slice(1, 5), [
-      { tool_calls: [{ index: 0, id: "t1", type: "function", function: { name: "bash", arguments: "" } }] },
+      {
+        tool_calls: [
+          { index: 0, id: "t1", type: "function", function: { name: "bash", arguments: "" } },
+        ],
+      },
       { tool_calls: [{ index: 0, function: { arguments: '{"comm' } }] },
       { tool_calls: [{ index: 0, function: { arguments: 'and":"ls"}' } }] },
-      { tool_calls: [{ index: 1, id: "t2", type: "function", function: { name: "read", arguments: "" } }] },
+      {
+        tool_calls: [
+          { index: 1, id: "t2", type: "function", function: { name: "read", arguments: "" } },
+        ],
+      },
     ]);
     assert.equal(convert(events).chunks.at(-2)!.choices[0].finish_reason, "tool_calls");
   });
@@ -358,7 +566,10 @@ describe("streamConverter", () => {
     assert.deepEqual(deltas(events).slice(0, 3), [
       { reasoning_details: [{ type: "reasoning.text", index: 0, text: "" }] },
       { reasoning_details: [{ type: "reasoning.text", index: 0, text: "", signature: "sig" }] },
-      { reasoning: "Think.", reasoning_details: [{ type: "reasoning.text", index: 1, text: "Think." }] },
+      {
+        reasoning: "Think.",
+        reasoning_details: [{ type: "reasoning.text", index: 1, text: "Think." }],
+      },
     ]);
     assert.equal(convert(events).seen.reasoning, 2);
   });
@@ -370,17 +581,29 @@ describe("streamConverter", () => {
       stop(0),
       ...end("end_turn"),
     ];
-    assert.deepEqual(deltas(events)[0], { reasoning_details: [{ type: "reasoning.encrypted", index: 0, data: "AAEC/w==" }] });
+    assert.deepEqual(deltas(events)[0], {
+      reasoning_details: [{ type: "reasoning.encrypted", index: 0, data: "AAEC/w==" }],
+    });
   });
 
   test("reports a reply cut off at the output limit as length", () => {
-    assert.equal(convert([delta(0, { text: "par" }), ...end("max_tokens")]).chunks.at(-2)!.choices[0].finish_reason, "length");
+    assert.equal(
+      convert([delta(0, { text: "par" }), ...end("max_tokens")]).chunks.at(-2)!.choices[0]
+        .finish_reason,
+      "length",
+    );
   });
 
   test("rejects a reply cut off by the context window as a client error", () => {
     const c = streamConverter("m");
-    [delta(0, { text: "partial" }), ...end("model_context_window_exceeded")].forEach((e) => c.push(e));
-    assert.throws(() => c.end(), { name: "ContextWindowExceeded", status: 400, message: /maximum context length/ });
+    [delta(0, { text: "partial" }), ...end("model_context_window_exceeded")].forEach((e) =>
+      c.push(e),
+    );
+    assert.throws(() => c.end(), {
+      name: "ContextWindowExceeded",
+      status: 400,
+      message: /maximum context length/,
+    });
   });
 
   test("rejects a stream that ends without a stop reason", () => {
@@ -390,7 +613,13 @@ describe("streamConverter", () => {
   });
 
   test("keeps the usage for the log, cache tokens included", () => {
-    const usage = { inputTokens: 0, outputTokens: 2, totalTokens: 868, cacheReadInputTokens: 0, cacheWriteInputTokens: 866 };
+    const usage = {
+      inputTokens: 0,
+      outputTokens: 2,
+      totalTokens: 868,
+      cacheReadInputTokens: 0,
+      cacheWriteInputTokens: 866,
+    };
     const { chunks, seen } = convert([delta(0, { text: "hi" }), ...end("end_turn", usage)]);
     assert.deepEqual(seen.usage, usage);
     assert.deepEqual(chunks.at(-1)!.usage, {
@@ -433,7 +662,10 @@ describe("streamConverter", () => {
     ];
     const streamed = await assemble(convert(events).chunks);
     const usage = { inputTokens: 3, outputTokens: 2, totalTokens: 5 };
-    const whole = fromConverse({ output: { message: { content } }, stopReason: "tool_use", usage }, "m");
+    const whole = fromConverse(
+      { output: { message: { content } }, stopReason: "tool_use", usage },
+      "m",
+    );
     const { index, ...choice } = JSON.parse(JSON.stringify(whole.choices[0]));
     assert.deepEqual(streamed.choices, [choice]);
     assert.deepEqual(streamed.usage, whole.usage);

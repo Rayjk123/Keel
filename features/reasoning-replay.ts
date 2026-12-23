@@ -13,7 +13,7 @@ export function reasoningOf(parts: Part[]): Reasoning {
 export function reasoningParts(msg: Reasoning): Part[] {
   const text = typeof msg.reasoning === "string" && msg.reasoning ? msg.reasoning : undefined;
   const details = msg.reasoning_details;
-  const opaque = Array.isArray(details) && !details.length ? undefined : details ?? undefined;
+  const opaque = Array.isArray(details) && !details.length ? undefined : (details ?? undefined);
   return text || opaque ? [{ type: "reasoning", text, opaque }] : [];
 }
 

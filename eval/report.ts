@@ -26,7 +26,8 @@ export function validatePlan(rows: Row[], expected: number, order?: [string, num
     const key = JSON.stringify([row.id, row.round]);
     if (seen.has(key)) throw Error("Duplicate evaluation trial " + key);
     if (scheduled && !scheduled.has(key)) throw Error("Unscheduled evaluation trial " + key);
-    if (row.model !== rows[0].model || !Array.isArray(row.failed)) throw Error("Invalid evaluation row");
+    if (row.model !== rows[0].model || !Array.isArray(row.failed))
+      throw Error("Invalid evaluation row");
     seen.add(key);
   }
   if (!expected || !rows.length) throw Error("No evaluation results");

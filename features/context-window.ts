@@ -59,7 +59,8 @@ export async function resolveWindow(model: string, usage: Usage) {
   const tape = session(usage)?.tape;
   if (tape?.replay) {
     usage.window_source = "replay";
-    return (usage.context_window = tape.data.windows?.[tape.windowIndex++] ?? tape.data.window ?? 128000);
+    return (usage.context_window =
+      tape.data.windows?.[tape.windowIndex++] ?? tape.data.window ?? 128000);
   }
   const size = await discover(model, usage);
   if (tape) {

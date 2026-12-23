@@ -60,7 +60,7 @@ export function payload(
 ) {
   const control = purpose === "agent" && usage ? session(usage)?.control : undefined;
   const wire = adapter.toWire(
-    forReplay(control?.decorate(messages,charge) ?? messages, features),
+    forReplay(control?.decorate(messages, charge) ?? messages, features),
     control?.schemas() ?? TOOLS,
   ) as Wire;
   if (purpose === "summary") delete wire.tools;
@@ -94,17 +94,27 @@ export function saveUsage(usage: Usage) {
 }
 
 const RETRIES = 3;
-export function retryDelay(attempt: number, base: number, adaptive: boolean, header: string | null) {
+export function retryDelay(
+  attempt: number,
+  base: number,
+  adaptive: boolean,
+  header: string | null,
+) {
   if (!adaptive) return base * attempt;
   const backoff = base * 2 ** (attempt - 1);
   const server =
-    header === null ? 0 : /^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header) - Date.now();
+    header === null
+      ? 0
+      : /^\d+$/.test(header)
+        ? Number(header) * 1000
+        : Date.parse(header) - Date.now();
   return Math.min(60000, Math.max(backoff, Number.isFinite(server) ? server : 0));
 }
 
 function count(usage: Usage, u: WireReply["usage"], sentChars: number) {
   usage.steps++;
-  if (u?.prompt_tokens && sentChars) usage.calibration = { chars: sentChars, tokens: u.prompt_tokens };
+  if (u?.prompt_tokens && sentChars)
+    usage.calibration = { chars: sentChars, tokens: u.prompt_tokens };
   usage.input_tokens += u?.prompt_tokens ?? 0;
   usage.output_tokens += u?.completion_tokens ?? 0;
   usage.cache_read_tokens += u?.prompt_tokens_details?.cached_tokens ?? 0;
@@ -207,7 +217,10 @@ export async function chat(
     let timer: NodeJS.Timeout | undefined;
     const alive = () => {
       clearTimeout(timer);
-      timer = setTimeout(() => idle.abort(new DOMException(stalled, "TimeoutError")), idleTimeoutMs);
+      timer = setTimeout(
+        () => idle.abort(new DOMException(stalled, "TimeoutError")),
+        idleTimeoutMs,
+      );
     };
     let status = 0;
     let reply: WireReply | undefined;
@@ -277,7 +290,8 @@ export async function chat(
       run?.tape?.record(purpose, reply);
       if (purpose === "summary") {
         usage.summary_requests = (usage.summary_requests ?? 0) + 1;
-        usage.summary_input_tokens = (usage.summary_input_tokens ?? 0) + (reply.usage?.prompt_tokens ?? 0);
+        usage.summary_input_tokens =
+          (usage.summary_input_tokens ?? 0) + (reply.usage?.prompt_tokens ?? 0);
         usage.summary_output_tokens =
           (usage.summary_output_tokens ?? 0) + (reply.usage?.completion_tokens ?? 0);
       }
@@ -316,9 +330,10 @@ export async function chat(
         if (message.finish === "length")
           rec.event("cutoff.detected", { retry: purpose === "agent" && features.cut_off_retry });
       }
-      if(run&&purpose==="agent")run.nextRequestOwner=undefined;
+      if (run && purpose === "agent") run.nextRequestOwner = undefined;
       run?.account(reply.usage?.prompt_tokens, reply.usage?.completion_tokens);
-      if (claude && message.finish === "refusal") throw new Halt("refused", "the model declined the request");
+      if (claude && message.finish === "refusal")
+        throw new Halt("refused", "the model declined the request");
       if (claude && message.finish === "length" && purpose === "agent" && !features.cut_off_retry)
         throw new Halt("cut_off", "the reply hit its output limit");
       return message;
@@ -356,17 +371,16 @@ export async function chat(
     const failure = { code: status || 500, message };
     run?.tape?.fault(status, claude || problem ? { error: failure, usage: spent } : undefined);
     if (claude && spent) run?.account(spent.prompt_tokens, spent.completion_tokens);
-    console.error(`model request failed (${last.slice(0, 200)}), attempt ${attempt + 1} of ${RETRIES + 1}`);
+    console.error(
+      `model request failed (${last.slice(0, 200)}), attempt ${attempt + 1} of ${RETRIES + 1}`,
+    );
     if (problem && purpose === "agent") throw new RejectedCall(last, problem);
     problem = undefined;
-    if (
-      features.context_management &&
-      status &&
-      overflow
-    ) {
+    if (features.context_management && status && overflow) {
       throw new ContextOverflow(last);
     }
-    if (status && status < 500 && status !== 429 && !(features.adaptive_retry && status === 408)) break;
+    if (status && status < 500 && status !== 429 && !(features.adaptive_retry && status === 408))
+      break;
   }
   throw new ModelError(last);
 }

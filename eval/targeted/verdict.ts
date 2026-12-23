@@ -57,7 +57,9 @@ export function signFlip(diffs: number[], draws = 20_000) {
 
 export function interval(diffs: number[], draws = 5000): [number, number] {
   const next = random(11);
-  const means = Array.from({ length: draws }, () => mean(diffs.map(() => diffs[Math.floor(next() * diffs.length)]))).sort((a, b) => a - b);
+  const means = Array.from({ length: draws }, () =>
+    mean(diffs.map(() => diffs[Math.floor(next() * diffs.length)])),
+  ).sort((a, b) => a - b);
   return [means[Math.floor(draws * 0.025)], means[Math.ceil(draws * 0.975) - 1]];
 }
 
@@ -72,9 +74,15 @@ export function holm(ps: number[]) {
   return out;
 }
 
-export function noticeable(rates: number[], repeats: number, cutoff = 0.05, draws = 200): number | null {
+export function noticeable(
+  rates: number[],
+  repeats: number,
+  cutoff = 0.05,
+  draws = 200,
+): number | null {
   const next = random(13);
-  const share = (p: number) => Array.from({ length: repeats }, () => +(next() < p)).reduce((a, b) => a + b, 0) / repeats;
+  const share = (p: number) =>
+    Array.from({ length: repeats }, () => +(next() < p)).reduce((a, b) => a + b, 0) / repeats;
   for (let gain = 0.1; gain < 1.01; gain += 0.1) {
     let seen = 0;
     for (let i = 0; i < draws; i++) {
@@ -86,7 +94,10 @@ export function noticeable(rates: number[], repeats: number, cutoff = 0.05, draw
   return null;
 }
 
-export function verdicts(rows: Row[], plan: Pick<Plan, "compare" | "interaction" | "schedule">): Verdict[] {
+export function verdicts(
+  rows: Row[],
+  plan: Pick<Plan, "compare" | "interaction" | "schedule">,
+): Verdict[] {
   const tasks = [...new Set(plan.schedule.map((s) => s.task))];
   const planned = plan.schedule.reduce((n, s) => Math.max(n, s.round), 0);
   const results: Verdict[] = [];
@@ -96,18 +107,35 @@ export function verdicts(rows: Row[], plan: Pick<Plan, "compare" | "interaction"
       rows.filter((r) => r.valid && r.model === model && r.setup === setup && r.task === task);
     const tests: { label: string; weights: [string, number][] }[] = plan.compare.map(([a, b]) => ({
       label: `${b} against ${a}`,
-      weights: [[a, -1], [b, 1]],
+      weights: [
+        [a, -1],
+        [b, 1],
+      ],
     }));
     if (plan.interaction) {
       const [none, second, first, both] = plan.interaction;
-      tests.push({ label: "extra effect of both together", weights: [[none, 1], [second, -1], [first, -1], [both, 1]] });
+      tests.push({
+        label: "extra effect of both together",
+        weights: [
+          [none, 1],
+          [second, -1],
+          [first, -1],
+          [both, 1],
+        ],
+      });
     }
     const found = tests.map(({ label, weights }) => {
       const complete = tasks.every((t) => weights.every(([s]) => cell(s, t).length === planned));
       const per = (pick: (r: Row) => number) =>
-        complete ? tasks.map((t) => weights.reduce((sum, [s, w]) => sum + w * mean(cell(s, t).map(pick)), 0)) : [];
+        complete
+          ? tasks.map((t) =>
+              weights.reduce((sum, [s, w]) => sum + w * mean(cell(s, t).map(pick)), 0),
+            )
+          : [];
       const diffs = per((r) => +r.passed);
-      const known = weights.every(([s]) => rows.filter((r) => r.model === model && r.setup === s).every((r) => r.tokens !== null));
+      const known = weights.every(([s]) =>
+        rows.filter((r) => r.model === model && r.setup === s).every((r) => r.tokens !== null),
+      );
       const [low, high] = complete ? interval(diffs) : [NaN, NaN];
       return {
         model,
@@ -125,7 +153,11 @@ export function verdicts(rows: Row[], plan: Pick<Plan, "compare" | "interaction"
         seconds: complete ? mean(per((r) => r.ms / 1000)) : NaN,
         notice:
           complete && weights.length === 2
-            ? noticeable(tasks.map((t) => mean(cell(weights[0][0], t).map((r) => +r.passed))), planned, 0.05 / (tests.length * models.size))
+            ? noticeable(
+                tasks.map((t) => mean(cell(weights[0][0], t).map((r) => +r.passed))),
+                planned,
+                0.05 / (tests.length * models.size),
+              )
             : null,
         tokens: complete && known ? mean(per((r) => r.tokens!)) : null,
       };

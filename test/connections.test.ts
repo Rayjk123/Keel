@@ -1,6 +1,14 @@
 import test, { afterEach, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -17,7 +25,15 @@ let dir: string;
 let server: Server | undefined;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "keel-connection-"));
-  for (const name of ["BASE_URL", "API_KEY", "EFFORT", "TRACE", "USAGE_FILE", "CONTEXT_WINDOW", "CLAUDE_CODE_OAUTH_TOKEN"])
+  for (const name of [
+    "BASE_URL",
+    "API_KEY",
+    "EFFORT",
+    "TRACE",
+    "USAGE_FILE",
+    "CONTEXT_WINDOW",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+  ])
     delete process.env[name];
   process.env.RETRY_DELAY_MS = "1";
 });
@@ -40,7 +56,9 @@ async function claude(...answers: Answer[]) {
       sent.push({ url: req.url, headers: req.headers, body: JSON.parse(text) });
       const a = answers[Math.min(sent.length, answers.length) - 1];
       const stream = a.events || a.raw;
-      res.writeHead(a.status ?? 200, { "content-type": stream ? "text/event-stream" : "application/json" });
+      res.writeHead(a.status ?? 200, {
+        "content-type": stream ? "text/event-stream" : "application/json",
+      });
       res.end(
         a.raw ??
           (a.events
@@ -54,7 +72,12 @@ async function claude(...answers: Answer[]) {
   process.env.API_KEY = "test-key";
   return sent;
 }
-const usage = { input_tokens: 10, cache_read_input_tokens: 5, cache_creation_input_tokens: 2, output_tokens: 4 };
+const usage = {
+  input_tokens: 10,
+  cache_read_input_tokens: 5,
+  cache_creation_input_tokens: 2,
+  output_tokens: 4,
+};
 const message = (stop_reason: string, ...content: object[]) => ({
   type: "message",
   role: "assistant",
@@ -63,7 +86,12 @@ const message = (stop_reason: string, ...content: object[]) => ({
   usage,
 });
 const say = (text: string) => ({ type: "text", text });
-const use = (id: string, command: string) => ({ type: "tool_use", id, name: "bash", input: { command } });
+const use = (id: string, command: string) => ({
+  type: "tool_use",
+  id,
+  name: "bash",
+  input: { command },
+});
 const done = { body: message("end_turn", say("all done")) };
 const run = (spec: string, options: Options = {}, steps = 6) => {
   const f = parseFeatures(spec);
@@ -142,7 +170,11 @@ test("anthropic leaves thinking out when reasoning_replay is off", async () => {
   assert.deepEqual(sent[1].body.messages[1].content, [say("one"), use("a", "echo one")]);
 });
 
-const start = (index: number, content_block: object) => ({ type: "content_block_start", index, content_block });
+const start = (index: number, content_block: object) => ({
+  type: "content_block_start",
+  index,
+  content_block,
+});
 const delta = (index: number, d: object) => ({ type: "content_block_delta", index, delta: d });
 const streamed = [
   { type: "message_start", message: { content: [], usage: { ...usage, output_tokens: 1 } } },
@@ -187,7 +219,11 @@ test("anthropic never runs tools from a stream with overlapping or open blocks",
     streamed.filter((e: any) => !(e.type === "content_block_stop" && e.index === 1)),
     streamed.map((e: any) => (e.index === 1 ? { ...e, index: 0 } : e)),
     streamed.map((e: any) => (e.index === 1 ? { ...e, index: 1e9 } : e)),
-    [...streamed.slice(0, -2), { type: "message_delta", delta: { stop_reason: "refusal" } }, ...streamed.slice(-2)],
+    [
+      ...streamed.slice(0, -2),
+      { type: "message_delta", delta: { stop_reason: "refusal" } },
+      ...streamed.slice(-2),
+    ],
     [streamed[0], ...streamed],
     [stopped("refusal"), ...streamed],
     [...streamed.slice(0, 5), ...streamed.slice(6, 10), streamed[5], ...streamed.slice(10)],
@@ -234,11 +270,17 @@ test("a reply that overflowed still counts its tokens", async () => {
 test("a server's own notes never reach a trace", async () => {
   Object.assign(process.env, { TRACE: "metrics", TRACE_DIR: join(dir, "traces") });
   await claude({
-    body: { choices: [{ message: { content: "ok" }, finish_reason: "stop" }], notes: { x: "PRIVATE" } },
+    body: {
+      choices: [{ message: { content: "ok" }, finish_reason: "stop" }],
+      notes: { x: "PRIVATE" },
+    },
   });
   await run("-streaming", { connection: "openai" });
   const [id] = readdirSync(process.env.TRACE_DIR!);
-  assert.doesNotMatch(readFileSync(join(process.env.TRACE_DIR!, id, "events.jsonl"), "utf8"), /PRIVATE/);
+  assert.doesNotMatch(
+    readFileSync(join(process.env.TRACE_DIR!, id, "events.jsonl"), "utf8"),
+    /PRIVATE/,
+  );
 });
 
 test("anthropic retries an overloaded stream and stops on a bad request", async () => {
@@ -255,7 +297,8 @@ test("anthropic retries an overloaded stream and stops on a bad request", async 
 
 test("a refusal stops the run as a failure", async () => {
   Object.assign(process.env, { TRACE: "metrics", TRACE_DIR: join(dir, "traces") });
-  await claude({ body: {
+  await claude({
+    body: {
       ...message("refusal", say("I can't")),
       stop_details: { category: "PRIVATE" },
       usage: { ...usage, cache_read_input_tokens: "PRIVATE" },
@@ -264,7 +307,10 @@ test("a refusal stops the run as a failure", async () => {
   const r = await run("-streaming");
   assert.equal(r.termination, "refused");
   const [id] = readdirSync(process.env.TRACE_DIR!);
-  assert.doesNotMatch(readFileSync(join(process.env.TRACE_DIR!, id, "events.jsonl"), "utf8"), /PRIVATE/);
+  assert.doesNotMatch(
+    readFileSync(join(process.env.TRACE_DIR!, id, "events.jsonl"), "utf8"),
+    /PRIVATE/,
+  );
   assert.equal(r.usage.output_tokens, 4);
 });
 
@@ -289,13 +335,22 @@ test("text mode works over anthropic without sending tools", async () => {
 });
 
 test("a tool history without tool definitions becomes plain text", () => {
-  const call = { id: "a", type: "function", function: { name: "bash", arguments: '{"command":"ls"}' } };
+  const call = {
+    id: "a",
+    type: "function",
+    function: { name: "bash", arguments: '{"command":"ls"}' },
+  };
   const wire: Wire = {
     model: "m",
     messages: [
       { role: "system", content: "sum up" },
       { role: "user", content: "task" },
-      { role: "assistant", content: null, tool_calls: [call], reasoning_details: { blocks: [thinking] } },
+      {
+        role: "assistant",
+        content: null,
+        tool_calls: [call],
+        reasoning_details: { blocks: [thinking] },
+      },
       { role: "tool", tool_call_id: "a", content: "file" },
       { role: "user", content: "write it" },
     ],
@@ -314,7 +369,8 @@ test("a recorded anthropic run replays without a connection", async () => {
   await run("-streaming", { record: tape });
   process.env.BASE_URL = "http://127.0.0.1:1/v1";
   const f = parseFeatures("-streaming");
-  const again = (o: Options) => execute(adapterFor(f, "test-model"), "the task", 6, f, { replay: tape, ...o });
+  const again = (o: Options) =>
+    execute(adapterFor(f, "test-model"), "the task", 6, f, { replay: tape, ...o });
   assert.equal((await again({})).output, "all done");
   await assert.rejects(again({ connection: "openai" }), /connection changed/);
   const text = readFileSync(tape, "utf8");
@@ -348,10 +404,23 @@ async function signedInClaude(plan: { auth?: object[]; replies: object[] }) {
   chmodSync(join(dir, "claude"), 0o755);
   writeFileSync(join(dir, "plan.json"), JSON.stringify({ log, ...plan }));
   process.env.PATH = [dir, dirname(process.execPath), saved.PATH].join(delimiter);
-  return () => JSON.parse(readFileSync(log, "utf8")) as { argv: string[]; input: string; system: string; file: string; cwd: string; env: string[] }[];
+  return () =>
+    JSON.parse(readFileSync(log, "utf8")) as {
+      argv: string[];
+      input: string;
+      system: string;
+      file: string;
+      cwd: string;
+      env: string[];
+    }[];
 }
 const structured = (text: string, ...calls: [string, object][]) => ({
-  result: { structured_output: { text, tool_calls: calls.map(([name, args]) => ({ name, arguments: args })) } },
+  result: {
+    structured_output: {
+      text,
+      tool_calls: calls.map(([name, args]) => ({ name, arguments: args })),
+    },
+  },
 });
 
 test("claude-code refuses to run unless signed in with a plan", async () => {
@@ -380,7 +449,10 @@ test("claude-code won't start while a sign-in token is in the environment", asyn
   process.env.CLAUDE_CODE_OAUTH_TOKEN = "synthetic-token";
   process.env.KEEL_API_KEY = "synthetic-key";
   const log = await signedInClaude({ replies: [structured("all done")] });
-  await assert.rejects(run("repository_map", { connection: "claude-code" }), /unset CLAUDE_CODE_OAUTH_TOKEN/);
+  await assert.rejects(
+    run("repository_map", { connection: "claude-code" }),
+    /unset CLAUDE_CODE_OAUTH_TOKEN/,
+  );
   assert.throws(log);
   delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
   await run("", { connection: "claude-code" });
@@ -398,7 +470,12 @@ test("claude-code stops if the reply was billed to a key", async () => {
 test("claude-code never retries once a key was used, even when the reply failed", async () => {
   const busy = { is_error: true, api_error_status: 503, result: "busy" };
   const key = { apiKeySource: "ANTHROPIC_API_KEY" };
-  for (const reply of [{ init: key }, { init: key, pad: " " }, { init: { tools: ["Bash"] } }, { init: { type: "x" } }]) {
+  for (const reply of [
+    { init: key },
+    { init: key, pad: " " },
+    { init: { tools: ["Bash"] } },
+    { init: { type: "x" } },
+  ]) {
     const log = await signedInClaude({ replies: [{ result: busy, exit: 1, ...reply }] });
     assert.equal((await run("", { connection: "claude-code" })).termination, "connection_error");
     assert.equal(log().length, 1);
@@ -408,7 +485,9 @@ test("claude-code never retries once a key was used, even when the reply failed"
 
 test("claude-code stops at once when a stalled reply used a key", async () => {
   process.env.IDLE_TIMEOUT_MS = "5000";
-  const log = await signedInClaude({ replies: [{ hang: true, init: { apiKeySource: "ANTHROPIC_API_KEY" } }] });
+  const log = await signedInClaude({
+    replies: [{ hang: true, init: { apiKeySource: "ANTHROPIC_API_KEY" } }],
+  });
   const r = await run("", { connection: "claude-code" });
   assert.equal(r.termination, "connection_error");
   assert.match(r.output, /API key/);
@@ -418,7 +497,10 @@ test("claude-code stops at once when a stalled reply used a key", async () => {
 test("claude-code counts the tokens of a reply that stalls", async () => {
   process.env.IDLE_TIMEOUT_MS = "1500";
   const f = parseFeatures("+execution_budgets");
-  const began = { type: "message_start", message: { usage: { input_tokens: 40, output_tokens: 1 } } };
+  const began = {
+    type: "message_start",
+    message: { usage: { input_tokens: 40, output_tokens: 1 } },
+  };
   const grew = { type: "message_delta", usage: { input_tokens: null, output_tokens: 3 } };
   for (const [i, [reply, input]] of (
     [
@@ -429,9 +511,16 @@ test("claude-code counts the tokens of a reply that stalls", async () => {
     const log = await signedInClaude({ replies: [reply] });
     const tape = join(dir, `stalled-${i}.json`);
     const go = (o: Options) =>
-      execute(adapterFor(f, "test-model"), "the task", 6, f, { limits: { tokens: 10 }, completionPolicy: "none", ...o });
+      execute(adapterFor(f, "test-model"), "the task", 6, f, {
+        limits: { tokens: 10 },
+        completionPolicy: "none",
+        ...o,
+      });
     const live = await go({ connection: "claude-code", record: tape });
-    assert.deepEqual([live.termination, live.usage.input_tokens, log().length], ["token_limit", input, 1]);
+    assert.deepEqual(
+      [live.termination, live.usage.input_tokens, log().length],
+      ["token_limit", input, 1],
+    );
     const again = await go({ replay: tape });
     assert.deepEqual([again.termination, again.usage.input_tokens], ["token_limit", input]);
     rmSync(join(dir, "log.json"));
@@ -444,10 +533,17 @@ test("a reply that breaks after reporting its tokens still counts toward the bud
   for (const [i, events] of [[streamed[0], broken], [streamed[0]]].entries()) {
     const tape = join(dir, `broken-${i}.json`);
     const go = (o: Options) =>
-      execute(adapterFor(f, "test-model"), "the task", 6, f, { limits: { tokens: 10 }, completionPolicy: "none", ...o });
+      execute(adapterFor(f, "test-model"), "the task", 6, f, {
+        limits: { tokens: 10 },
+        completionPolicy: "none",
+        ...o,
+      });
     const sent = await claude({ events }, done);
     const live = await go({ connection: "anthropic", record: tape });
-    assert.deepEqual([live.termination, live.usage.input_tokens, sent.length], ["token_limit", 17, 1]);
+    assert.deepEqual(
+      [live.termination, live.usage.input_tokens, sent.length],
+      ["token_limit", 17, 1],
+    );
     const again = await go({ replay: tape });
     assert.deepEqual([again.termination, again.usage.input_tokens], ["token_limit", 17]);
     await new Promise((d) => server!.close(d));
@@ -463,7 +559,10 @@ test("retries keep the address and key the request started with", async () => {
     process.env.API_KEY = "first";
     globalThis.fetch = async (url, init) => {
       const headers = new Headers(init!.headers);
-      seen.push([new URL(String(url)).host, headers.get("x-api-key") ?? headers.get("authorization")]);
+      seen.push([
+        new URL(String(url)).host,
+        headers.get("x-api-key") ?? headers.get("authorization"),
+      ]);
       process.env.BASE_URL = "https://two.invalid";
       process.env.API_KEY = "second";
       return new Response("busy", { status: 503 });
@@ -512,11 +611,18 @@ test("failed runs replay with the same ending and token counts", async () => {
   const tape = join(dir, "budget.json");
   const on = parseFeatures("-streaming,+execution_budgets");
   const go = (o: Options) =>
-    execute(adapterFor(on, "test-model"), "the task", 6, on, { limits, completionPolicy: "none", ...o });
+    execute(adapterFor(on, "test-model"), "the task", 6, on, {
+      limits,
+      completionPolicy: "none",
+      ...o,
+    });
   const live = await go({ connection: "anthropic", record: tape });
   const again = await go({ replay: tape });
   assert.equal(live.termination, "token_limit");
-  assert.deepEqual([again.termination, again.usage.input_tokens], ["token_limit", live.usage.input_tokens]);
+  assert.deepEqual(
+    [again.termination, again.usage.input_tokens],
+    ["token_limit", live.usage.input_tokens],
+  );
 });
 
 test("anthropic keeps the key from following a redirect", async () => {
@@ -545,7 +651,17 @@ test("a cut-off reply is never acted on or called finished", async () => {
     await claude({ body: message("max_tokens", say(text)) });
     assert.equal((await run(spec)).termination, "cut_off");
     await new Promise((d) => server!.close(d));
-    await signedInClaude({ replies: [{ result: { result: text, structured_output: { text, tool_calls: [] }, stop_reason: "max_tokens" } }] });
+    await signedInClaude({
+      replies: [
+        {
+          result: {
+            result: text,
+            structured_output: { text, tool_calls: [] },
+            stop_reason: "max_tokens",
+          },
+        },
+      ],
+    });
     assert.equal((await run(spec, { connection: "claude-code" })).termination, "cut_off");
   }
   server = undefined;
@@ -556,7 +672,11 @@ test("settings placed on the adapter are recorded like settings in the options",
   await claude(done);
   const tape = join(dir, "tape.json");
   const f = parseFeatures("-streaming");
-  const adapter = { ...adapterFor(f, "test-model"), connection: "anthropic" as const, maxOutputTokens: 99 };
+  const adapter = {
+    ...adapterFor(f, "test-model"),
+    connection: "anthropic" as const,
+    maxOutputTokens: 99,
+  };
   await execute(adapter, "the task", 6, f, { completionPolicy: "none", record: tape });
   const { controls } = JSON.parse(readFileSync(tape, "utf8"));
   assert.deepEqual([controls.connection, controls.maxOutputTokens], ["anthropic", 99]);
@@ -570,7 +690,13 @@ test("a refusal over the default connection ends as it always has", async () => 
 test("claude-code never runs tools from a reply that was cut short", async () => {
   const made = join(dir, "made");
   const call = structured("", ["bash", { command: `touch ${made}` }]).result;
-  for (const stop_reason of ["model_context_window_exceeded", "max_tokens", "refusal", "brand_new", null]) {
+  for (const stop_reason of [
+    "model_context_window_exceeded",
+    "max_tokens",
+    "refusal",
+    "brand_new",
+    null,
+  ]) {
     await signedInClaude({ replies: [{ result: { ...call, stop_reason } }] });
     await run("-cut_off_retry", { connection: "claude-code" });
     assert.equal(existsSync(made), false, String(stop_reason));
@@ -589,9 +715,17 @@ test("claude-code retries a busy server and not garbled output", async () => {
 });
 
 test("claude-code answers one turn at a time while Keel runs the tools", async () => {
-  Object.assign(process.env, { ANTHROPIC_API_KEY: "x", ANTHROPIC_BASE_URL: "x", API_KEY: "x", EFFORT: "low" });
+  Object.assign(process.env, {
+    ANTHROPIC_API_KEY: "x",
+    ANTHROPIC_BASE_URL: "x",
+    API_KEY: "x",
+    EFFORT: "low",
+  });
   const log = await signedInClaude({
-    replies: [structured("looking", ["bash", { command: "echo from-keel" }]), structured("all done")],
+    replies: [
+      structured("looking", ["bash", { command: "echo from-keel" }]),
+      structured("all done"),
+    ],
   });
   const r = await run("", { connection: "claude-code" });
   assert.equal(r.output, "all done");
@@ -623,7 +757,9 @@ test("claude-code stops when Claude Code brings tools of its own", async () => {
 });
 
 test("claude-code stops at a plan limit without retrying", async () => {
-  const limit = { result: { is_error: true, api_error_status: 429, result: "You've hit your session limit" } };
+  const limit = {
+    result: { is_error: true, api_error_status: 429, result: "You've hit your session limit" },
+  };
   const log = await signedInClaude({ replies: [limit] });
   const r = await run("", { connection: "claude-code" });
   assert.equal(r.termination, "rate_limit");

@@ -6,7 +6,8 @@ import { command } from "../../subprocess.ts";
 
 const input = JSON.parse(readFileSync(0, "utf8")) as { task: string; changed: string[] };
 const git = await command(["git", "diff"], 30_000);
-if (git.error || git.status !== 0) throw Error("git diff failed: " + (git.error?.message ?? git.stderr));
+if (git.error || git.status !== 0)
+  throw Error("git diff failed: " + (git.error?.message ?? git.stderr));
 const res = await claudeCode.send({
   wire: {
     model: process.argv[2] ?? "claude-sonnet-5-6",
@@ -34,7 +35,10 @@ const res = await claudeCode.send({
   note() {},
   spent() {},
 });
-const reply = (await res.json()) as { choices?: { message: { content?: string } }[]; error?: { message?: string } };
+const reply = (await res.json()) as {
+  choices?: { message: { content?: string } }[];
+  error?: { message?: string };
+};
 const text = reply.choices?.[0]?.message.content ?? "";
 const found = /\{[\s\S]*\}/.exec(text);
 if (!found) throw Error(reply.error?.message ?? "no verdict in: " + text.slice(0, 500));

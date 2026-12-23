@@ -41,7 +41,11 @@ function read(dir: string) {
     .trim()
     .split("\n")
     .map((s) => JSON.parse(s));
-  return { events, summary: JSON.parse(file("summary.json")), manifest: JSON.parse(file("manifest.json")) };
+  return {
+    events,
+    summary: JSON.parse(file("summary.json")),
+    manifest: JSON.parse(file("manifest.json")),
+  };
 }
 
 test("metrics matches off on the wire, isolates content and reconciles request usage", async () => {
@@ -85,7 +89,9 @@ test("full trace redacts common credentials, omits reasoning and records retry, 
     const starts = recording.events.filter((e) => e.name === name + ".started");
     assert.ok(starts.length);
     for (const s of starts)
-      assert.ok(recording.events.some((e) => e.span_id === s.span_id && e.name === name + ".ended"));
+      assert.ok(
+        recording.events.some((e) => e.span_id === s.span_id && e.name === name + ".ended"),
+      );
   }
   assert.ok(recording.events.some((e) => e.name === "cutoff.detected" && e.data.retry));
   assert.equal(redact("Bearer myprivatekey"), "[redacted]");

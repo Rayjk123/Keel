@@ -15,7 +15,10 @@ const names = ["qwen", "devstral", "gpt-oss"];
 const name = process.argv[2];
 if (!name) {
   for (const model of names) {
-    const child = spawnSync(process.execPath, [process.argv[1], model], { stdio: "inherit", timeout: 200000 });
+    const child = spawnSync(process.execPath, [process.argv[1], model], {
+      stdio: "inherit",
+      timeout: 200000,
+    });
     if (child.status !== 0) process.exitCode = 1;
   }
 } else {
@@ -51,7 +54,8 @@ if (!name) {
       if (process.env.SHOW_ANSWERS === "1")
         console.error("Visible reply", JSON.stringify(textOf(msg.parts)).slice(0, 350));
       for (const call of toolCallsOf(msg.parts)) {
-        if (call.name !== "read" || call.args?.path !== "report.txt") throw new Halt("guard_blocked");
+        if (call.name !== "read" || call.args?.path !== "report.txt")
+          throw new Halt("guard_blocked");
         reads++;
       }
       return msg;

@@ -52,7 +52,8 @@ export const textOf = (parts: Part[]) =>
     .map((p) => p.text)
     .join("");
 
-export const toolCallsOf = (parts: Part[]) => parts.filter((p): p is ToolCallPart => p.type === "tool_call");
+export const toolCallsOf = (parts: Part[]) =>
+  parts.filter((p): p is ToolCallPart => p.type === "tool_call");
 
 // A conversation that outlives one task. Each task adds to the same messages and file reads.
 export type Conversation = {

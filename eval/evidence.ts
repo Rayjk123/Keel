@@ -1,9 +1,18 @@
-export type Observation = { tool: string; step: number; error: boolean; visible: string; args: unknown };
+export type Observation = {
+  tool: string;
+  step: number;
+  error: boolean;
+  visible: string;
+  args: unknown;
+};
 export function behavior(task: string, expected: string, events: Observation[], search: boolean) {
   const containsActive = (output: string) =>
     output
       .split(/\r?\n/)
-      .some((line) => line.trimEnd().endsWith("active=" + expected) && /(^|[^a-zA-Z0-9_])active=/.test(line));
+      .some(
+        (line) =>
+          line.trimEnd().endsWith("active=" + expected) && /(^|[^a-zA-Z0-9_])active=/.test(line),
+      );
   const allowed = (e: Observation) => !e.error && e.tool === "keel";
   const attempts = events.filter((e) => !allowed(e));
   if (task === "format") return !events.length;

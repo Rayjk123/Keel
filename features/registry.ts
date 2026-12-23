@@ -19,7 +19,12 @@ export const activatable = [
   "working_memory",
 ] as const satisfies readonly CodingName[];
 export type Activation = (typeof activatable)[number];
-export const recoveryTriggers = ["stall", "tool_error", "test_failure", "invalid_tool_call"] as const;
+export const recoveryTriggers = [
+  "stall",
+  "tool_error",
+  "test_failure",
+  "invalid_tool_call",
+] as const;
 export type Recovery = {
   strategy: (typeof recoveryModes)[number];
   attempts: number;
@@ -58,7 +63,12 @@ export const registry = [
     protocols,
   },
   { name: "activation", path: "activation", default: [], choices: activatable },
-  { name: "tool_discovery", path: "tools.exposure", default: "all", choices: ["all", "progressive"] },
+  {
+    name: "tool_discovery",
+    path: "tools.exposure",
+    default: "all",
+    choices: ["all", "progressive"],
+  },
   { name: "native_tool_set", path: "tools.native", default: "all", choices: nativeToolSets },
   { name: "system_prompt", path: "systemPrompt", default: "default", choices: systemPrompts },
   { name: "text_replies", path: "textReplies", default: "strict", choices: textReplies },

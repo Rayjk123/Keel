@@ -31,7 +31,9 @@ function script(...replies: object[]) {
   globalThis.fetch = async (_, init) => {
     sent.push(JSON.parse(String(init!.body)));
     return Response.json({
-      choices: [{ message: replies[Math.min(sent.length, replies.length) - 1], finish_reason: "stop" }],
+      choices: [
+        { message: replies[Math.min(sent.length, replies.length) - 1], finish_reason: "stop" },
+      ],
     });
   };
 }
@@ -148,7 +150,12 @@ test("the bundled Sonnet profiles load", () => {
 
 test("a config file carries every new setting to the run", () => {
   const file = join(dir, "p.json");
-  const p = { systemPrompt: "shared", tools: { native: "bash" }, textReplies: "strict", connection: "openai" };
+  const p = {
+    systemPrompt: "shared",
+    tools: { native: "bash" },
+    textReplies: "strict",
+    connection: "openai",
+  };
   writeFileSync(file, JSON.stringify(p));
   const { options } = configure(["--config", file], {});
   assert.deepEqual({ ...options, ...p }, options);
@@ -167,5 +174,8 @@ test("experiments can sweep the prompt and tool set", () => {
   const base = { completionPolicy: "none" as const };
   const same = { base, models: ["scripted"], tasks: ["lookup"], repetitions: 1, seed: 1 };
   for (const usual of ["default", null])
-    assert.throws(() => design({ ...same, sweep: { systemPrompt: [usual, "shared"] } }), /same prompt/);
+    assert.throws(
+      () => design({ ...same, sweep: { systemPrompt: [usual, "shared"] } }),
+      /same prompt/,
+    );
 });

@@ -17,7 +17,13 @@ import {
 import type { Conversation, Message, ToolCallPart } from "./messages.ts";
 import type { ToolDef } from "./tools.ts";
 import type { Hook } from "./features/lifecycle.ts";
-import { CODING, codingNames, policy, type Policies, type CodingName } from "./features/policies.ts";
+import {
+  CODING,
+  codingNames,
+  policy,
+  type Policies,
+  type CodingName,
+} from "./features/policies.ts";
 import { parseGraph, type Graph } from "./features/verification-graph.ts";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -114,7 +120,8 @@ export type Options = Controls &
   };
 
 function keys(value: unknown, allowed: string[], label: string) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw Error(label + " must be an object");
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw Error(label + " must be an object");
   for (const key of Object.keys(value))
     if (!allowed.includes(key)) throw Error("unknown " + label + " setting " + key);
 }
@@ -197,10 +204,15 @@ export function profile(value: unknown): Profile {
       const c = v as ContextPolicy;
       if (("strategy" in c || "threshold" in c) && !["harness", "hybrid"].includes(c.control))
         throw Error("automatic context control required");
-      if ("strategy" in c && !strategies.includes(c.strategy!)) throw Error("invalid context strategy");
-      if ("threshold" in c && (typeof c.threshold !== "number" || !(c.threshold >= 0.2 && c.threshold <= 0.95)))
+      if ("strategy" in c && !strategies.includes(c.strategy!))
+        throw Error("invalid context strategy");
+      if (
+        "threshold" in c &&
+        (typeof c.threshold !== "number" || !(c.threshold >= 0.2 && c.threshold <= 0.95))
+      )
         throw Error("invalid context threshold");
-      if (!["off", "harness", "model", "hybrid"].includes(c.control)) throw Error("invalid context control");
+      if (!["off", "harness", "model", "hybrid"].includes(c.control))
+        throw Error("invalid context control");
       if (
         "fallbackThreshold" in c &&
         (c.control !== "hybrid" ||
@@ -228,7 +240,8 @@ export function profile(value: unknown): Profile {
     if (!Object.keys(p.tools!).length) throw Error("tools needs exposure or native");
     if ("exposure" in p.tools! && !["all", "progressive"].includes(p.tools.exposure!))
       throw Error("invalid exposure");
-    if ("native" in p.tools! && !nativeToolSets.includes(p.tools.native!)) throw Error("invalid tools.native");
+    if ("native" in p.tools! && !nativeToolSets.includes(p.tools.native!))
+      throw Error("invalid tools.native");
   }
   if ("systemPrompt" in p) {
     if (typeof p.systemPrompt === "object") {
@@ -238,10 +251,12 @@ export function profile(value: unknown): Profile {
     } else if (!systemPrompts.includes(p.systemPrompt!))
       throw Error("invalid systemPrompt: use " + systemPrompts.join(", ") + " or {text}");
   }
-  if ("textReplies" in p && !textReplies.includes(p.textReplies!)) throw Error("invalid textReplies");
+  if ("textReplies" in p && !textReplies.includes(p.textReplies!))
+    throw Error("invalid textReplies");
   if ("connection" in p && !connectionNames.includes(p.connection!))
     throw Error("invalid connection: use " + connectionNames.join(", "));
-  if (p.connection === "claude-code" && p.baseUrl) throw Error("connection claude-code takes no baseUrl");
+  if (p.connection === "claude-code" && p.baseUrl)
+    throw Error("connection claude-code takes no baseUrl");
   if ("maxOutputTokens" in p && p.connection !== "anthropic")
     throw Error("maxOutputTokens requires connection anthropic");
   if (
@@ -252,13 +267,27 @@ export function profile(value: unknown): Profile {
       !p.verify[0])
   )
     throw Error("verify must be an argv array");
-  for (const key of ["maxSteps", "contextWindow", "maxOutputTokens", "loopRepeats", "staleSteps"] as const)
+  for (const key of [
+    "maxSteps",
+    "contextWindow",
+    "maxOutputTokens",
+    "loopRepeats",
+    "staleSteps",
+  ] as const)
     if (key in p && (!Number.isSafeInteger(p[key]) || p[key]! < (key === "loopRepeats" ? 2 : 1)))
       throw Error("invalid " + key);
   if ("limits" in p) {
     keys(
       p.limits,
-      ["requests", "tools", "tokens", "milliseconds", "costUsd", "inputUsdPerMillion", "outputUsdPerMillion"],
+      [
+        "requests",
+        "tools",
+        "tokens",
+        "milliseconds",
+        "costUsd",
+        "inputUsdPerMillion",
+        "outputUsdPerMillion",
+      ],
       "limits",
     );
     for (const [key, n] of Object.entries(p.limits!)) {
@@ -295,7 +324,9 @@ function loadGraph(source: string | Graph, folder: string) {
   try {
     text = readFileSync(source, "utf8");
   } catch (e) {
-    throw Error("verification graph: cannot read " + source + " (" + (e as NodeJS.ErrnoException).code + ")");
+    throw Error(
+      "verification graph: cannot read " + source + " (" + (e as NodeJS.ErrnoException).code + ")",
+    );
   }
   return parseGraph(parseJson(text, source));
 }
@@ -335,7 +366,8 @@ export function configure(
     ([k, on]) => ((typeof on === "object" ? on.control !== "off" : on) ? "+" : "-") + k,
   );
   // Naming a graph on the command line turns it on. The profile can still choose who controls it.
-  if (graph || (p.verificationGraph && p.features?.verification_graph === undefined)) switches.push("+verification_graph");
+  if (graph || (p.verificationGraph && p.features?.verification_graph === undefined))
+    switches.push("+verification_graph");
   const source = graph ?? p.verificationGraph;
   const features = [...switches, env.FEATURES ?? ""].join(",");
   if (source !== undefined && !parseFeatures(features).verification_graph)
@@ -358,9 +390,12 @@ export function configure(
       recovery: p.recovery,
       completionPolicy: p.completionPolicy,
       testCommand: p.testCommand,
-      verificationGraph: source === undefined ? undefined : loadGraph(source, file && !graph ? dirname(file) : "."),
+      verificationGraph:
+        source === undefined ? undefined : loadGraph(source, file && !graph ? dirname(file) : "."),
       coding: Object.fromEntries(
-        codingNames.filter((k) => p.features?.[k] !== undefined).map((k) => [k, policy(k, p.features![k])]),
+        codingNames
+          .filter((k) => p.features?.[k] !== undefined)
+          .map((k) => [k, policy(k, p.features![k])]),
       ),
 
       context:

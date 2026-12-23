@@ -47,7 +47,8 @@ for (const [label, fault, termination, attempts] of cases) {
     assert.equal(result.termination, termination);
     const [trace] = await load(dir);
     assert.ok(trace.complete);
-    const count = (name: string) => trace.events.filter((e: { name: string }) => e.name === name).length;
+    const count = (name: string) =>
+      trace.events.filter((e: { name: string }) => e.name === name).length;
     assert.equal(count("model.started"), attempts);
     assert.equal(count("retry.started"), attempts - 1);
     assert.equal(count("tool.started"), 0);

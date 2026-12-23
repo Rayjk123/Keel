@@ -1,6 +1,16 @@
 import { test, afterEach, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { execFileSync, spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,31 +22,56 @@ import { nativeAdapter } from "../features/native-tools.ts";
 import { textAdapter } from "../text-mode.ts";
 import { changedFiles, revisionOf, snapshot } from "../features/workspace.ts";
 import { command as launch } from "../subprocess.ts";
-import { advance, finish, glob, initial, parseGraph, repair, type Result } from "../features/verification-graph.ts";
+import {
+  advance,
+  finish,
+  glob,
+  initial,
+  parseGraph,
+  repair,
+  type Result,
+} from "../features/verification-graph.ts";
 
 const cwd = process.cwd(),
   env = { ...process.env },
   fetch = globalThis.fetch,
   examples = new URL("../examples/verification/", import.meta.url);
-type Wire = { messages: { role: string; content: string }[]; tools?: { function: { name: string } }[] };
+type Wire = {
+  messages: { role: string; content: string }[];
+  tools?: { function: { name: string } }[];
+};
 type Json = Record<string, any>;
 const requests: Wire[] = [];
 let root: string;
-const call = (name: string, args: unknown = {}) => ({ function: { name, arguments: JSON.stringify(args) } });
-const put = (path: string, content: string) => call("bash", { command: `printf %s '${content}' > ${path}` });
+const call = (name: string, args: unknown = {}) => ({
+  function: { name, arguments: JSON.stringify(args) },
+});
+const put = (path: string, content: string) =>
+  call("bash", { command: `printf %s '${content}' > ${path}` });
 function serve(...script: unknown[]) {
   requests.length = 0;
   globalThis.fetch = async (_, init) => {
     requests.push(JSON.parse(String(init?.body)));
     const next = script.shift() ?? "done";
-    const message = typeof next === "string" ? { content: next } : { tool_calls: Array.isArray(next) ? next : [next] };
-    return Response.json({ choices: [{ message, finish_reason: "stop" }], usage: { prompt_tokens: 9, completion_tokens: 1 } });
+    const message =
+      typeof next === "string"
+        ? { content: next }
+        : { tool_calls: Array.isArray(next) ? next : [next] };
+    return Response.json({
+      choices: [{ message, finish_reason: "stop" }],
+      usage: { prompt_tokens: 9, completion_tokens: 1 },
+    });
   };
 }
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "keel-graph-"));
   process.chdir(root);
-  Object.assign(process.env, { TRACE: "off", MODEL: "fake", CONTEXT_WINDOW: "32000", RETRY_DELAY_MS: "0" });
+  Object.assign(process.env, {
+    TRACE: "off",
+    MODEL: "fake",
+    CONTEXT_WINDOW: "32000",
+    RETRY_DELAY_MS: "0",
+  });
   delete process.env.USAGE_FILE;
   delete process.env.TRACE_DIR;
   serve();
@@ -57,8 +92,16 @@ const counted = (name: string) => {
   return n;
 };
 const needs = (file: string, text: string, more = "") =>
-  js(more + `const v=fs.existsSync("${file}")?fs.readFileSync("${file}","utf8"):"";if(v!=="${text}"){console.log("WANT ${text} in ${file}");process.exit(1)}`);
-const command = (argv: string[], on: Json, extra: Json = {}) => ({ type: "command", argv, on, ...extra });
+  js(
+    more +
+      `const v=fs.existsSync("${file}")?fs.readFileSync("${file}","utf8"):"";if(v!=="${text}"){console.log("WANT ${text} in ${file}");process.exit(1)}`,
+  );
+const command = (argv: string[], on: Json, extra: Json = {}) => ({
+  type: "command",
+  argv,
+  on,
+  ...extra,
+});
 const loop = (tests: Json, extra: Json = {}): Json => ({
   version: 1,
   entry: "tests",
@@ -124,14 +167,24 @@ test("broken, unbounded and bypassing graphs are rejected before anything runs",
   bad((g) => (g.nodes.tests.private = true), /must not lead to a repair/);
   bad((g) => {
     g.nodes.lint = command(["true"], { pass: "done", fail: "repair" });
-    g.nodes.pick = { type: "branch", when: { changed: ["docs/**"] }, on: { matched: "lint", unmatched: "tests" } };
+    g.nodes.pick = {
+      type: "branch",
+      when: { changed: ["docs/**"] },
+      on: { matched: "lint", unmatched: "tests" },
+    };
     g.entry = "pick";
     g.required = ["tests"];
   }, /without required check tests/);
-  assert.throws(() => parseGraph(JSON.parse('{"version":1,"entry":"a","nodes":{"__proto__":{"type":"success"}}}')), /name/);
+  assert.throws(
+    () =>
+      parseGraph(JSON.parse('{"version":1,"entry":"a","nodes":{"__proto__":{"type":"success"}}}')),
+    /name/,
+  );
 });
 test("the same recorded results always take the same path", () => {
-  const g = parseGraph(basic(["true"], { retry: { on: ["timeout"], max: 1 } }, { limits: { repairs: 1 } }));
+  const g = parseGraph(
+    basic(["true"], { retry: { on: ["timeout"], max: 1 } }, { limits: { repairs: 1 } }),
+  );
   const play = () => {
     let s = advance(g, initial(g), "timeout", result("timeout"));
     assert.equal(s.node, "tests");
@@ -198,14 +251,25 @@ test("repairs stop at the limit and zero repairs means stop at the first failure
 });
 test("timeouts, missing programs and crashed shells are not reported as failing code", async () => {
   const slow = await run(
-    loop(command(js("setTimeout(()=>{},60000)"), { pass: "done", fail: "repair", timeout: "slow" }, { seconds: 1 }), {
-      nodes: {
-        tests: command(js("setTimeout(()=>{},60000)"), { pass: "done", fail: "repair", timeout: "slow" }, { seconds: 1 }),
-        slow: { type: "failure", message: "too slow" },
-        repair: { type: "repair", on: { changed: "tests" } },
-        done: { type: "success" },
+    loop(
+      command(
+        js("setTimeout(()=>{},60000)"),
+        { pass: "done", fail: "repair", timeout: "slow" },
+        { seconds: 1 },
+      ),
+      {
+        nodes: {
+          tests: command(
+            js("setTimeout(()=>{},60000)"),
+            { pass: "done", fail: "repair", timeout: "slow" },
+            { seconds: 1 },
+          ),
+          slow: { type: "failure", message: "too slow" },
+          repair: { type: "repair", on: { changed: "tests" } },
+          done: { type: "success" },
+        },
       },
-    }),
+    ),
   );
   assert.match(slow.output, /too slow/);
   for (const argv of [["no-such-program-here"], ["sh", "-c", "no-such-program-here"]]) {
@@ -214,7 +278,10 @@ test("timeouts, missing programs and crashed shells are not reported as failing 
   }
 });
 test("a retry is recorded as flaky and does not cost a repair", async () => {
-  const flaky = js(count("n") + `if(fs.readFileSync(${JSON.stringify(root + "-n")},"utf8").length<2)process.exit(1)`);
+  const flaky = js(
+    count("n") +
+      `if(fs.readFileSync(${JSON.stringify(root + "-n")},"utf8").length<2)process.exit(1)`,
+  );
   const r = await run(basic(flaky, { retry: { on: ["fail"], max: 1 } }));
   assert.equal(r.termination, "model_finished");
   assert.deepEqual(r.graph!.flaky, ["tests"]);
@@ -239,7 +306,11 @@ test("every failure can be collected before one repair, and earlier passes go st
     nodes: {
       lint: command(needs("a", "1"), { pass: "tests", fail: "tests" }),
       tests: command(needs("b", "1"), { pass: "any", fail: "any" }),
-      any: { type: "branch", when: { failed: ["lint", "tests"] }, on: { matched: "repair", unmatched: "done" } },
+      any: {
+        type: "branch",
+        when: { failed: ["lint", "tests"] },
+        on: { matched: "repair", unmatched: "done" },
+      },
       repair: { type: "repair", on: { changed: "lint" } },
       done: { type: "success" },
     },
@@ -266,7 +337,11 @@ test("branches follow the files this run changed, in Git and outside it", async 
     version: 1,
     entry: "ui",
     nodes: {
-      ui: { type: "branch", when: { changed: ["web/**"] }, on: { matched: "browser", unmatched: "unit" } },
+      ui: {
+        type: "branch",
+        when: { changed: ["web/**"] },
+        on: { matched: "browser", unmatched: "unit" },
+      },
       browser: command(["true"], { pass: "unit", fail: "stop" }),
       unit: command(["true"], { pass: "done", fail: "stop" }),
       stop: { type: "failure" },
@@ -284,23 +359,39 @@ test("branches follow the files this run changed, in Git and outside it", async 
   }
 });
 test("JSON checks name their own result, share state and cannot call a failure a pass", async () => {
-  const script = (v: object, code = 0) => js(`console.log(JSON.stringify(${JSON.stringify(v)}));process.exit(${code})`);
+  const script = (v: object, code = 0) =>
+    js(`console.log(JSON.stringify(${JSON.stringify(v)}));process.exit(${code})`);
   const g = (argv: string[]) => {
     const x = basic(argv, { result: "json", outcomes: ["docs"] });
     x.nodes.tests.on.docs = "docs";
-    x.nodes.docs = { type: "repair", message: "Only the docs are missing.", on: { changed: "tests" } };
+    x.nodes.docs = {
+      type: "repair",
+      message: "Only the docs are missing.",
+      on: { changed: "tests" },
+    };
     return x;
   };
   serve("a", "b");
   await run(g(script({ outcome: "docs", feedback: "write README" })));
   assert.match(last(1), /Only the docs are missing\.[\s\S]*tests: docs, exit 0\nwrite README/);
-  for (const bad of [script({ outcome: "pass" }, 1), script({ outcome: "other" }), script({ pass: true }), js('console.log("hi")')])
+  for (const bad of [
+    script({ outcome: "pass" }, 1),
+    script({ outcome: "other" }),
+    script({ pass: true }),
+    js('console.log("hi")'),
+  ])
     assert.equal((await run(g(bad))).termination, "verification_error");
   const shared = basic(script({ state: { risk: "high" } }), { result: "json" });
   shared.nodes.tests.on.pass = "risky";
-  shared.nodes.risky = { type: "branch", when: { state: { risk: "high" } }, on: { matched: "deep", unmatched: "done" } };
+  shared.nodes.risky = {
+    type: "branch",
+    when: { state: { risk: "high" } },
+    on: { matched: "deep", unmatched: "done" },
+  };
   shared.nodes.deep = command(
-    js('const s=JSON.parse(fs.readFileSync(0,"utf8"));process.exit(s.state.risk==="high"&&s.answer==="done"&&s.task==="task"?0:1)'),
+    js(
+      'const s=JSON.parse(fs.readFileSync(0,"utf8"));process.exit(s.state.risk==="high"&&s.answer==="done"&&s.task==="task"?0:1)',
+    ),
     { pass: "done", fail: "repair" },
   );
   assert.deepEqual((await run(shared)).graph!.path, ["tests:pass", "risky:matched", "deep:pass"]);
@@ -308,7 +399,11 @@ test("JSON checks name their own result, share state and cannot call a failure a
 test("a private check never reaches the model, its trace or its recording", async () => {
   const g = basic(needs("x", "ok"));
   g.nodes.tests.on.pass = "hidden_gate";
-  g.nodes.hidden_gate = command(js('console.log("ANSWER-42");process.exit(1)'), { pass: "done", fail: "stop" }, { private: true });
+  g.nodes.hidden_gate = command(
+    js('console.log("ANSWER-42");process.exit(1)'),
+    { pass: "done", fail: "stop" },
+    { private: true },
+  );
   g.nodes.stop = { type: "failure", message: "rejected" };
   process.env.TRACE = "full";
   const outside = root + "-trace";
@@ -373,9 +468,15 @@ test("a checkpoint keeps the repair count and the original files", async () => {
 });
 test("checks count as tool calls, stop on cancel, and leave the separate verifier in charge", async () => {
   serve("a", put("x", "ok"), "b");
-  assert.equal((await run(basic(needs("x", "ok")), { limits: { tools: 2 } })).termination, "tool_limit");
+  assert.equal(
+    (await run(basic(needs("x", "ok")), { limits: { tools: 2 } })).termination,
+    "tool_limit",
+  );
   serve("a");
-  assert.equal((await run(basic(["true"]), { verify: ["false"] })).termination, "verification_failed");
+  assert.equal(
+    (await run(basic(["true"]), { verify: ["false"] })).termination,
+    "verification_failed",
+  );
   serve("a");
   const stop = new AbortController();
   setTimeout(() => stop.abort(), 200);
@@ -396,15 +497,27 @@ test("text mode repairs through the same graph", async () => {
   const { DONE } = await import("../prompts.ts");
   const submit = done.replace("COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT", DONE);
   serve(submit, "```bash\nprintf ok > x\n```", submit);
-  const r = await execute(textAdapter("fake"), "task", 9, parseFeatures("verification_graph,-native_tools"), {
-    verificationGraph: parseGraph(basic(needs("x", "ok"))),
-  });
+  const r = await execute(
+    textAdapter("fake"),
+    "task",
+    9,
+    parseFeatures("verification_graph,-native_tools"),
+    {
+      verificationGraph: parseGraph(basic(needs("x", "ok"))),
+    },
+  );
   assert.equal(r.termination, "model_finished");
   assert.equal(r.graph!.repairs, 1);
 });
 test("the profile, --graph and FEATURES agree on what runs", () => {
   writeFileSync("checks.json", JSON.stringify(basic(["true"])));
-  writeFileSync("p.json", JSON.stringify({ features: { verification_graph: { control: "hybrid" } }, verificationGraph: "checks.json" }));
+  writeFileSync(
+    "p.json",
+    JSON.stringify({
+      features: { verification_graph: { control: "hybrid" } },
+      verificationGraph: "checks.json",
+    }),
+  );
   const c = configure(["--config", "p.json", "task"], {});
   assert.equal(c.options.verificationGraph!.entry, "tests");
   assert.equal(c.options.coding!.verification_graph!.control, "hybrid");
@@ -412,7 +525,10 @@ test("the profile, --graph and FEATURES agree on what runs", () => {
   assert.equal(parseArgs(cli.rest, cli.features).features.verification_graph, true);
   const off = configure(["--graph", "checks.json", "task"], { FEATURES: "-verification_graph" });
   assert.equal(parseArgs(off.rest, off.features).features.verification_graph, false);
-  assert.throws(() => configure(["--graph", "missing.json", "task"], {}), /cannot read .*missing.json/);
+  assert.throws(
+    () => configure(["--graph", "missing.json", "task"], {}),
+    /cannot read .*missing.json/,
+  );
   assert.throws(() => profile({ verificationGraph: { version: 1 } }), /verification graph/);
 });
 test("the feature needs a graph and does not mix with test_feedback", async () => {
@@ -427,7 +543,10 @@ test("the feature needs a graph and does not mix with test_feedback", async () =
 });
 test("experiments that promise no commands refuse a graph", () => {
   const spec = JSON.parse(readFileSync(new URL("../eval/lab.json", import.meta.url), "utf8"));
-  assert.throws(() => design({ ...spec, sweep: { "features.verification_graph": [false, true] } }), /no command/);
+  assert.throws(
+    () => design({ ...spec, sweep: { "features.verification_graph": [false, true] } }),
+    /no command/,
+  );
 });
 test("snapshots see edits, modes, dotfiles and folders Git ignores", async () => {
   execFileSync("git", ["init", "-q"]);
@@ -533,7 +652,18 @@ test("patterns match either name in braces, and ones that could never match are 
   assert.ok(!glob("web/b.css", "web/**/*.{ts,tsx}"));
   assert.ok(glob("a,b.ts", "a,b.ts"));
   assert.ok(glob("app/[slug]/x", "app/?slug?/x"));
-  for (const p of ["./src/**", "/src/**", "src/", "../x", "src/../x", "!src/**", "[ab].ts", "*.{ts", "*.{a,{b,c}}", "a\\b"])
+  for (const p of [
+    "./src/**",
+    "/src/**",
+    "src/",
+    "../x",
+    "src/../x",
+    "!src/**",
+    "[ab].ts",
+    "*.{ts",
+    "*.{a,{b,c}}",
+    "a\\b",
+  ])
     assert.throws(() => parseGraph(basic(["true"], {}, { ignore: [p] })), /ignore/, p);
 });
 test("traces from before a resume and files named through a link are still Keel's own", async () => {
@@ -542,7 +672,10 @@ test("traces from before a resume and files named through a link are still Keel'
   symlinkSync(root, link);
   const g = basic(needs("x", "ok"));
   serve("a", call("bash", { command: "true" }));
-  assert.equal((await run(g, { checkpoint: join(link, "saved") }, "harness", 2)).termination, "step_limit");
+  assert.equal(
+    (await run(g, { checkpoint: join(link, "saved") }, "harness", 2)).termination,
+    "step_limit",
+  );
   serve("b");
   const r = await run(g, { resume: join(link, "saved") }, "harness", 5);
   assert.match(r.output, /without changing any files/);
@@ -551,7 +684,11 @@ test("traces from before a resume and files named through a link are still Keel'
 test("a private check cannot pass anything on through shared state", async () => {
   const g = basic(["true"]);
   g.nodes.tests.on.pass = "gate";
-  g.nodes.gate = command(script({ state: { score: 3 } }), { pass: "done", fail: "stop" }, { private: true, result: "json" });
+  g.nodes.gate = command(
+    script({ state: { score: 3 } }),
+    { pass: "done", fail: "stop" },
+    { private: true, result: "json" },
+  );
   g.nodes.stop = { type: "failure" };
   assert.equal((await run(g)).termination, "verification_error");
 });
@@ -562,7 +699,10 @@ test("checks the model runs count as tool calls and share one time allowance, li
   serve(call("verification_graph"), call("bash", { command: "true" }), "x");
   const opts = { limits: { tools: 3 } };
   assert.equal((await run(g, { ...opts, record: "tape" }, "model")).termination, "tool_limit");
-  assert.equal((await run(undefined, { ...opts, replay: "tape" }, "model")).termination, "tool_limit");
+  assert.equal(
+    (await run(undefined, { ...opts, replay: "tape" }, "model")).termination,
+    "tool_limit",
+  );
   serve(call("verification_graph"), "x");
   await run(g, { limits: { tools: 2 } }, "model");
   assert.match(last(1), /^FAIL[\s\S]*no tool calls left[\s\S]*Checks run: 1$/);
@@ -614,12 +754,27 @@ test("npm run graph checks the folder you are in, and stopping it stops the chec
   writeFileSync("marker", "here");
   const env = { ...process.env };
   for (const k of Object.keys(env)) if (k.startsWith("npm_") || k === "INIT_CWD") delete env[k];
-  const out = execFileSync("npm", ["--prefix", keel, "run", "-s", "graph", "--", "c.json", "--run"], { encoding: "utf8", env });
+  const out = execFileSync(
+    "npm",
+    ["--prefix", keel, "run", "-s", "graph", "--", "c.json", "--run"],
+    { encoding: "utf8", env },
+  );
   assert.match(out, /PASS: reached done/);
   const pid = root + "-pid";
-  writeFileSync("c.json", JSON.stringify(basic(js(`fs.writeFileSync(${JSON.stringify(pid)},String(process.pid));setTimeout(()=>{},60000)`))));
-  const child = spawn(process.execPath, [join(keel, "scripts/graph.ts"), "c.json", "--run"], { stdio: "ignore", env });
-  while (!existsSync(pid) || !readFileSync(pid, "utf8")) await new Promise((r) => setTimeout(r, 50));
+  writeFileSync(
+    "c.json",
+    JSON.stringify(
+      basic(
+        js(`fs.writeFileSync(${JSON.stringify(pid)},String(process.pid));setTimeout(()=>{},60000)`),
+      ),
+    ),
+  );
+  const child = spawn(process.execPath, [join(keel, "scripts/graph.ts"), "c.json", "--run"], {
+    stdio: "ignore",
+    env,
+  });
+  while (!existsSync(pid) || !readFileSync(pid, "utf8"))
+    await new Promise((r) => setTimeout(r, 50));
   child.kill("SIGINT");
   await new Promise((r) => child.on("close", r));
   assert.throws(() => process.kill(Number(readFileSync(pid, "utf8")), 0));
@@ -641,7 +796,11 @@ test("a check the repair made unnecessary does not block success, but a skipped 
     nodes: {
       tests: command(["true"], { pass: "done", fail: "repair" }),
       repair: { type: "repair", on: { changed: "pick" } },
-      pick: { type: "branch", when: { changed: ["docs/**"] }, on: { matched: "lint", unmatched: "types" } },
+      pick: {
+        type: "branch",
+        when: { changed: ["docs/**"] },
+        on: { matched: "lint", unmatched: "types" },
+      },
       lint: command(["true"], { pass: "done", fail: "repair" }),
       types: command(["true"], { pass: "done", fail: "repair" }),
       done: { type: "success" },
@@ -649,7 +808,10 @@ test("a check the repair made unnecessary does not block success, but a skipped 
   });
   let s = repair(g, advance(g, initial(g), "fail", result("fail")), "a");
   for (const x of ["changed", "matched"]) s = advance(g, s, x);
-  assert.match(finish(g, advance(g, s, "pass", result("pass", "b")), "b").end!.reason, /tests last ended with fail/);
+  assert.match(
+    finish(g, advance(g, s, "pass", result("pass", "b")), "b").end!.reason,
+    /tests last ended with fail/,
+  );
 });
 test("a check whose folder or program path became a file takes its error edge", async () => {
   writeFileSync("api", "a file");
@@ -664,7 +826,10 @@ test("reading the workspace can be interrupted", async () => {
   for (let i = 0; i < 40; i++) writeFileSync("big" + i, Buffer.alloc(8 << 20, i));
   const stop = new AbortController();
   setTimeout(() => stop.abort(), 60);
-  await assert.rejects(snapshot(() => false, new Map(), stop.signal), /abort/i);
+  await assert.rejects(
+    snapshot(() => false, new Map(), stop.signal),
+    /abort/i,
+  );
 });
 test("a second repair without a check in between still says what failed", async () => {
   const g = basic(needs("x", "ok"));
@@ -690,9 +855,15 @@ test("a resumed run without a first reading does not treat every file as changed
 test("running out of tool calls before the first check leaves a checkpoint that resumes", async () => {
   const g = basic(needs("x", "ok"));
   serve(put("x", "ok"), "a");
-  assert.equal((await run(g, { checkpoint: "saved", limits: { tools: 1 } })).termination, "tool_limit");
+  assert.equal(
+    (await run(g, { checkpoint: "saved", limits: { tools: 1 } })).termination,
+    "tool_limit",
+  );
   serve("a");
-  assert.equal((await run(g, { resume: "saved", limits: { tools: 5 } })).termination, "model_finished");
+  assert.equal(
+    (await run(g, { resume: "saved", limits: { tools: 5 } })).termination,
+    "model_finished",
+  );
 });
 test("a metrics trace leaves out reasons, which can hold paths and raw errors", async () => {
   mkdirSync(".git");

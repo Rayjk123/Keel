@@ -16,37 +16,54 @@ export class CapReached extends Error {}
 type Settings = { maxReplyTokens: number; temperature?: number };
 type Wire = {
   model: string;
-  messages: { role: string; content: unknown; tool_calls?: { function: { name: string; arguments: string } }[] }[];
+  messages: {
+    role: string;
+    content: unknown;
+    tool_calls?: { function: { name: string; arguments: string } }[];
+  }[];
   tools?: { function: { name: string } }[];
 };
 
 const DONE = "echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT";
-const json = (body: object, status = 200): Reply => ({ status, contentType: "application/json", body: JSON.stringify(body) });
+const json = (body: object, status = 200): Reply => ({
+  status,
+  contentType: "application/json",
+  body: JSON.stringify(body),
+});
 
 const applying = (files: Files) =>
   Object.entries(files)
-    .map(([path, body]) => `mkdir -p "$(dirname '${path}')" && printf %s '${body}' | base64 -d > '${path}'`)
+    .map(
+      ([path, body]) =>
+        `mkdir -p "$(dirname '${path}')" && printf %s '${body}' | base64 -d > '${path}'`,
+    )
     .join(" && ");
 
 export const scripts = ["solve", "wrong", "idle", "two-blocks", "sh-fence"] as const;
 export function scripted(name: string, task: Task): Ask {
   if (!scripts.some((s) => s === name)) throw Error("Unknown scripted model " + name);
-  const work = name === "idle" ? undefined : applying(name === "wrong" ? task.wrong : task.solution);
+  const work =
+    name === "idle" ? undefined : applying(name === "wrong" ? task.wrong : task.solution);
   return async (_path, body) => {
     const wire = JSON.parse(body) as Wire;
     const said = JSON.stringify(wire.messages.filter((m) => m.role === "assistant"));
     const applied = !work || said.includes("base64 -d");
     const reply = (message: object) => json({ choices: [{ message, finish_reason: "stop" }] });
     const call = (tool: string, args: object) =>
-      reply({ content: null, tool_calls: [{ function: { name: tool, arguments: JSON.stringify(args) } }] });
+      reply({
+        content: null,
+        tool_calls: [{ function: { name: tool, arguments: JSON.stringify(args) } }],
+      });
     if (wire.tools) {
       if (applied) return reply({ content: "Done." });
-      if (!wire.tools.some((t) => t.function.name === "bash")) return call("keel", { action: "load", tool: "bash" });
+      if (!wire.tools.some((t) => t.function.name === "bash"))
+        return call("keel", { action: "load", tool: "bash" });
       return call("bash", { command: work });
     }
     const fence = name === "sh-fence" ? "sh" : "bash";
     const block = (text: string) => "```" + fence + "\n" + text + "\n```";
-    if (name === "two-blocks") return reply({ content: ["Working.", block("ls"), block("pwd")].join("\n\n") });
+    if (name === "two-blocks")
+      return reply({ content: ["Working.", block("ls"), block("pwd")].join("\n\n") });
     return reply({ content: "Working.\n\n" + block(applied ? DONE : work) });
   };
 }
@@ -56,7 +73,8 @@ export class Spending {
   cap: number;
   save: (spent: number) => void;
   constructor(cap: number, spent: number, save: (spent: number) => void = () => {}) {
-    if (![cap, spent].every((n) => Number.isFinite(n) && n >= 0)) throw Error("The saved spending is not a valid amount");
+    if (![cap, spent].every((n) => Number.isFinite(n) && n >= 0))
+      throw Error("The saved spending is not a valid amount");
     this.cap = cap;
     this.spent = spent;
     this.save = save;
@@ -64,22 +82,31 @@ export class Spending {
   reserve(price: Price, bytes: number, output: number) {
     const most = ((bytes + 2000) * price.input + output * price.output) / 1e6;
     if (this.spent + most > this.cap)
-      throw new CapReached(`Spending cap: $${this.spent.toFixed(4)} used, and the next request could cost $${most.toFixed(4)} of the $${this.cap} cap`);
+      throw new CapReached(
+        `Spending cap: $${this.spent.toFixed(4)} used, and the next request could cost $${most.toFixed(4)} of the $${this.cap} cap`,
+      );
     this.save(this.spent + most);
     this.spent += most;
     return (usage?: { prompt_tokens?: unknown; completion_tokens?: unknown }) => {
       const count = (x: unknown): x is number => Number.isSafeInteger(x) && Number(x) >= 0;
       if (!count(usage?.prompt_tokens) || !count(usage.completion_tokens)) return;
-      const real = (usage.prompt_tokens * price.input + usage.completion_tokens * price.output) / 1e6;
+      const real =
+        (usage.prompt_tokens * price.input + usage.completion_tokens * price.output) / 1e6;
       this.save(this.spent + real - most);
       this.spent += real - most;
     };
   }
 }
 
-export function live(endpoint: string, key: string | undefined, settings: Settings, charge?: { price: Price; spending: Spending }): Ask {
+export function live(
+  endpoint: string,
+  key: string | undefined,
+  settings: Settings,
+  charge?: { price: Price; spending: Spending },
+): Ask {
   return async (path, body, signal) => {
-    if (path !== "/v1/chat/completions") return json({ error: { message: "Only chat completions are available" } }, 404);
+    if (path !== "/v1/chat/completions")
+      return json({ error: { message: "Only chat completions are available" } }, 404);
     const { stream, stream_options, ...wire } = JSON.parse(body);
     const out = JSON.stringify({
       ...wire,
@@ -87,10 +114,17 @@ export function live(endpoint: string, key: string | undefined, settings: Settin
       max_tokens: settings.maxReplyTokens,
       ...(settings.temperature === undefined ? {} : { temperature: settings.temperature }),
     });
-    const settle = charge?.spending.reserve(charge.price, Buffer.byteLength(out), settings.maxReplyTokens);
+    const settle = charge?.spending.reserve(
+      charge.price,
+      Buffer.byteLength(out),
+      settings.maxReplyTokens,
+    );
     const res = await fetch(endpoint + "/chat/completions", {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...(key ? { Authorization: "Bearer " + key } : {}) },
+      headers: {
+        "Content-Type": "application/json",
+        ...(key ? { Authorization: "Bearer " + key } : {}),
+      },
       body: out,
       signal,
     });
@@ -135,7 +169,12 @@ export function recording(ask: Ask, exchanges: Exchange[]): Ask {
       try {
         const parsed = JSON.parse(reply.body);
         const choice = parsed.choices?.[0];
-        if (choice?.message) entry.reply = { message: choice.message, finish: choice.finish_reason, usage: parsed.usage };
+        if (choice?.message)
+          entry.reply = {
+            message: choice.message,
+            finish: choice.finish_reason,
+            usage: parsed.usage,
+          };
         else entry.error = reply.body.slice(0, 4000);
       } catch {
         entry.error = reply.body.slice(0, 4000);
@@ -153,15 +192,21 @@ export function recording(ask: Ask, exchanges: Exchange[]): Ask {
 }
 
 export async function ollamaDigests(tags: string[], host: string) {
-  const get = async (path: string) => (await fetch(host + path, { signal: AbortSignal.timeout(5000) })).json();
-  const { models } = (await get("/api/tags")) as { models: { name: string; digest: string; remote_host?: string; remote_model?: string }[] };
+  const get = async (path: string) =>
+    (await fetch(host + path, { signal: AbortSignal.timeout(5000) })).json();
+  const { models } = (await get("/api/tags")) as {
+    models: { name: string; digest: string; remote_host?: string; remote_model?: string }[];
+  };
   const { models: loaded } = (await get("/api/ps")) as { models: { name: string }[] };
   if (loaded.length)
-    throw Error(`Ollama is busy with ${loaded.map((m) => m.name).join(", ")}. Wait for that work to finish first`);
+    throw Error(
+      `Ollama is busy with ${loaded.map((m) => m.name).join(", ")}. Wait for that work to finish first`,
+    );
   return Object.fromEntries(
     tags.map((tag) => {
       const found = models.find((m) => m.name === tag);
-      if (!found?.digest || found.remote_host || found.remote_model) throw Error("Not an installed local model: " + tag);
+      if (!found?.digest || found.remote_host || found.remote_model)
+        throw Error("Not an installed local model: " + tag);
       return ["ollama/" + tag, found.digest];
     }),
   );

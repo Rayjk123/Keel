@@ -21,7 +21,12 @@ export type Charge = {
   tools?: number;
   missing?: number;
 };
-export type Signal = Readonly<{ phase: Phase; feature: string; reason: string; cost: Readonly<Charge> }>;
+export type Signal = Readonly<{
+  phase: Phase;
+  feature: string;
+  reason: string;
+  cost: Readonly<Charge>;
+}>;
 export type Hook = (event: Signal) => void;
 const zero: Required<Charge> = {
   ms: 0,
@@ -48,7 +53,8 @@ export class Lifecycle {
     this.hooks = [...hooks];
   }
   restore(saved: Lifecycle["totals"]) {
-    if (!saved || typeof saved !== "object" || Array.isArray(saved)) throw Error("invalid resources");
+    if (!saved || typeof saved !== "object" || Array.isArray(saved))
+      throw Error("invalid resources");
     const restored: Lifecycle["totals"] = Object.create(null);
     const keys = Object.keys(zero) as (keyof Charge)[];
     for (const [name, entry] of Object.entries(saved)) {
@@ -77,7 +83,8 @@ export class Lifecycle {
     for (const hook of this.hooks) {
       try {
         const v = hook(signal);
-        if (v !== undefined) Promise.resolve(v).catch(() => rec?.event("feature.hook_error", { phase }));
+        if (v !== undefined)
+          Promise.resolve(v).catch(() => rec?.event("feature.hook_error", { phase }));
       } catch {
         rec?.event("feature.hook_error", { phase });
       }

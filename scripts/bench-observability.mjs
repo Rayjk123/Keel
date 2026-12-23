@@ -35,7 +35,8 @@ try {
   await bench("off", 5, 2);
   const rows = [];
   for (const n of [1, 10, 50, 100])
-    for (const mode of ["off", "metrics", "full"]) rows.push(await bench(mode, n, n === 1 ? 15 : 5));
+    for (const mode of ["off", "metrics", "full"])
+      rows.push(await bench(mode, n, n === 1 ? 15 : 5));
   console.table(rows);
 } finally {
   await rm(root, { recursive: true, force: true });

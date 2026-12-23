@@ -42,7 +42,11 @@ test("01 proposal exposes only permitted schemas and still rejects writes outsid
     );
     assert.match(child.stderr, /guard_blocked/);
     assert.equal(existsSync(join(out, "unexpected.ts")), false);
-    assert.deepEqual(JSON.parse(readFileSync(join(out, "schemas.json"), "utf8")), ["edit", "read", "write"]);
+    assert.deepEqual(JSON.parse(readFileSync(join(out, "schemas.json"), "utf8")), [
+      "edit",
+      "read",
+      "write",
+    ]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -60,7 +64,12 @@ test("02 Ollama discovery prefers usable exact matches and only infers tags for 
     const alias = { name: "a:latest", context_length: 8000 };
     assert.equal(await get("a", [alias, { model: "a", context_length: 12000 }]), 12000);
     assert.equal(
-      await get("a", [null, { name: "a", context_length: -1 }, { name: "a", context_length: 2.5 }, alias]),
+      await get("a", [
+        null,
+        { name: "a", context_length: -1 },
+        { name: "a", context_length: 2.5 },
+        alias,
+      ]),
       8000,
     );
     assert.equal(
@@ -85,7 +94,9 @@ test("03 resource restore rejects malformed counts without partial updates", () 
     { ms: Infinity },
     { missing: NaN },
   ]) {
-    assert.throws(() => l.restore({ agent: { ...record, requests: 7 }, planning: { ...record, ...bad } }));
+    assert.throws(() =>
+      l.restore({ agent: { ...record, requests: 7 }, planning: { ...record, ...bad } }),
+    );
     assert.deepEqual(l.totals.agent, record);
   }
   l.restore({ planning: record });
@@ -97,7 +108,9 @@ test("04 bound both types of streamed array index before storing chunks", async 
   const read = (delta: object) =>
     readReply(
       new Response(
-        "data: " + JSON.stringify({ choices: [{ delta, finish_reason: "stop" }] }) + "\n\ndata: [DONE]\n",
+        "data: " +
+          JSON.stringify({ choices: [{ delta, finish_reason: "stop" }] }) +
+          "\n\ndata: [DONE]\n",
         { headers: { "content-type": "text/event-stream" } },
       ),
     );
@@ -105,7 +118,10 @@ test("04 bound both types of streamed array index before storing chunks", async 
     for (const key of ["reasoning_details", "tool_calls"]) {
       await assert.rejects(read({ [key]: [{ index }] }), /index/i);
     }
-  await assert.rejects(read({ tool_calls: [{ index: 1023, id: "last" }, { id: "overflow" }] }), /index/i);
+  await assert.rejects(
+    read({ tool_calls: [{ index: 1023, id: "last" }, { id: "overflow" }] }),
+    /index/i,
+  );
   const implicit = await read({ tool_calls: [{ id: "first" }, { id: "second" }] });
   assert.equal((implicit.choices![0].message as { tool_calls: unknown[] }).tool_calls.length, 2);
   const r = await read({
@@ -123,8 +139,15 @@ test("04 bound both types of streamed array index before storing chunks", async 
 });
 test("05 delegated status follows configuration order and cannot mutate permissions", () => {
   const f = parseFeatures("planning,working_memory,code_search");
-  const { control } = new Session(newUsage(), f, { activation: ["working_memory", "planning"] }, "task", "m");
-  const status = () => control.status() as { activation?: { active: string[]; inactive: string[] } };
+  const { control } = new Session(
+    newUsage(),
+    f,
+    { activation: ["working_memory", "planning"] },
+    "task",
+    "m",
+  );
+  const status = () =>
+    control.status() as { activation?: { active: string[]; inactive: string[] } };
   assert.deepEqual(status().activation, { active: [], inactive: ["working_memory", "planning"] });
   control.state.active = ["planning", "working_memory"];
   const snapshot = status().activation!;
@@ -180,7 +203,8 @@ test("07 corrupt metrics and blank labels cannot enter baseline comparisons", ()
   assert.doesNotThrow(() => validate(rows, plan));
   const mutate = (patch: object) => validate([{ ...rows[0], ...patch }, rows[1]], plan);
   for (const key of ["requests", "missing", "input", "output", "tools"])
-    for (const bad of [1.5, Number.MAX_SAFE_INTEGER + 1]) assert.throws(() => mutate({ [key]: bad }));
+    for (const bad of [1.5, Number.MAX_SAFE_INTEGER + 1])
+      assert.throws(() => mutate({ [key]: bad }));
   for (const patch of [
     { missing: 2 },
     { missing: -1 },
@@ -222,7 +246,11 @@ test("09 duplicate IDs in a single native batch are rejected before execution", 
   const parse = (...ids: (string | undefined)[]) =>
     adapter.fromWire({
       choices: [
-        { message: { tool_calls: ids.map((id) => ({ id, function: { name: "read", arguments: "{}" } })) } },
+        {
+          message: {
+            tool_calls: ids.map((id) => ({ id, function: { name: "read", arguments: "{}" } })),
+          },
+        },
       ],
     });
   const ambiguous = (e: unknown) =>

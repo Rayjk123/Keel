@@ -52,7 +52,9 @@ export function baseline(dir: string, contract: string, plan: Plan) {
   return validate(rows, plan);
 }
 function pair(left: Result, right: Result) {
-  const excluded = [left, right].some((r) => ["provider", "harness", "cancelled"].includes(r.classification));
+  const excluded = [left, right].some((r) =>
+    ["provider", "harness", "cancelled"].includes(r.classification),
+  );
   const outcome = excluded
     ? "unavailable"
     : left.passed === right.passed
@@ -72,7 +74,8 @@ function pair(left: Result, right: Result) {
     outcome,
     requests: right.requests - left.requests,
     tools: right.tools - left.tools,
-    tokens: left.missing || right.missing ? null : right.input + right.output - left.input - left.output,
+    tokens:
+      left.missing || right.missing ? null : right.input + right.output - left.input - left.output,
     ms: right.ms - left.ms,
   };
 }

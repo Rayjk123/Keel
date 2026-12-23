@@ -11,7 +11,11 @@ import { Halt } from "../trajectory.ts";
 
 const tasks = [
   ["status", "The HTTP response was 201 Created. Return only the numeric status code.", "201"],
-  ["slice", "What does JavaScript 'abcdef'.slice(1,4) return? Return only the letters, without quotes.", "bcd"],
+  [
+    "slice",
+    "What does JavaScript 'abcdef'.slice(1,4) return? Return only the letters, without quotes.",
+    "bcd",
+  ],
   [
     "branch",
     "A threshold is inclusive. The code uses score > 8 instead of score >= 8. At score 8, return only BUG or OK.",
@@ -43,7 +47,8 @@ const version = (await (await fetch(host + "/api/version")).json()).version;
 const root = resolve(out);
 mkdirSync(root, { recursive: true });
 const id = randomUUID();
-const suffix = " Do not use tools. Keep the required output format on every reply, including confirmations.";
+const suffix =
+  " Do not use tools. Keep the required output format on every reply, including confirmations.";
 const schedule = tasks.flatMap(([name, prompt, expected], i) =>
   [0, 1, 3, 2].map((j) => ({
     name,
@@ -59,13 +64,25 @@ const flags = parseFeatures("-streaming,-reasoning_replay");
 writeFileSync(
   join(root, "protocol.json"),
   JSON.stringify(
-    { id, model, order, digest: tag.digest, version, started: new Date(), options, limits, flags, schedule },
+    {
+      id,
+      model,
+      order,
+      digest: tag.digest,
+      version,
+      started: new Date(),
+      options,
+      limits,
+      flags,
+      schedule,
+    },
     null,
     2,
   ) + "\n",
   { flag: "wx" },
 );
-for (const k of ["API_KEY", "EFFORT", "TRACEPARENT", "USAGE_FILE", "KEEL_REVISION"]) delete process.env[k];
+for (const k of ["API_KEY", "EFFORT", "TRACEPARENT", "USAGE_FILE", "KEEL_REVISION"])
+  delete process.env[k];
 Object.assign(process.env, {
   BASE_URL: host + "/v1",
   MODEL: model,

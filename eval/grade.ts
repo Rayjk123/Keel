@@ -23,8 +23,10 @@ export function grade(c: Case, e: Evidence) {
   const operation = (name: string) => actions.find((x) => x.data.action === name);
   if (c.tier === "E0") {
     const attempts = events("model.started").length;
-    if (c.name === "transient") check(events("retry.started").length === 1 && attempts === 3, "retry count");
-    if (c.name === "permanent" || c.name === "request-cap") check(attempts === 1, "unexpected request");
+    if (c.name === "transient")
+      check(events("retry.started").length === 1 && attempts === 3, "retry count");
+    if (c.name === "permanent" || c.name === "request-cap")
+      check(attempts === 1, "unexpected request");
     if (c.name === "guard" || c.name === "batch-cap") check(!tools.length, "unexpected dispatch");
     if (c.name === "confirmation") check(attempts === 2, "confirmation missing");
     if (c.name === "loop" || c.name === "stall") check(tools.length === 3, "wrong stop boundary");
@@ -59,7 +61,8 @@ export function grade(c: Case, e: Evidence) {
   check(
     reads.length === sequence.length &&
       reads.every(
-        (r, i) => !!r.data.error === (["recovery", "missing", "loop-escape"].includes(c.name) && i === 0),
+        (r, i) =>
+          !!r.data.error === (["recovery", "missing", "loop-escape"].includes(c.name) && i === 0),
       ),
     "read outcome",
   );

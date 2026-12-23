@@ -28,8 +28,14 @@ export async function execute(
       connection: options.connection ?? adapter.connection,
       maxOutputTokens: options.maxOutputTokens ?? adapter.maxOutputTokens,
     };
-  if (options.connection === "claude-code" && !options.replay && "CLAUDE_CODE_OAUTH_TOKEN" in process.env)
-    throw Error("unset CLAUDE_CODE_OAUTH_TOKEN first, so commands can't see it. This connection uses claude auth login");
+  if (
+    options.connection === "claude-code" &&
+    !options.replay &&
+    "CLAUDE_CODE_OAUTH_TOKEN" in process.env
+  )
+    throw Error(
+      "unset CLAUDE_CODE_OAUTH_TOKEN first, so commands can't see it. This connection uses claude auth login",
+    );
   if (options.connection || options.maxOutputTokens)
     adapter = {
       ...adapter,
@@ -59,7 +65,8 @@ export async function execute(
     }
   } catch (e) {
     // biome-ignore lint/suspicious/noCatchAssign: reassigning e to transform abort signal into the right Halt type
-    if (run.signal?.aborted) e = run.signal.reason instanceof Halt ? run.signal.reason : new Halt("cancelled");
+    if (run.signal?.aborted)
+      e = run.signal.reason instanceof Halt ? run.signal.reason : new Halt("cancelled");
     if (e instanceof Halt) output = stop(usage, e.reason, "stopped: " + e.message);
     else if (e instanceof ModelError) {
       const reason =
@@ -111,7 +118,8 @@ export async function agent(
   return (await execute(adapter, task, maxSteps, features, options)).output;
 }
 
-const USAGE = 'usage: node agent.ts [--config profile.json] [--graph checks.json] [--disable-features a,b] "<task>"';
+const USAGE =
+  'usage: node agent.ts [--config profile.json] [--graph checks.json] [--disable-features a,b] "<task>"';
 
 export function parseArgs(
   argv: string[],
@@ -154,7 +162,9 @@ async function main() {
   }
   const { rest, features, steps, options } = configure(process.argv.slice(2));
   const replay = options.replay ? readFixture(options.replay) : undefined;
-  const recorded = Object.entries(replay?.features ?? {}).map(([key, on]) => (on ? "+" : "-") + key);
+  const recorded = Object.entries(replay?.features ?? {}).map(
+    ([key, on]) => (on ? "+" : "-") + key,
+  );
   const args = parseArgs(rest, [...recorded, features].join(","));
   const model = process.env.MODEL ?? replay?.model;
   if (!model) throw Error("set MODEL or provide a model profile");
@@ -169,10 +179,16 @@ async function main() {
     process.once("SIGTERM", cancel);
   }
   console.error(describeFeatures(args.features));
-  const result = await execute(adapterFor(args.features, model, replies), task, steps, args.features, {
-    ...options,
-    signal: controller.signal,
-  });
+  const result = await execute(
+    adapterFor(args.features, model, replies),
+    task,
+    steps,
+    args.features,
+    {
+      ...options,
+      signal: controller.signal,
+    },
+  );
   console.log(result.output);
   if (result.termination !== "model_finished") {
     console.error("Keel stopped", result.termination, "(" + result.classification + ")");

@@ -25,10 +25,12 @@ export type Policy = {
 };
 export type Policies = Partial<Record<CodingName, Policy>>;
 export const codingNames = Object.keys(CODING) as CodingName[];
-const between = (n: unknown, low: number, high: number) => Number.isSafeInteger(n) && (n as number) >= low && (n as number) <= high;
+const between = (n: unknown, low: number, high: number) =>
+  Number.isSafeInteger(n) && (n as number) >= low && (n as number) <= high;
 export function policy(name: CodingName, value: unknown): Policy {
   if (typeof value === "boolean") return { control: value ? CODING[name][0] : "off" };
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw Error("Invalid " + name + " policy");
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw Error("Invalid " + name + " policy");
   const p = value as Policy;
   if (p.control !== "off" && !(CODING[name] as readonly string[]).includes(p.control))
     throw Error("Invalid " + name + " control");
@@ -36,7 +38,8 @@ export function policy(name: CodingName, value: unknown): Policy {
     if (k === "control") continue;
     if (name === "working_memory" && (p.control === "model" || p.control === "hybrid")) {
       if (k === "architecture" && memories.some((x) => x === p.architecture)) continue;
-      if (k === "capacity" && Number.isInteger(p.capacity) && p.capacity! >= 1 && p.capacity! <= 12) continue;
+      if (k === "capacity" && Number.isInteger(p.capacity) && p.capacity! >= 1 && p.capacity! <= 12)
+        continue;
     }
     if (
       k === "files" &&
@@ -46,9 +49,20 @@ export function policy(name: CodingName, value: unknown): Policy {
       p.files.every((f) => typeof f === "string" && /^[\w-][\w.-]*$/.test(f))
     )
       continue;
-    if (k === "maxChars" && (name === "instructions" || name === "test_feedback") && between(p.maxChars, 500, 100_000)) continue;
+    if (
+      k === "maxChars" &&
+      (name === "instructions" || name === "test_feedback") &&
+      between(p.maxChars, 500, 100_000)
+    )
+      continue;
     if (k === "seconds" && name === "test_feedback" && between(p.seconds, 1, 3600)) continue;
-    if (k === "afterChanges" && name === "test_feedback" && p.control !== "model" && typeof p.afterChanges === "boolean") continue;
+    if (
+      k === "afterChanges" &&
+      name === "test_feedback" &&
+      p.control !== "model" &&
+      typeof p.afterChanges === "boolean"
+    )
+      continue;
     if (
       k === "maxRetries" &&
       name === "test_feedback" &&
@@ -58,7 +72,12 @@ export function policy(name: CodingName, value: unknown): Policy {
       p.maxRetries! <= 5
     )
       continue;
-    if (k === "allowUndo" && name === "git" && p.control === "model" && typeof p.allowUndo === "boolean")
+    if (
+      k === "allowUndo" &&
+      name === "git" &&
+      p.control === "model" &&
+      typeof p.allowUndo === "boolean"
+    )
       continue;
     throw Error("Invalid " + name + " setting " + k);
   }

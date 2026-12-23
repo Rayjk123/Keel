@@ -1,5 +1,7 @@
 // What Keel tells the model in a conversation, where someone is there to answer.
-export const chatPrompt = (folder: string) => `You are Keel, a coding agent working with a developer in their project at ${folder}.
+export const chatPrompt = (
+  folder: string,
+) => `You are Keel, a coding agent working with a developer in their project at ${folder}.
 
 Use the tools to explore, change files, run programs and check your work:
 - read to look at a file, and bash for everything else you need to run.

@@ -17,7 +17,11 @@ type WireMessage = {
   reasoning?: string;
   reasoning_details?: unknown;
 };
-type Wire = { model: string; messages: WireMessage[]; tools: { type: string; function: { name: string } }[] };
+type Wire = {
+  model: string;
+  messages: WireMessage[];
+  tools: { type: string; function: { name: string } }[];
+};
 type Reply = {
   content?: string | null;
   tool_calls?: unknown[];
@@ -39,7 +43,9 @@ const server = http.createServer(async (req, res) => {
   for await (const chunk of req) raw += chunk;
   requests.push(JSON.parse(raw));
   auth.push(req.headers.authorization);
-  const { status, drop, error, stream, finish_reason, ...message } = script.shift() ?? { content: "script exhausted" };
+  const { status, drop, error, stream, finish_reason, ...message } = script.shift() ?? {
+    content: "script exhausted",
+  };
   if (drop) {
     req.socket.destroy();
     return;
@@ -55,7 +61,11 @@ const server = http.createServer(async (req, res) => {
     return;
   }
   res.writeHead(200, { "Content-Type": "application/json" });
-  res.end(JSON.stringify({ choices: [{ message: { role: "assistant", content: null, ...message }, finish_reason }] }));
+  res.end(
+    JSON.stringify({
+      choices: [{ message: { role: "assistant", content: null, ...message }, finish_reason }],
+    }),
+  );
 });
 
 let keel: typeof import("../agent.ts");
@@ -98,7 +108,13 @@ describe("request", () => {
     await run(end("done"));
     assert.deepEqual(
       requests[0].tools.map((t) => [t.type, t.function.name]),
-      [["function", "bash"], ["function", "read"], ["function", "write"], ["function", "edit"], ["function", "patch"]],
+      [
+        ["function", "bash"],
+        ["function", "read"],
+        ["function", "write"],
+        ["function", "edit"],
+        ["function", "patch"],
+      ],
     );
   });
 
@@ -132,7 +148,12 @@ describe("finishing", () => {
   });
 
   test("a tool call after the nudge carries on, and the next text reply is confirmed again", async () => {
-    const result = await run([finish("Let me check."), tools(call("bash", { command: "true" })), finish("Done."), finish("Really done.")]);
+    const result = await run([
+      finish("Let me check."),
+      tools(call("bash", { command: "true" })),
+      finish("Done."),
+      finish("Really done."),
+    ]);
     assert.equal(result, "Really done.");
     assert.equal(requests.length, 4);
   });
@@ -148,10 +169,19 @@ describe("finishing", () => {
   test("a cut-off reply is not run or confirmed, and the model is told it was cut off", async () => {
     const marker = path.join(dir, "cut-off-ran");
     const cut = { ...tools(call("bash", { command: `touch ${marker}` })), finish_reason: "length" };
-    assert.equal(await run([finish("Half a summary"), { content: "", finish_reason: "length" }, cut, ...end("Done.")]), "Done.");
+    assert.equal(
+      await run([
+        finish("Half a summary"),
+        { content: "", finish_reason: "length" },
+        cut,
+        ...end("Done."),
+      ]),
+      "Done.",
+    );
     assert.equal(fs.existsSync(marker), false);
     assert.equal(requests.length, 5);
-    for (const n of [2, 3]) assert.match(requests[n].messages.at(-1)!.content!, /output token limit and was cut off/);
+    for (const n of [2, 3])
+      assert.match(requests[n].messages.at(-1)!.content!, /output token limit and was cut off/);
     assert.match(requests[4].messages.at(-1)!.content!, /replied without calling a tool/);
   });
 
@@ -169,7 +199,14 @@ describe("reasoning", () => {
   ];
 
   test("replays the reasoning text and details unchanged on the assistant message that carried them", async () => {
-    await run([{ ...tools(call("bash", { command: "true" }, "t")), reasoning: "Run it.", reasoning_details: details }, ...end("ok")]);
+    await run([
+      {
+        ...tools(call("bash", { command: "true" }, "t")),
+        reasoning: "Run it.",
+        reasoning_details: details,
+      },
+      ...end("ok"),
+    ]);
     const assistant = requests[1].messages[2];
     assert.equal(assistant.reasoning, "Run it.");
     assert.deepEqual(assistant.reasoning_details, details);
@@ -182,22 +219,34 @@ describe("reasoning", () => {
   });
 
   test("keeps details whose reasoning text is empty", async () => {
-    await run([{ ...tools(call("bash", { command: "true" })), reasoning: "", reasoning_details: details }, ...end("ok")]);
+    await run([
+      { ...tools(call("bash", { command: "true" })), reasoning: "", reasoning_details: details },
+      ...end("ok"),
+    ]);
     const assistant = requests[1].messages[2];
     assert.equal("reasoning" in assistant, false);
     assert.deepEqual(assistant.reasoning_details, details);
   });
 
   test("sends no reasoning fields when the reply had none, or only empty ones", async () => {
-    const empty = { ...tools(call("bash", { command: "true" })), reasoning: "", reasoning_details: null };
+    const empty = {
+      ...tools(call("bash", { command: "true" })),
+      reasoning: "",
+      reasoning_details: null,
+    };
     const none = { ...tools(call("bash", { command: "true" })), reasoning_details: [] };
     await run([none, empty, ...end("ok")]);
-    for (const m of requests[2].messages) assert.ok(!("reasoning" in m) && !("reasoning_details" in m));
+    for (const m of requests[2].messages)
+      assert.ok(!("reasoning" in m) && !("reasoning_details" in m));
   });
 
   test("a cut-off reply's reasoning is not replayed", async () => {
-    await run([{ content: "", reasoning: "lost", reasoning_details: details, finish_reason: "length" }, ...end("ok")]);
-    for (const m of requests[1].messages) assert.ok(!("reasoning" in m) && !("reasoning_details" in m));
+    await run([
+      { content: "", reasoning: "lost", reasoning_details: details, finish_reason: "length" },
+      ...end("ok"),
+    ]);
+    for (const m of requests[1].messages)
+      assert.ok(!("reasoning" in m) && !("reasoning_details" in m));
   });
 });
 
@@ -209,29 +258,50 @@ describe("tool calls", () => {
     assert.equal(assistant.role, "assistant");
     assert.equal(assistant.content, null);
     assert.deepEqual(assistant.tool_calls, [
-      { id: "abc", type: "function", function: { name: "bash", arguments: JSON.stringify({ command: "echo hi" }) } },
+      {
+        id: "abc",
+        type: "function",
+        function: { name: "bash", arguments: JSON.stringify({ command: "echo hi" }) },
+      },
     ]);
-    assert.deepEqual(history[3], { role: "tool", tool_call_id: "abc", content: "hi\n[exit code: 0]" });
+    assert.deepEqual(history[3], {
+      role: "tool",
+      tool_call_id: "abc",
+      content: "hi\n[exit code: 0]",
+    });
   });
 
   test("runs several calls from one reply in order, each answered by id", async () => {
     await run([
-      tools(call("write", { path: "a.txt", content: "one\n" }, "w"), call("read", { path: "a.txt" }, "r")),
+      tools(
+        call("write", { path: "a.txt", content: "one\n" }, "w"),
+        call("read", { path: "a.txt" }, "r"),
+      ),
       ...end("ok"),
     ]);
     const results = toolMessages(1);
-    assert.deepEqual(results.map((m) => m.tool_call_id), ["w", "r"]);
+    assert.deepEqual(
+      results.map((m) => m.tool_call_id),
+      ["w", "r"],
+    );
     assert.match(results[0].content!, /Created a\.txt/);
     assert.equal(results[1].content, "     1\tone");
   });
 
   test("keeps the reply's text next to its tool calls", async () => {
-    await run([{ content: "Let me look.", tool_calls: [call("bash", { command: "true" }, "t")] }, ...end("ok")]);
+    await run([
+      { content: "Let me look.", tool_calls: [call("bash", { command: "true" }, "t")] },
+      ...end("ok"),
+    ]);
     assert.equal(requests[1].messages[2].content, "Let me look.");
   });
 
   test("a final reply after tool calls is part of the history", async () => {
-    await run([tools(call("bash", { command: "true" })), tools(call("bash", { command: "true" })), ...end("ok")]);
+    await run([
+      tools(call("bash", { command: "true" })),
+      tools(call("bash", { command: "true" })),
+      ...end("ok"),
+    ]);
     assert.equal(requests.length, 4);
     assert.equal(requests[2].messages.length, 6);
   });
@@ -256,19 +326,40 @@ describe("tool calls", () => {
   });
 
   test("accepts arguments sent as an object instead of a JSON string", async () => {
-    await run([{ tool_calls: [{ id: "o", type: "function", function: { name: "bash", arguments: { command: "echo obj" } } }] }, ...end("ok")]);
+    await run([
+      {
+        tool_calls: [
+          {
+            id: "o",
+            type: "function",
+            function: { name: "bash", arguments: { command: "echo obj" } },
+          },
+        ],
+      },
+      ...end("ok"),
+    ]);
     assert.equal(toolMessages(1)[0].content, "obj\n[exit code: 0]");
   });
 
   test("gives an id to a call that arrives without one", async () => {
-    await run([{ tool_calls: [{ type: "function", function: { name: "bash", arguments: '{"command":"true"}' } }] }, ...end("ok")]);
+    await run([
+      {
+        tool_calls: [
+          { type: "function", function: { name: "bash", arguments: '{"command":"true"}' } },
+        ],
+      },
+      ...end("ok"),
+    ]);
     const id = requests[1].messages[2].tool_calls![0].id;
     assert.ok(id);
     assert.equal(toolMessages(1)[0].tool_call_id, id);
   });
 
   test("treats missing arguments as an empty object", async () => {
-    await run([{ tool_calls: [{ id: "e", type: "function", function: { name: "read" } }] }, ...end("ok")]);
+    await run([
+      { tool_calls: [{ id: "e", type: "function", function: { name: "read" } }] },
+      ...end("ok"),
+    ]);
     assert.match(toolMessages(1)[0].content!, /missing required argument "path"/);
   });
 });
@@ -278,12 +369,17 @@ describe("end to end", () => {
     fs.writeFileSync(path.join(dir, "calc.py"), "def add(a, b):\n    return a - b\n");
     const result = await run([
       tools(call("read", { path: "calc.py" })),
-      tools(call("edit", { path: "calc.py", old_string: "return a - b", new_string: "return a + b" })),
+      tools(
+        call("edit", { path: "calc.py", old_string: "return a - b", new_string: "return a + b" }),
+      ),
       tools(call("bash", { command: "python3 -c 'import calc; print(calc.add(2, 3))'" })),
       ...end("Fixed add."),
     ]);
     assert.equal(result, "Fixed add.");
-    assert.equal(fs.readFileSync(path.join(dir, "calc.py"), "utf8"), "def add(a, b):\n    return a + b\n");
+    assert.equal(
+      fs.readFileSync(path.join(dir, "calc.py"), "utf8"),
+      "def add(a, b):\n    return a + b\n",
+    );
     assert.equal(toolMessages(3).at(-1)!.content, "5\n[exit code: 0]");
   });
 
@@ -304,7 +400,12 @@ describe("end to end", () => {
     fs.writeFileSync(path.join(dir, "x.py"), "X = 1\n");
     await run([
       tools(call("read", { path: "x.py" })),
-      tools(call("patch", { patch: "*** Begin Patch\n*** Update File: x.py\n-X = 1\n+X = 2\n*** Add File: y.py\n+Y = 3\n*** End Patch" })),
+      tools(
+        call("patch", {
+          patch:
+            "*** Begin Patch\n*** Update File: x.py\n-X = 1\n+X = 2\n*** Add File: y.py\n+Y = 3\n*** End Patch",
+        }),
+      ),
       ...end("ok"),
     ]);
     assert.equal(fs.readFileSync(path.join(dir, "x.py"), "utf8"), "X = 2\n");
@@ -315,7 +416,12 @@ describe("end to end", () => {
 
 describe("model errors", () => {
   test("retries a server error and carries on", async () => {
-    const result = await run([{ status: 500 }, tools(call("bash", { command: "true" })), { status: 503 }, ...end("ok")]);
+    const result = await run([
+      { status: 500 },
+      tools(call("bash", { command: "true" })),
+      { status: 503 },
+      ...end("ok"),
+    ]);
     assert.equal(result, "ok");
     assert.equal(requests.length, 5);
   });
@@ -325,14 +431,29 @@ describe("model errors", () => {
   });
 
   test("stops cleanly after the retries run out", async () => {
-    const result = await run([{ status: 500 }, { status: 500 }, { status: 500 }, { status: 500 }, ...end("never")]);
+    const result = await run([
+      { status: 500 },
+      { status: 500 },
+      { status: 500 },
+      { status: 500 },
+      ...end("never"),
+    ]);
     assert.match(result, /^stopped: the model request failed: 500 .*failure 500/);
     assert.equal(requests.length, 4);
   });
 
   test("names the cause of a failed connection", async () => {
-    const result = await run([{ drop: true }, { drop: true }, { drop: true }, { drop: true }, ...end("never")]);
-    assert.match(result, /^stopped: the model request failed: TypeError: fetch failed \(\w+Error: .+\)$/);
+    const result = await run([
+      { drop: true },
+      { drop: true },
+      { drop: true },
+      { drop: true },
+      ...end("never"),
+    ]);
+    assert.match(
+      result,
+      /^stopped: the model request failed: TypeError: fetch failed \(\w+Error: .+\)$/,
+    );
   });
 
   test("does not retry a request the server rejects", async () => {
@@ -344,7 +465,10 @@ describe("model errors", () => {
   test("the text adapter stops cleanly too", async () => {
     script = [{ status: 400 }];
     requests = [];
-    assert.match(await keel.agent(textAdapter("fake"), "task"), /^stopped: the model request failed: 400/);
+    assert.match(
+      await keel.agent(textAdapter("fake"), "task"),
+      /^stopped: the model request failed: 400/,
+    );
   });
 });
 
@@ -360,13 +484,23 @@ describe("nativeAdapter.fromWire", () => {
   });
 
   test("drops format tokens that leak into a tool name", () => {
-    const msg = parse({ content: null, tool_calls: [call("bash<|channel|>analysis", { command: "ls" }, "1")] });
-    assert.deepEqual(msg.parts, [{ type: "tool_call", id: "1", name: "bash", args: { command: "ls" } }]);
+    const msg = parse({
+      content: null,
+      tool_calls: [call("bash<|channel|>analysis", { command: "ls" }, "1")],
+    });
+    assert.deepEqual(msg.parts, [
+      { type: "tool_call", id: "1", name: "bash", args: { command: "ls" } },
+    ]);
   });
 
   test("stores reasoning as one part ahead of the text and tool calls", () => {
     const details = [{ type: "reasoning.text", text: "Look.", signature: "s" }];
-    const msg = parse({ content: "Plan.", tool_calls: [call("read", { path: "a" }, "1")], reasoning: "Look.", reasoning_details: details });
+    const msg = parse({
+      content: "Plan.",
+      tool_calls: [call("read", { path: "a" }, "1")],
+      reasoning: "Look.",
+      reasoning_details: details,
+    });
     assert.deepEqual(msg.parts, [
       { type: "reasoning", text: "Look.", opaque: details },
       { type: "text", text: "Plan." },
@@ -375,7 +509,9 @@ describe("nativeAdapter.fromWire", () => {
   });
 
   test("a plain reply is text only", () => {
-    assert.deepEqual(parse({ content: "just talking" }).parts, [{ type: "text", text: "just talking" }]);
+    assert.deepEqual(parse({ content: "just talking" }).parts, [
+      { type: "text", text: "just talking" },
+    ]);
   });
 
   test("a fenced bash block in plain text is not a tool call", () => {
@@ -386,13 +522,17 @@ describe("nativeAdapter.fromWire", () => {
 describe("a tool call the server could not parse", () => {
   const error = `error parsing tool call: raw='{"command":"printf 1234567890123456789012345678901234567890 secret-text"]}', err=invalid character ']' after object key:value pair`;
   const bad: Reply = { status: 500, error };
-  const notes = (n: number) => requests[n].messages.filter((m) => m.role === "user" && /not valid JSON/.test(m.content!));
+  const notes = (n: number) =>
+    requests[n].messages.filter((m) => m.role === "user" && /not valid JSON/.test(m.content!));
 
   test("tells the model what was wrong and carries on", async () => {
     assert.equal(await run([bad, tools(call("bash", { command: "true" })), ...end("ok")]), "ok");
     assert.equal(requests.length, 4);
     assert.equal(notes(0).length, 0);
-    assert.match(notes(1)[0].content!, /nothing ran: invalid character '\]' after object key:value pair\. It began with \{"command":"printf \d+\n/);
+    assert.match(
+      notes(1)[0].content!,
+      /nothing ran: invalid character '\]' after object key:value pair\. It began with \{"command":"printf \d+\n/,
+    );
     assert.doesNotMatch(JSON.stringify(requests[1]), /secret-text/);
   });
 
@@ -402,7 +542,10 @@ describe("a tool call the server could not parse", () => {
   });
 
   test("keeps one note while the model keeps failing, then stops after four", async () => {
-    assert.match(await run([bad, bad, bad, bad, ...end("never")]), /^stopped: the model request failed: 500/);
+    assert.match(
+      await run([bad, bad, bad, bad, ...end("never")]),
+      /^stopped: the model request failed: 500/,
+    );
     assert.equal(requests.length, 4);
     assert.equal(notes(3).length, 1);
     assert.match(notes(3)[0].content!, /3 times in a row/);
@@ -414,12 +557,19 @@ describe("a tool call the server could not parse", () => {
   });
 
   test("leaves other server errors to the normal retries", async () => {
-    assert.equal(await run([{ status: 500, error: "the tool said: error parsing tool call" }, ...end("ok")]), "ok");
+    assert.equal(
+      await run([{ status: 500, error: "the tool said: error parsing tool call" }, ...end("ok")]),
+      "ok",
+    );
     assert.equal(notes(1).length, 0);
   });
 
   test("asks for a bash block in text mode", async () => {
-    script = [bad, finish("```bash\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT\n```"), finish("```bash\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT\n```")];
+    script = [
+      bad,
+      finish("```bash\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT\n```"),
+      finish("```bash\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT\n```"),
+    ];
     requests = [];
     await keel.agent(textAdapter("fake"), "the task");
     assert.match(notes(1)[0].content!, /one ```bash block/);

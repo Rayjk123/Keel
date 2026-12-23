@@ -22,7 +22,13 @@ export const defaults = (): Profile => ({
   },
   limits: { requests: 80, tools: 200 },
 });
-const feedback = { control: "hybrid", maxRetries: 2, afterChanges: true, seconds: 600, maxChars: 8000 } as const;
+const feedback = {
+  control: "hybrid",
+  maxRetries: 2,
+  afterChanges: true,
+  seconds: 600,
+  maxChars: 8000,
+} as const;
 
 const read = (file: string) => {
   try {
@@ -47,24 +53,43 @@ export function findTests(root: string): string[] | undefined {
   } catch {}
   if (has("Cargo.toml")) return ["cargo", "test"];
   if (has("go.mod")) return ["go", "test", "./..."];
-  const names = (d: string) => (fs.statSync(at(d), { throwIfNoEntry: false })?.isDirectory() ? fs.readdirSync(at(d)) : []);
-  const folders = [".", "tests", "test"].filter((d) => names(d).some((f) => /^test_.+\.py$|_test\.py$/.test(f)));
+  const names = (d: string) =>
+    fs.statSync(at(d), { throwIfNoEntry: false })?.isDirectory() ? fs.readdirSync(at(d)) : [];
+  const folders = [".", "tests", "test"].filter((d) =>
+    names(d).some((f) => /^test_.+\.py$|_test\.py$/.test(f)),
+  );
   if (folders.length) {
     const venv = [".venv", "venv"].find((d) => has(d + "/bin/python"));
     const python = venv ? venv + "/bin/python" : "python3";
     // Nothing from the project may run here, because no limits apply yet.
     const found = venv
       ? names(venv + "/lib").some((d) => has(`${venv}/lib/${d}/site-packages/pytest`))
-      : spawnSync(python, ["-I", "-c", "import pytest"], { cwd: "/", timeout: 20_000 }).status === 0;
+      : spawnSync(python, ["-I", "-c", "import pytest"], { cwd: "/", timeout: 20_000 }).status ===
+        0;
     if (found) return [python, "-m", "pytest", "-q"];
     const folder = folders.find((d) => names(d).some((f) => /^test.*\.py$/.test(f)));
-    if (folder && !/pytest/.test(read(at("pyproject.toml")) + read(at("pytest.ini")) + read(at("setup.cfg")) + read(at("requirements.txt")) + read(at("requirements-dev.txt"))))
-      return [python, "-m", "unittest", ...(folder === "." || has(folder + "/__init__.py") ? [] : ["discover", "-s", folder])];
+    if (
+      folder &&
+      !/pytest/.test(
+        read(at("pyproject.toml")) +
+          read(at("pytest.ini")) +
+          read(at("setup.cfg")) +
+          read(at("requirements.txt")) +
+          read(at("requirements-dev.txt")),
+      )
+    )
+      return [
+        python,
+        "-m",
+        "unittest",
+        ...(folder === "." || has(folder + "/__init__.py") ? [] : ["discover", "-s", folder]),
+      ];
   }
   if (/^test\s*:/m.test(read(at("Makefile")))) return ["make", "test"];
 }
 
-export const asArgv = (text: string) => (/[^\w\s./:=@,+-]|^\s*\w+=/.test(text) ? ["bash", "-c", text] : text.trim().split(/\s+/));
+export const asArgv = (text: string) =>
+  /[^\w\s./:=@,+-]|^\s*\w+=/.test(text) ? ["bash", "-c", text] : text.trim().split(/\s+/);
 
 // The model can edit a project's graph, so a changed one needs your yes again.
 export function approved(store: Store, graph: Graph) {
@@ -76,9 +101,15 @@ export function approved(store: Store, graph: Graph) {
 }
 export function steps(source: string | Graph) {
   const graph = typeof source === "string" ? parseGraph(readJson(source)) : source;
-  return Object.entries(graph.nodes).flatMap(([name, node]) =>
-    node.type === "command" ? [`\n                 ${name}: ${[...Object.entries(node.env ?? {}).map(([k, v]) => k + "=" + v), ...(node.argv ?? [`review by ${node.review!.model} through ${node.review!.connection ?? "openai"}${node.review!.baseUrl ? " at " + node.review!.baseUrl : ""}${node.review!.apiKeyEnv ? " with the key in " + node.review!.apiKeyEnv : ""}`])].join(" ")}`] : [],
-  ).join("");
+  return Object.entries(graph.nodes)
+    .flatMap(([name, node]) =>
+      node.type === "command"
+        ? [
+            `\n                 ${name}: ${[...Object.entries(node.env ?? {}).map(([k, v]) => k + "=" + v), ...(node.argv ?? [`review by ${node.review!.model} through ${node.review!.connection ?? "openai"}${node.review!.baseUrl ? " at " + node.review!.baseUrl : ""}${node.review!.apiKeyEnv ? " with the key in " + node.review!.apiKeyEnv : ""}`])].join(" ")}`,
+          ]
+        : [],
+    )
+    .join("");
 }
 export type Checks = { test?: string[]; graph?: string };
 // Keeps anything you changed by hand. Only the checks are looked up again.
@@ -92,7 +123,10 @@ export function setUp(store: Store, checks: Checks = {}): Profile {
     // Naming the file is your yes to what is in it now.
     graph = path.resolve(store.root, graph);
     writePrivate(store.file("approved-graph"), graphHash(parseGraph(readJson(graph))));
-  } else if (!checks.test && !(typeof mine.verificationGraph === "string" && !fs.existsSync(mine.verificationGraph))) {
+  } else if (
+    !checks.test &&
+    !(typeof mine.verificationGraph === "string" && !fs.existsSync(mine.verificationGraph))
+  ) {
     graph = mine.verificationGraph; // A graph you chose stays while its file exists.
   }
   const next: Profile = { ...base, ...mine, features };
@@ -101,7 +135,10 @@ export function setUp(store: Store, checks: Checks = {}): Profile {
   const command = graph ? undefined : (checks.test ?? findTests(store.root) ?? mine.testCommand);
   if (graph) {
     next.verificationGraph = graph;
-    next.features = { ...features, verification_graph: verification_graph || { control: "harness" } };
+    next.features = {
+      ...features,
+      verification_graph: verification_graph || { control: "harness" },
+    };
   } else if (command) {
     next.testCommand = command;
     next.features = { ...features, test_feedback: test_feedback ?? feedback };
@@ -110,7 +147,8 @@ export function setUp(store: Store, checks: Checks = {}): Profile {
   return next;
 }
 
-export const show = (argv: string[]) => (argv[0] === "bash" && argv[1] === "-c" ? argv[2] : argv.join(" "));
+export const show = (argv: string[]) =>
+  argv[0] === "bash" && argv[1] === "-c" ? argv[2] : argv.join(" ");
 export function summary(store: Store, p: Profile): string {
   const guidance = ["AGENTS.md", "CLAUDE.md"].find((f) => fs.existsSync(path.join(store.root, f)));
   const unused = !p.verificationGraph && fs.existsSync(path.join(store.root, "checks.json"));
@@ -118,7 +156,11 @@ export function summary(store: Store, p: Profile): string {
     `Model:         ${p.model} through ${p.connection ?? "openai"}`,
     `Instructions:  ${guidance ?? "none found. Add an AGENTS.md to tell Keel about this project"}`,
     `Checks:        ${p.verificationGraph ? `the graph in ${typeof p.verificationGraph === "string" ? path.relative(store.root, p.verificationGraph) : "your profile"}, after every change${steps(p.verificationGraph)}` : p.testCommand ? show(p.testCommand) + ", after every change" : 'none found. Set them with: keel setup --test "your command"'}`,
-    ...(unused ? ["               This project also has a checks.json. If it is a verification graph you trust, run: keel setup --graph checks.json"] : []),
+    ...(unused
+      ? [
+          "               This project also has a checks.json. If it is a verification graph you trust, run: keel setup --graph checks.json",
+        ]
+      : []),
     `Also on:       code search, Git status and history`,
     `Settings:      ${store.file("profile.json")}`,
   ].join("\n");

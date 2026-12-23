@@ -17,5 +17,9 @@ try {
 } finally {
   await projects.close();
 }
-console.log(problems.length ? problems.join("\n") : `${cases.length} cases: good changes pass, bad changes fail, and both pass the project's own tests`);
+console.log(
+  problems.length
+    ? problems.join("\n")
+    : `${cases.length} cases: good changes pass, bad changes fail, and both pass the project's own tests`,
+);
 if (problems.length) process.exitCode = 1;

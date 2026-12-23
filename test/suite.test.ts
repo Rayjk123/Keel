@@ -9,7 +9,8 @@ import { reconcile } from "../eval/review.ts";
 import { compare, validate } from "../eval/pairs.ts";
 import { design } from "../eval/design.ts";
 
-const config = (): Suite => JSON.parse(readFileSync(new URL("../eval/suite.json", import.meta.url), "utf8"));
+const config = (): Suite =>
+  JSON.parse(readFileSync(new URL("../eval/suite.json", import.meta.url), "utf8"));
 test("suite preflight rejects unsafe files, unlimited cases and grader typos", () => {
   const spec = config();
   const [read, edit] = spec.cases;
@@ -61,7 +62,10 @@ test("grading requires actual ordered observations, original collateral files an
   ])
     assert.ok(check(t, bad, actual).length);
   assert.deepEqual(check(t, events, t.files), ["workspace", "changed: range.js"]);
-  assert.deepEqual(check(t, events, { ...actual, "other.txt": "clobber" }), ["workspace", "changed: other.txt"]);
+  assert.deepEqual(check(t, events, { ...actual, "other.txt": "clobber" }), [
+    "workspace",
+    "changed: other.txt",
+  ]);
   assert.deepEqual(check(t, events, { ...actual, extra: "" }), ["workspace", "unexpected: extra"]);
 });
 test("paired comparisons distinguish regressions from infrastructure loss and reject duplicates", () => {
@@ -91,13 +95,20 @@ test("paired comparisons distinguish regressions from infrastructure loss and re
     missing: 0,
     draft: null,
   }));
-  const bad = { ...rows[1], classification: "grade", passed: false, failed: ["answer"], missing: 1 };
+  const bad = {
+    ...rows[1],
+    classification: "grade",
+    passed: false,
+    failed: ["answer"],
+    missing: 1,
+  };
   const changed = [bad, rows[0]];
   assert.equal(compare(changed, plan)[0].outcome, "regression");
   assert.equal(compare(changed, plan)[0].tokens, null);
   assert.equal(compare(rows, plan, changed)[1].outcome, "improvement");
   assert.equal(
-    compare([rows[0], { ...bad, classification: "provider", termination: "rate_limit" }], plan)[0].outcome,
+    compare([rows[0], { ...bad, classification: "provider", termination: "rate_limit" }], plan)[0]
+      .outcome,
     "unavailable",
   );
   assert.throws(() => validate([rows[0], { ...rows[1], run: "0" }], plan));
@@ -115,7 +126,9 @@ test("one-file suites run end to end and compare only compatible complete baseli
   const spec = config();
   const file = join(dir, "cases.json");
   const run = (out: string, ...args: string[]) =>
-    spawnSync(process.execPath, ["eval/lab.ts", file, join(dir, out), ...args], { encoding: "utf8" });
+    spawnSync(process.execPath, ["eval/lab.ts", file, join(dir, out), ...args], {
+      encoding: "utf8",
+    });
   try {
     writeFileSync(file, JSON.stringify(spec));
     const first = run("base");

@@ -5,7 +5,8 @@ import { command } from "../subprocess.ts";
 import { forgetFiles } from "../tools.ts";
 
 export type Args = Record<string, unknown>;
-export const clip = (s: string, max = 6000) => (s.length > max ? s.slice(0, max) + "\n[truncated]" : s);
+export const clip = (s: string, max = 6000) =>
+  s.length > max ? s.slice(0, max) + "\n[truncated]" : s;
 export function string(value: unknown, max = 256) {
   if (typeof value !== "string" || !value.trim() || value.length > max || value.includes("\0"))
     throw Error("Expected nonempty text up to " + max + " characters");
@@ -28,7 +29,8 @@ function allowed(file: string) {
   );
 }
 function regular(file: string) {
-  if (!allowed(file) || path.isAbsolute(file) || path.resolve(file) !== fs.realpathSync(file)) return false;
+  if (!allowed(file) || path.isAbsolute(file) || path.resolve(file) !== fs.realpathSync(file))
+    return false;
   const st = fs.lstatSync(file);
   return st.isFile() && st.nlink === 1 && st.size <= 256 * 1024;
 }
@@ -64,22 +66,41 @@ async function git(args: string[], signal?: AbortSignal) {
   return res.stdout;
 }
 // Files that usually hold secrets, by name.
-const SECRET_FILE = /^(?:\.env(?:\..+)?|\.envrc|\.npmrc|\.pypirc|\.netrc|credentials(?:\.json)?|id_(?:rsa|dsa|ecdsa|ed25519)|.+\.(?:pem|key|p12|pfx|keystore|jks))$/i;
+const SECRET_FILE =
+  /^(?:\.env(?:\..+)?|\.envrc|\.npmrc|\.pypirc|\.netrc|credentials(?:\.json)?|id_(?:rsa|dsa|ecdsa|ed25519)|.+\.(?:pem|key|p12|pfx|keystore|jks))$/i;
 const SAFE_ENV_FILE = /^\.env\.(?:example|sample|template|dist)$/i;
-export const isSecretFile = (file: string) => SECRET_FILE.test(path.basename(file)) && !SAFE_ENV_FILE.test(path.basename(file));
+export const isSecretFile = (file: string) =>
+  SECRET_FILE.test(path.basename(file)) && !SAFE_ENV_FILE.test(path.basename(file));
 // What a reviewer needs to tell the run's own changes from work that was there before: the commit, and the text of
 // every file that already differed from it. A null is a file that was already deleted.
 export type Origin = { commit?: string; before: Record<string, string | null>; large: string[] }; // large: not kept, for its size or its encoding
 const KEPT = 2_000_000; // Bytes of earlier work to keep in all.
-export async function originOf(files: Iterable<string>, secret: Secret, signal?: AbortSignal): Promise<Origin> {
-  const commit = inGit() ? (await git(["rev-parse", "--verify", "HEAD"], signal).catch(() => "")).trim() || undefined : undefined;
+export async function originOf(
+  files: Iterable<string>,
+  secret: Secret,
+  signal?: AbortSignal,
+): Promise<Origin> {
+  const commit = inGit()
+    ? (await git(["rev-parse", "--verify", "HEAD"], signal).catch(() => "")).trim() || undefined
+    : undefined;
   let names = [...files];
   if (commit) {
-    const list = async (...args: string[]) => (await git([...args, "--", "."], signal)).split("\0").filter(Boolean);
+    const list = async (...args: string[]) =>
+      (await git([...args, "--", "."], signal)).split("\0").filter(Boolean);
     // Files in a submodule, or in a folder Git ignores, are not in the commit either.
     const held = new Set(await list("ls-tree", "-r", "-z", "--name-only", commit));
     names = names.filter((f) => !held.has(f));
-    names.push(...(await list("diff", "--name-only", "--no-renames", "--no-ext-diff", "-z", "--relative", commit)));
+    names.push(
+      ...(await list(
+        "diff",
+        "--name-only",
+        "--no-renames",
+        "--no-ext-diff",
+        "-z",
+        "--relative",
+        commit,
+      )),
+    );
     names.push(...(await list("ls-files", "-z", "--others", "--exclude-standard")));
   }
   const origin: Origin = { commit, before: {}, large: [] };
@@ -100,7 +121,8 @@ export async function originOf(files: Iterable<string>, secret: Secret, signal?:
     try {
       const bytes = size <= left ? fs.readFileSync(f) : undefined;
       const text = bytes?.toString();
-      if (text === undefined || text.includes("\0") || !Buffer.from(text).equals(bytes!)) origin.large.push(f);
+      if (text === undefined || text.includes("\0") || !Buffer.from(text).equals(bytes!))
+        origin.large.push(f);
       else {
         origin.before[f] = text;
         left -= size;
@@ -121,7 +143,8 @@ export function discard(folder: string) {
       for (const dirs = [folder]; dirs.length; ) {
         const dir = dirs.pop()!;
         fs.chmodSync(dir, 0o700);
-        for (const item of fs.readdirSync(dir, { withFileTypes: true })) if (item.isDirectory()) dirs.push(path.join(dir, item.name));
+        for (const item of fs.readdirSync(dir, { withFileTypes: true }))
+          if (item.isDirectory()) dirs.push(path.join(dir, item.name));
       }
       remove();
     } catch (e) {
@@ -131,7 +154,8 @@ export function discard(folder: string) {
 }
 function inGit() {
   let root = process.cwd();
-  while (!fs.existsSync(path.join(root, ".git")) && path.dirname(root) !== root) root = path.dirname(root);
+  while (!fs.existsSync(path.join(root, ".git")) && path.dirname(root) !== root)
+    root = path.dirname(root);
   return fs.existsSync(path.join(root, ".git"));
 }
 async function inventory(signal?: AbortSignal) {
@@ -178,7 +202,9 @@ async function inventory(signal?: AbortSignal) {
 export type Snapshot = Map<string, string>;
 type Known = Map<string, { stat: string; hash: string }>;
 const generated = (f: string) =>
-  /(^|\/)(\.git|node_modules|__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache)(\/|$)|\.(pyc|tsbuildinfo)$/.test(f);
+  /(^|\/)(\.git|node_modules|__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache)(\/|$)|\.(pyc|tsbuildinfo)$/.test(
+    f,
+  );
 // A path whose parent became a file is as gone as one that was deleted.
 function look(file: string) {
   try {
@@ -188,7 +214,11 @@ function look(file: string) {
     return "unreadable";
   }
 }
-export async function snapshot(skip: (f: string) => boolean, known: Known, signal?: AbortSignal): Promise<Snapshot> {
+export async function snapshot(
+  skip: (f: string) => boolean,
+  known: Known,
+  signal?: AbortSignal,
+): Promise<Snapshot> {
   const files: string[] = [];
   // Reading a large folder takes a while. Pause often enough for Ctrl-C and the time limit to be noticed.
   let paused = performance.now();
@@ -221,7 +251,9 @@ export async function snapshot(skip: (f: string) => boolean, known: Known, signa
   };
   const list = async (dir: string) => {
     const run = async (...kind: string[]) =>
-      (await git(["-C", dir || ".", "ls-files", "-z", ...kind, "--", "."], signal)).split("\0").filter(Boolean);
+      (await git(["-C", dir || ".", "ls-files", "-z", ...kind, "--", "."], signal))
+        .split("\0")
+        .filter(Boolean);
     const listed = await run("--cached");
     listed.push(...(await run("--others", "--exclude-standard")).filter((f) => !generated(f)));
     for (const f of new Set(listed.map((f) => dir + f))) {
@@ -238,7 +270,8 @@ export async function snapshot(skip: (f: string) => boolean, known: Known, signa
   };
   // Git lists nothing inside a folder it ignores, so walk that folder instead.
   const ignored =
-    inGit() && (await command(["git", "check-ignore", "-q", "--", process.cwd()], 10000, signal)).status === 0;
+    inGit() &&
+    (await command(["git", "check-ignore", "-q", "--", process.cwd()], 10000, signal)).status === 0;
   if (inGit() && !ignored) await list("");
   else await walk("");
   const found: Snapshot = new Map();
@@ -255,13 +288,16 @@ export async function snapshot(skip: (f: string) => boolean, known: Known, signa
     const stat = [st.ino, st.size, st.mode, st.mtimeNs, st.ctimeNs].join();
     let entry = known.get(file);
     if (entry?.stat !== stat) {
-      const h = createHash("sha256").update(st.isSymbolicLink() ? "link" : st.mode & 0o111n ? "program" : "file");
+      const h = createHash("sha256").update(
+        st.isSymbolicLink() ? "link" : st.mode & 0o111n ? "program" : "file",
+      );
       let fd: number | undefined;
       try {
         if (st.isSymbolicLink()) h.update(fs.readlinkSync(file));
         else if (st.isFile()) {
           fd = fs.openSync(file, "r");
-          for (let n; (n = fs.readSync(fd, chunk)) > 0; await pause()) h.update(chunk.subarray(0, n));
+          for (let n; (n = fs.readSync(fd, chunk)) > 0; await pause())
+            h.update(chunk.subarray(0, n));
         }
       } catch {
         signal?.throwIfAborted();
@@ -276,14 +312,21 @@ export async function snapshot(skip: (f: string) => boolean, known: Known, signa
   }
   return found;
 }
-export const revisionOf = (s: Snapshot) => createHash("sha256").update(JSON.stringify([...s])).digest("hex");
+export const revisionOf = (s: Snapshot) =>
+  createHash("sha256")
+    .update(JSON.stringify([...s]))
+    .digest("hex");
 export const changedFiles = (a: Snapshot, b: Snapshot) =>
   [...new Set([...a.keys(), ...b.keys()])].filter((f) => a.get(f) !== b.get(f)).sort();
 function scoped(file: string, dir: string) {
   return !dir || file === dir || file.startsWith(dir + "/");
 }
 export type Guidance = { files?: string[]; maxChars?: number };
-export async function guidance(input: string, signal?: AbortSignal, { files: wanted = ["AGENTS.md"], maxChars = 1800 }: Guidance = {}) {
+export async function guidance(
+  input: string,
+  signal?: AbortSignal,
+  { files: wanted = ["AGENTS.md"], maxChars = 1800 }: Guidance = {},
+) {
   const dir = path.relative(process.cwd(), path.resolve(input));
   if (dir && !allowed(dir)) return [];
   const folders = [""];
@@ -291,7 +334,9 @@ export async function guidance(input: string, signal?: AbortSignal, { files: wan
     if (folders.length >= 32) throw Error("Instruction path too deep");
     folders.push(path.join(folders.at(-1)!, segment));
   }
-  let files = folders.flatMap((d) => wanted.map((name) => path.join(d, name))).filter((f) => fs.existsSync(f));
+  let files = folders
+    .flatMap((d) => wanted.map((name) => path.join(d, name)))
+    .filter((f) => fs.existsSync(f));
   if (files.length && inGit()) {
     const listed = new Set(
       (
@@ -321,7 +366,13 @@ export async function guidance(input: string, signal?: AbortSignal, { files: wan
   });
 }
 type Secret = (file: string) => boolean;
-export async function workspace(name: string, a: Args, signal?: AbortSignal, options: Guidance = {}, secret?: Secret) {
+export async function workspace(
+  name: string,
+  a: Args,
+  signal?: AbortSignal,
+  options: Guidance = {},
+  secret?: Secret,
+) {
   const dir = a.path === undefined || a.path === "." ? "" : string(a.path).replace(/\/$/, "");
   if (dir && !allowed(dir)) throw Error("Use a visible workspace-relative path");
   if (name === "instructions") {
@@ -357,7 +408,8 @@ export async function workspace(name: string, a: Args, signal?: AbortSignal, opt
   }
   const query = string(a.query);
   const mode = a.mode ?? "text";
-  if (!["text", "glob", "symbol", "references"].includes(String(mode))) throw Error("Unknown search mode");
+  if (!["text", "glob", "symbol", "references"].includes(String(mode)))
+    throw Error("Unknown search mode");
   const hits: string[] = [];
   let bytes = 0,
     skipped = 0;
@@ -457,12 +509,28 @@ export class GitTools {
     }
     // Looking inside a submodule can start programs its settings name, and a command may have written those.
     const inner = secret ? ["--ignore-submodules=dirty"] : [];
-    if (op === "status") return clip(await git(["status", "--short", ...inner, "--", "."], signal)) || "Clean";
+    if (op === "status")
+      return clip(await git(["status", "--short", ...inner, "--", "."], signal)) || "Clean";
     if (op === "log") return clip(await git(["log", "-10", "--oneline", "--", "."], signal));
     if (op === "diff" || op === "staged") {
       const staged = op === "staged" ? ["--cached"] : [];
       const names = secret
-        ? (await git(["diff", "--name-only", "--no-renames", "-z", "--relative", ...inner, ...staged, "--", "."], signal)).split("\0")
+        ? (
+            await git(
+              [
+                "diff",
+                "--name-only",
+                "--no-renames",
+                "-z",
+                "--relative",
+                ...inner,
+                ...staged,
+                "--",
+                ".",
+              ],
+              signal,
+            )
+          ).split("\0")
         : [];
       const left = names.filter((f) => f && secret!(f));
       return (
