@@ -415,3 +415,69 @@ test("redo succeeds after undo keeps an ignored file in place", async () => {
   const redoResult = await snaps.restore(after, before);
   assert.deepEqual(redoResult.edited, [], "redo must see no developer edits, got: " + JSON.stringify(redoResult.edited));
 });
+
+test("redo refuses when a developer replaces a kept-ignored file with a symlink of matching content", async () => {
+  // rawMatchesTarget bypasses the occupied check when file content matches the before snapshot.
+  // Before fix: it followed symlinks, so a symlink pointing to a file with matching content
+  // was treated as already-restored — redo silently replaced the symlink with a regular file.
+  // After fix: any symlink at a path is treated as a developer change, regardless of target content.
+  const ignoreContent = "ignored\nx\n";
+  put(".gitignore", ignoreContent);
+  put("x", "secret\n");
+  git("add", ".gitignore");
+  git("commit", "-m", "add-gitignore-x");
+
+  const stateIgnored = await snaps.take();         // x is ignored, .gitignore has "x"
+  put(".gitignore", "ignored\n");                  // Keel removes x from ignore list
+  const stateTracked = await snaps.take();         // x is now tracked
+
+  // Undo: restore .gitignore with x rule; undo keeps x on disk.
+  const { kept } = await snaps.restore(stateIgnored, stateTracked);
+  assert.ok(kept.includes("x"), "undo must keep x");
+
+  // Developer replaces x with a symlink; the target has the same content as x in stateTracked.
+  // rawMatchesTarget would read "secret\n" through the symlink and match stateTracked's hash.
+  put("x_target.txt", "secret\n");
+  fs.unlinkSync(path.join(root, "x"));
+  fs.symlinkSync("x_target.txt", path.join(root, "x"));
+
+  // Redo: before fix, rawMatchesTarget returns true (follows symlink), bypasses occupied check,
+  // redo succeeds and replaces the symlink with a regular file (losing the developer's symlink).
+  // After fix: symlink at x is treated as a developer change.
+  const { edited } = await snaps.restore(stateTracked, stateIgnored);
+  assert.ok(edited.includes("x"), "symlink must be treated as developer change: " + JSON.stringify({ edited }));
+  assert.ok(fs.lstatSync(path.join(root, "x")).isSymbolicLink(), "x must remain a symlink after refused redo");
+});
+
+test("hook-triggered merge commit does not break the extra-files report", async () => {
+  // Before fix: git log -1 --format=%P returns two space-separated SHAs for a merge commit.
+  // The whole string was passed as one argument to git diff, which failed with
+  // "fatal: ambiguous argument '<sha1> <sha2>'", throwing after the commit already succeeded.
+  // After fix: only the first parent SHA is used for the diff.
+  const before = await snaps.take();
+  put("a.txt", "keel edit\n");
+  const after = await snaps.take();
+  const p = await plan(root, snaps, [{ before, after, request: "edit" }]);
+  assert.deepEqual(p.files, ["a.txt"]);
+
+  // A pre-commit hook adds an unlisted file; a post-commit hook replaces the commit with a
+  // merge commit (two parents). Before fix: git diff "<sha1> <sha2>" HEAD fails with
+  // "fatal: ambiguous argument" even though the commit already succeeded.
+  put("unlisted.txt", "extra\n");
+  fs.mkdirSync(path.join(root, ".git", "hooks"), { recursive: true });
+  fs.writeFileSync(
+    path.join(root, ".git", "hooks", "pre-commit"),
+    `#!/bin/sh\ngit add -- unlisted.txt\n`,
+    { mode: 0o755 }
+  );
+  fs.writeFileSync(
+    path.join(root, ".git", "hooks", "post-commit"),
+    `#!/bin/sh\nPREV=$(git rev-parse HEAD^)\nORPHAN=$(git commit-tree HEAD^{tree} -m "orphan")\nMERGE=$(git commit-tree HEAD^{tree} -p "$PREV" -p "$ORPHAN" -m "$(git log -1 --format=%s)")\ngit reset --soft "$MERGE"\n`,
+    { mode: 0o755 }
+  );
+
+  // Before fix: throws "fatal: ambiguous argument '<sha1> <sha2>'" after a successful commit.
+  // After fix: returns the commit summary naming the extra file.
+  const result = await commit(root, p.files, "test");
+  assert.match(result, /unlisted\.txt/);
+});

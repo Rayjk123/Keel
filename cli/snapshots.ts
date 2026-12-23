@@ -194,7 +194,10 @@ export class Snapshots {
       const target = beforeHashes.get(f);
       if (target === undefined) return false;
       try {
-        return createHash("sha256").update(fs.readFileSync(path.join(this.root, f))).digest("hex") === target;
+        const at = path.join(this.root, f);
+        // A symlink is a developer change: the snapshot recorded a regular file, not a symlink.
+        if (fs.lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink()) return false;
+        return createHash("sha256").update(fs.readFileSync(at)).digest("hex") === target;
       } catch {
         return false;
       }

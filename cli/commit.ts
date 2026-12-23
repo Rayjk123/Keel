@@ -89,7 +89,8 @@ export async function commit(root: string, files: string[], message: string, env
   }
   const summary = (await git(root, ["log", "-1", "--format=%h %s"])).trim();
   // Report any files a hook committed that the developer did not approve.
-  const parent = (await git(root, ["log", "-1", "--format=%P"])).trim();
+  const parentLine = (await git(root, ["log", "-1", "--format=%P"])).trim();
+  const parent = parentLine.split(/\s+/)[0];
   if (parent) {
     const committed = split(await git(root, ["diff", "--name-only", "-z", parent, "HEAD"]));
     const extra = committed.filter((f) => !files.includes(f));
