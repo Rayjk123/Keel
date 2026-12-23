@@ -24,8 +24,7 @@ export function inlineMd(raw: string): string {
   // Safe links: [label](https?://...)
   s = s.replace(
     /\[([^\]\n]+)\]\((https?:\/\/[^)\s"<>]+)\)/g,
-    (_, lbl, url) =>
-      `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${lbl}</a>`,
+    (_, lbl, url) => `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${lbl}</a>`,
   );
   // Restore inline code
   s = s.replace(/\x02C(\d+)\x02/g, (_, i) => `<code>${codes[i]}</code>`);

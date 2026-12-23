@@ -66,7 +66,7 @@ test("renderMarkdown: http link renders <a>", () => {
   const out = renderMarkdown("[Docs](https://example.com)");
   assert.ok(out.includes('<a href="https://example.com"'));
   assert.ok(out.includes('rel="noopener noreferrer"'));
-  assert.ok(out.includes("target=\"_blank\""));
+  assert.ok(out.includes('target="_blank"'));
 });
 
 test("renderMarkdown: unordered list renders <ul><li>", () => {
