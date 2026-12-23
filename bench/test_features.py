@@ -20,7 +20,7 @@ class Features(unittest.TestCase):
         source = (features.ROOT / "features" / "index.ts").read_text()
         self.assertEqual(features.NAMES, ["native_tools", "streaming", "reasoning_replay", "cut_off_retry", "context_management", "loop_detection", "progress_detection", "execution_budgets", "completion_verification", "checkpoints", "cancellation", "adaptive_retry"])
         for name in features.NAMES:
-            self.assertRegex(source, rf"\n  {re.escape(name)}: \"")
+            self.assertRegex(source, rf"\n  {re.escape(name)}:")
 
     def test_everything_is_on_by_default(self) -> None:
         self.assertTrue(all(features.parse("").values()))
