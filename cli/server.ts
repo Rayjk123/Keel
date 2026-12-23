@@ -2,6 +2,7 @@
 // Listens only on 127.0.0.1 to prevent other devices from connecting.
 // CSRF protection: random token required on all state-changing requests,
 // and the Origin header must match the server's own origin.
+// DNS rebinding protection: Host header must be 127.0.0.1:<port>.
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
@@ -25,7 +26,9 @@ export type ServerSession = {
   toolbox: Toolbox;
   scratch: string;
   clients: Set<ServerResponse>;
-  pendingPermissions: Map<string, (answer: Answer) => void>;
+  // Stores both the question and the resolver so pending prompts can be
+  // re-sent to a client that reconnects after the browser was refreshed.
+  pendingPermissions: Map<string, { question: Question; resolve: (answer: Answer) => void }>;
   undone: import("./store.ts").Change[];
 };
 
@@ -104,13 +107,27 @@ export async function startServer(cwd: string): Promise<{ port: number; url: str
     return src.replace("__KEEL_TOKEN__", token).replace("__KEEL_PORT__", String(port));
   };
 
+  // DNS-rebinding protection: reject requests with a Host that is not ours.
+  // A browser under DNS-rebinding attack sends the attacker's domain as Host.
+  function hostOk(req: IncomingMessage): boolean {
+    const h = req.headers["host"] ?? "";
+    return h === `127.0.0.1:${port}`;
+  }
+
+  // Cross-site request protection: Origin (or Referer fallback) must match.
   function originOk(req: IncomingMessage): boolean {
     const h = req.headers["origin"] ?? req.headers["referer"] ?? "";
     return !h || h === origin || h.startsWith(origin + "/");
   }
 
+  // POST/state-changing token check (header).
   function tokenOk(req: IncomingMessage): boolean {
     return req.headers["x-keel-token"] === token;
+  }
+
+  // GET token check (URL query param — custom headers can't be set on EventSource or simple fetches).
+  function tokenOkGet(url: URL): boolean {
+    return url.searchParams.get("token") === token;
   }
 
   function getSession(id: string): ServerSession | undefined {
@@ -126,13 +143,13 @@ export async function startServer(cwd: string): Promise<{ port: number; url: str
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "keel-ui-"));
 
     const clients = new Set<ServerResponse>();
-    const pendingPermissions = new Map<string, (answer: Answer) => void>();
+    const pendingPermissions = new Map<string, { question: Question; resolve: (answer: Answer) => void }>();
 
     const ask = (q: Question, signal?: AbortSignal): Promise<Answer> => {
       const id = randomBytes(4).toString("hex");
       broadcast(clients, { type: "permission", id, question: q });
       return new Promise<Answer>((resolve, reject) => {
-        pendingPermissions.set(id, resolve);
+        pendingPermissions.set(id, { question: q, resolve });
         signal?.addEventListener("abort", () => {
           pendingPermissions.delete(id);
           reject(signal.reason);
@@ -178,6 +195,9 @@ export async function startServer(cwd: string): Promise<{ port: number; url: str
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("X-Frame-Options", "DENY");
 
+    // DNS rebinding protection: reject any request whose Host is not ours.
+    if (!hostOk(req)) return forbidden(res);
+
     const url = new URL(req.url ?? "/", origin);
     const method = req.method ?? "GET";
     const parts = url.pathname.split("/").filter(Boolean);
@@ -194,6 +214,7 @@ export async function startServer(cwd: string): Promise<{ port: number; url: str
 
     // GET /api/status — project name, model, session list.
     if (method === "GET" && parts[0] === "api" && parts[1] === "status" && parts.length === 2) {
+      if (!tokenOkGet(url)) return forbidden(res);
       return json(res, {
         project: path.basename(store.root),
         model: config.model,
@@ -203,6 +224,7 @@ export async function startServer(cwd: string): Promise<{ port: number; url: str
 
     // GET /api/sessions/:id/history — load saved messages without opening a session.
     if (method === "GET" && parts[0] === "api" && parts[1] === "sessions" && parts[3] === "history" && parts.length === 4) {
+      if (!tokenOkGet(url)) return forbidden(res);
       const id = parts[2];
       // Check the active map first (a new session may not be on disk yet).
       const live = active.get(id);
@@ -221,6 +243,7 @@ export async function startServer(cwd: string): Promise<{ port: number; url: str
 
     // GET /api/sessions/:id/events — SSE stream.
     if (method === "GET" && parts[0] === "api" && parts[1] === "sessions" && parts[3] === "events" && parts.length === 4) {
+      if (!tokenOkGet(url)) return forbidden(res);
       const id = parts[2];
       res.writeHead(200, {
         "Content-Type": "text/event-stream",
@@ -243,6 +266,11 @@ export async function startServer(cwd: string): Promise<{ port: number; url: str
       }
       sess.clients.add(res);
       sse(res, { type: "connected", busy: sess.chat.busy });
+      // Re-send any permission prompts the agent is waiting on, so a reconnecting
+      // client does not leave the agent stuck with no one to ask.
+      for (const [permId, { question }] of sess.pendingPermissions) {
+        sse(res, { type: "permission", id: permId, question });
+      }
       req.on("close", () => sess!.clients.delete(res));
       return;
     }
@@ -328,11 +356,11 @@ export async function startServer(cwd: string): Promise<{ port: number; url: str
       try {
         body = JSON.parse(await readBody(req));
       } catch {}
-      const resolve = body.promptId ? sess.pendingPermissions.get(body.promptId) : undefined;
-      if (!resolve) return json(res, { error: "unknown prompt" }, 404);
+      const entry = body.promptId ? sess.pendingPermissions.get(body.promptId) : undefined;
+      if (!entry) return json(res, { error: "unknown prompt" }, 404);
       sess.pendingPermissions.delete(body.promptId!);
       const answer: Answer = body.allow ? { allow: true, always: body.always } : { allow: false, message: body.message };
-      resolve(answer);
+      entry.resolve(answer);
       return json(res, { ok: true });
     }
 
