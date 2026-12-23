@@ -138,7 +138,8 @@ export class Store {
             typeof raw.id === "string" &&
             typeof raw.folder === "string" &&
             typeof raw.title === "string" &&
-            typeof raw.updated === "string"
+            typeof raw.updated === "string" &&
+            typeof raw.turns === "number"
           ) {
             const { messages: _m, changes: _c, coding: _co, ...rest } = raw;
             all.push(rest as Listed);

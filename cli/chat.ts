@@ -96,7 +96,8 @@ export class Chat {
       coding: this.conversation.coding && { ...this.conversation.coding, graph: undefined },
       messages,
     });
-    this.knownMtime = this.store.mtime(this.saved.id);
+    const newMtime = this.store.mtime(this.saved.id);
+    if (newMtime !== undefined) this.knownMtime = newMtime;
   }
 
   // Update in-memory state from a freshly loaded Saved (while idle).

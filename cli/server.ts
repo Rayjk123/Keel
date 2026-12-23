@@ -8,7 +8,7 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import net from "node:net";
+import type net from "node:net";
 import { fileURLToPath } from "node:url";
 import { Chat } from "./chat.ts";
 import { loadConfig, loadSettings } from "./config.ts";
@@ -32,17 +32,6 @@ export type ServerSession = {
   undone: import("./store.ts").Change[];
 };
 
-function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.listen(0, "127.0.0.1", () => {
-      const port = (srv.address() as net.AddressInfo).port;
-      srv.close(() => resolve(port));
-    });
-    srv.on("error", reject);
-  });
-}
-
 function sse(res: ServerResponse, event: object) {
   if (!res.writableEnded) res.write(`data: ${JSON.stringify(event)}\n\n`);
 }
@@ -51,10 +40,17 @@ function broadcast(clients: Set<ServerResponse>, event: object) {
   for (const c of clients) sse(c, event);
 }
 
+const MAX_BODY = 1 * 1024 * 1024; // 1 MiB
 function readBody(req: IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
     let body = "";
-    req.on("data", (chunk) => (body += chunk));
+    req.on("data", (chunk: Buffer) => {
+      body += chunk;
+      if (body.length > MAX_BODY) {
+        req.destroy();
+        reject(Object.assign(new Error("request body too large"), { status: 413 }));
+      }
+    });
     req.on("end", () => resolve(body));
     req.on("error", reject);
   });
@@ -98,18 +94,15 @@ export async function startServer(
   const token = randomBytes(16).toString("hex");
   const active = new Map<string, ServerSession>();
 
-  // Clean up all scratch directories on exit (one handler, not one per session).
-  process.on("exit", () => {
+  // Clean up all scratch directories on exit (one handler per server instance).
+  const onExit = () => {
     for (const sess of active.values()) {
       try {
         fs.rmSync(sess.scratch, { recursive: true, force: true });
       } catch {}
     }
-  });
-
-  const port = await freePort();
-  const origin = `http://127.0.0.1:${port}`;
-
+  };
+  process.on("exit", onExit);
   // Serve the bundled UI HTML.
   const uiPath = path.resolve(fileURLToPath(import.meta.url), "../../ui/index.html");
   const uiHtml = () => {
@@ -145,6 +138,10 @@ export async function startServer(
     return active.get(id);
   }
 
+  // Tracks in-flight openSession calls so concurrent requests for the same ID
+  // share one result instead of creating duplicate Chat/Guard/Toolbox instances.
+  const opening = new Map<string, Promise<ServerSession>>();
+
   async function openSession(
     sessionId: string | undefined,
     newFolder?: string,
@@ -152,6 +149,8 @@ export async function startServer(
     if (sessionId) {
       const existing = active.get(sessionId);
       if (existing) return existing;
+      const inFlight = opening.get(sessionId);
+      if (inFlight) return inFlight;
     }
 
     // For sessions from other project folders, load their own Store/config/settings.
@@ -185,73 +184,82 @@ export async function startServer(
       }
     }
 
-    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "keel-ui-"));
+    const work = (async () => {
+      const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "keel-ui-"));
 
-    const clients = new Set<ServerResponse>();
-    const pendingPermissions = new Map<
-      string,
-      { question: Question; resolve: (answer: Answer) => void }
-    >();
+      const clients = new Set<ServerResponse>();
+      const pendingPermissions = new Map<
+        string,
+        { question: Question; resolve: (answer: Answer) => void }
+      >();
 
-    const ask = (q: Question, signal?: AbortSignal): Promise<Answer> => {
-      const id = randomBytes(4).toString("hex");
-      broadcast(clients, { type: "permission", id, question: q });
-      return new Promise<Answer>((resolve, reject) => {
-        pendingPermissions.set(id, { question: q, resolve });
-        signal?.addEventListener("abort", () => {
-          pendingPermissions.delete(id);
-          reject(signal.reason);
+      const ask = (q: Question, signal?: AbortSignal): Promise<Answer> => {
+        const id = randomBytes(4).toString("hex");
+        broadcast(clients, { type: "permission", id, question: q });
+        return new Promise<Answer>((resolve, reject) => {
+          pendingPermissions.set(id, { question: q, resolve });
+          signal?.addEventListener("abort", () => {
+            pendingPermissions.delete(id);
+            reject(signal.reason);
+          });
         });
-      });
-    };
+      };
 
-    const guard = new Guard(sessStore.root, sessSettings.permissions, sessEnv, scratch, ask);
-    const toolbox = new Toolbox(guard);
-    if (sessSettings.web) toolbox.addWeb(sessConfig.options.connection === "claude-code");
-    await toolbox.connect(
-      sessSettings.mcpServers,
-      sessEnv,
-      (msg) => console.error("[mcp]", msg),
-      process.env,
-    );
+      const guard = new Guard(sessStore.root, sessSettings.permissions, sessEnv, scratch, ask);
+      const toolbox = new Toolbox(guard);
+      if (sessSettings.web) toolbox.addWeb(sessConfig.options.connection === "claude-code");
+      await toolbox.connect(
+        sessSettings.mcpServers,
+        sessEnv,
+        (msg) => console.error("[mcp]", msg),
+        process.env,
+      );
 
-    // Build per-session options so concurrent sessions don't share the mutable guard/toolbox.
-    const sessionOptions = { ...sessConfig.options, guard, extra: toolbox };
-    const sessionConfig = { ...sessConfig, options: sessionOptions };
+      // Build per-session options so concurrent sessions don't share the mutable guard/toolbox.
+      const sessionOptions = { ...sessConfig.options, guard, extra: toolbox };
+      const sessionConfig = { ...sessConfig, options: sessionOptions };
 
-    const snapshots = Snapshots.open(sessStore.root, sessStore.file("snapshots"));
-    const saved = sessionId ? sessStore.load(sessionId) : undefined;
+      const snapshots = Snapshots.open(sessStore.root, sessStore.file("snapshots"));
+      const saved = sessionId ? sessStore.load(sessionId) : undefined;
 
-    const listeners = {
-      onMessage: (m: Message) => {
-        broadcast(clients, {
-          type: "message",
-          role: m.role,
-          parts: m.parts.filter((p) => p.type !== "reasoning"),
-        });
-      },
-      hooks: [
-        (sig: Signal) => {
-          if (sig.phase === "before_model") broadcast(clients, { type: "thinking", value: true });
-          else if (sig.phase === "after_model" || sig.phase === "finish")
-            broadcast(clients, { type: "thinking", value: false });
+      const listeners = {
+        onMessage: (m: Message) => {
+          broadcast(clients, {
+            type: "message",
+            role: m.role,
+            parts: m.parts.filter((p) => p.type !== "reasoning"),
+          });
         },
-      ],
-    };
+        hooks: [
+          (sig: Signal) => {
+            if (sig.phase === "before_model") broadcast(clients, { type: "thinking", value: true });
+            else if (sig.phase === "after_model" || sig.phase === "finish")
+              broadcast(clients, { type: "thinking", value: false });
+          },
+        ],
+      };
 
-    const chat = new Chat(sessionConfig, sessStore, listeners, saved, snapshots);
-    const sess: ServerSession = {
-      chat,
-      snapshots,
-      guard,
-      toolbox,
-      scratch,
-      clients,
-      pendingPermissions,
-      undone: [],
-    };
-    active.set(chat.saved.id, sess);
-    return sess;
+      const chat = new Chat(sessionConfig, sessStore, listeners, saved, snapshots);
+      const sess: ServerSession = {
+        chat,
+        snapshots,
+        guard,
+        toolbox,
+        scratch,
+        clients,
+        pendingPermissions,
+        undone: [],
+      };
+      active.set(chat.saved.id, sess);
+      return sess;
+    })();
+
+    // Register this in-flight promise so concurrent requests for the same id wait on it.
+    if (sessionId) {
+      opening.set(sessionId, work);
+      work.finally(() => opening.delete(sessionId));
+    }
+    return work;
   }
 
   async function handleRequest(req: IncomingMessage, res: ServerResponse) {
@@ -373,6 +381,7 @@ export async function startServer(
           try {
             const newSaved = sess.chat.store.load(sess.chat.saved.id);
             sess.chat.reloadFrom(newSaved);
+            sess.undone = []; // stale redo snapshots are no longer meaningful
             broadcast(sess.clients, { type: "session_updated" });
           } catch {}
         }
@@ -601,10 +610,14 @@ export async function startServer(
     });
   });
 
-  await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
+  // Bind to port 0 so the OS assigns a free port atomically — no TOCTOU race.
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as net.AddressInfo).port;
+  const origin = `http://127.0.0.1:${port}`;
 
   const close = () =>
     new Promise<void>((resolve) => {
+      process.removeListener("exit", onExit);
       for (const sess of active.values()) sess.toolbox.close();
       server.closeAllConnections?.();
       server.close(() => resolve());
