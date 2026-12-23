@@ -276,6 +276,16 @@ export function profile(value: unknown): Profile {
   return p;
 }
 
+// The parser's own message doesn't say which file it was reading.
+export function parseJson(text: string, file: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch (e) {
+    throw Error(file + " is not valid JSON: " + (e as Error).message);
+  }
+}
+export const readJson = (file: string) => parseJson(readFileSync(file, "utf8"), file);
+
 // A profile's path is relative to the profile. Looking in the current folder instead would let any project you open
 // choose commands for a profile you trust. Naming the project's own graph takes an explicit --graph.
 function loadGraph(source: string | Graph, folder: string) {
@@ -287,7 +297,7 @@ function loadGraph(source: string | Graph, folder: string) {
   } catch (e) {
     throw Error("verification graph: cannot read " + source + " (" + (e as NodeJS.ErrnoException).code + ")");
   }
-  return parseGraph(JSON.parse(text));
+  return parseGraph(parseJson(text, source));
 }
 export function configure(
   argv: string[],
@@ -319,7 +329,7 @@ export function configure(
   }
   if ([opts.record, opts.replay, opts.checkpoint, opts.resume].filter(Boolean).length > 1)
     throw Error("use one of --record, --replay, --checkpoint, --resume");
-  const p = file ? profile(JSON.parse(readFileSync(file, "utf8"))) : profile(given ?? {});
+  const p = file ? profile(readJson(file)) : profile(given ?? {});
   const context = p.features?.context_management;
   const switches = Object.entries(p.features ?? {}).map(
     ([k, on]) => ((typeof on === "object" ? on.control !== "off" : on) ? "+" : "-") + k,

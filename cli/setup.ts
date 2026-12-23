@@ -2,7 +2,7 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { profile, type Profile } from "../config.ts";
+import { profile, readJson, type Profile } from "../config.ts";
 import { graphHash, parseGraph, type Graph } from "../features/verification-graph.ts";
 import { writePrivate, type Store } from "./store.ts";
 
@@ -75,7 +75,7 @@ export function approved(store: Store, graph: Graph) {
   }
 }
 export function steps(source: string | Graph) {
-  const graph = typeof source === "string" ? parseGraph(JSON.parse(fs.readFileSync(source, "utf8"))) : source;
+  const graph = typeof source === "string" ? parseGraph(readJson(source)) : source;
   return Object.entries(graph.nodes).flatMap(([name, node]) =>
     node.type === "command" ? [`\n                 ${name}: ${[...Object.entries(node.env ?? {}).map(([k, v]) => k + "=" + v), ...(node.argv ?? [`review by ${node.review!.model} through ${node.review!.connection ?? "openai"}${node.review!.baseUrl ? " at " + node.review!.baseUrl : ""}${node.review!.apiKeyEnv ? " with the key in " + node.review!.apiKeyEnv : ""}`])].join(" ")}`] : [],
   ).join("");
@@ -84,14 +84,14 @@ export type Checks = { test?: string[]; graph?: string };
 // Keeps anything you changed by hand. Only the checks are looked up again.
 export function setUp(store: Store, checks: Checks = {}): Profile {
   const file = store.file("profile.json");
-  const mine: Profile = fs.existsSync(file) ? profile(JSON.parse(fs.readFileSync(file, "utf8"))) : {};
+  const mine: Profile = fs.existsSync(file) ? profile(readJson(file)) : {};
   const base = defaults();
   const { test_feedback, verification_graph, ...features } = { ...base.features, ...mine.features };
   let graph: Profile["verificationGraph"] = checks.graph;
   if (typeof graph === "string") {
     // Naming the file is your yes to what is in it now.
     graph = path.resolve(store.root, graph);
-    writePrivate(store.file("approved-graph"), graphHash(parseGraph(JSON.parse(fs.readFileSync(graph, "utf8")))));
+    writePrivate(store.file("approved-graph"), graphHash(parseGraph(readJson(graph))));
   } else if (!checks.test && !(typeof mine.verificationGraph === "string" && !fs.existsSync(mine.verificationGraph))) {
     graph = mine.verificationGraph; // A graph you chose stays while its file exists.
   }

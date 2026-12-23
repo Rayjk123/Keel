@@ -1,5 +1,5 @@
 // Check a verification graph without a model: validate it, draw it, and optionally run it once here.
-import { readFileSync } from "node:fs";
+import { readJson } from "../config.ts";
 import { newUsage } from "../model.ts";
 import { parseFeatures } from "../features/index.ts";
 import { parseGraph, type Graph } from "../features/verification-graph.ts";
@@ -24,7 +24,7 @@ async function main() {
   const args = process.argv.slice(2);
   const file = args.find((a) => !a.startsWith("--"));
   if (!file || args.some((a) => a.startsWith("--") && a !== "--run")) throw Error("usage: npm run graph -- checks.json [--run]");
-  const graph = parseGraph(JSON.parse(readFileSync(file, "utf8")));
+  const graph = parseGraph(readJson(file));
   console.log(mermaid(graph));
   if (!args.includes("--run")) return;
   if (Object.values(graph.nodes).some((n) => n.type === "command" && n.review))

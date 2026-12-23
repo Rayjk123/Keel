@@ -1,7 +1,7 @@
 // The settings a conversation runs with. A profile here is the same file agent.ts takes with --config.
 import fs from "node:fs";
 import path from "node:path";
-import { configure } from "../config.ts";
+import { configure, readJson } from "../config.ts";
 import { parseFeatures } from "../features/index.ts";
 import type { Config } from "./chat.ts";
 import type { Permissions } from "./guard.ts";
@@ -18,7 +18,7 @@ export type Settings = { permissions: Permissions; mcpServers: Record<string, Se
 export function loadSettings(store: Store): Settings {
   const file = store.file("settings.json");
   if (!fs.existsSync(file)) return { permissions: {}, mcpServers: {}, web: true };
-  const { permissions = {}, mcpServers = {}, web = true, ...other } = JSON.parse(fs.readFileSync(file, "utf8")) as Settings;
+  const { permissions = {}, mcpServers = {}, web = true, ...other } = readJson(file) as Settings;
   const { sandbox, network, trustTests, read, write, allow, passEnv, ...unknown } = permissions;
   const extra = [...Object.keys(other), ...Object.keys(unknown)];
   if (extra.length) throw Error(`unknown setting ${extra[0]} in ${file}`);
