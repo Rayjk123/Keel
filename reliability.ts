@@ -501,7 +501,7 @@ export class Session {
         "recovery",
         part.output.startsWith("Restored") ? "restored" : "rollback_unavailable",
       );
-      messages.push(say("user", part.output));
+      messages.push(say("user", part.output, true));
     }
   }
   async feedback() {

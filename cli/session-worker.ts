@@ -118,29 +118,44 @@ async function init(msg: InitMsg) {
         })
       : undefined;
 
-  const sessionOptions = { ...config.options, guard, extra: toolbox, toolHooks };
-  const sessionConfig = { ...config, options: sessionOptions };
-
   const snapshots = Snapshots.open(store.root, store.file("snapshots"));
   const saved = msg.sessionId ? store.load(msg.sessionId) : undefined;
 
   // Restore the model choice the user made in a previous open of this session.
+  // All three parts (model, connection, baseUrl) must move together so the
+  // worker never falls back to the folder profile's service.
+  let restoredConnection: import("../connections.ts").ConnectionName | undefined;
   if (saved?.model) {
     process.env.MODEL = saved.model;
+    if (saved.baseUrl) process.env.BASE_URL = saved.baseUrl;
+    else delete process.env.BASE_URL;
     if (saved.connection) {
-      const conn = saved.connection as import("../connections.ts").ConnectionName;
-      const apiKey = apiKeyForConnection(conn, process.env);
+      restoredConnection = saved.connection as import("../connections.ts").ConnectionName;
+      const apiKey = apiKeyForConnection(restoredConnection, process.env, saved.baseUrl);
       if (apiKey !== undefined) process.env.API_KEY = apiKey;
       else delete process.env.API_KEY;
     }
-    // Keep BASE_URL from the env (profile may have set it); do not clear it here.
   }
+
+  const sessionOptions = {
+    ...config.options,
+    guard,
+    extra: toolbox,
+    toolHooks,
+    ...(restoredConnection ? { connection: restoredConnection } : {}),
+  };
+  const sessionConfig = {
+    ...config,
+    ...(saved?.model ? { model: saved.model } : {}),
+    options: sessionOptions,
+  };
 
   const listeners = {
     onMessage: (m: import("../messages.ts").Message) => {
       emit({
         type: "message",
         role: m.role,
+        ...(m.internal ? { internal: true } : {}),
         parts: m.parts.filter((p) => p.type !== "reasoning"),
       });
     },
@@ -316,6 +331,7 @@ async function init(msg: InitMsg) {
         const apiKey = apiKeyForConnection(
           conn as import("../connections.ts").ConnectionName | "openrouter",
           process.env,
+          msg.baseUrl,
         );
         if (apiKey !== undefined) process.env.API_KEY = apiKey;
         else delete process.env.API_KEY;
@@ -337,10 +353,10 @@ async function init(msg: InitMsg) {
             connection: conn,
           },
         };
-        // Persist the new model choice so it is restored on the next reopen.
-        // chat.saved is readonly but its fields are mutable.
+        // Persist model/connection/baseUrl together so all three are restored on reopen.
         (chat.saved as import("./store.ts").Saved).model = msg.model;
         (chat.saved as import("./store.ts").Saved).connection = conn;
+        (chat.saved as import("./store.ts").Saved).baseUrl = msg.baseUrl;
         chat.save();
         emit({ type: "model_set", ok: true, model: msg.model });
       } catch (e) {

@@ -236,7 +236,7 @@ export async function nativeLoop(
       continue;
     }
     pending = textOf(msg.parts);
-    messages.push(say("user", run.coding.confirmation!));
+    messages.push(say("user", run.coding.confirmation!, true));
   }
   run.save({ messages, step: maxSteps, pending });
   return stop(usage, "step_limit", "stopped: step limit reached");

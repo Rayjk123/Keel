@@ -466,9 +466,10 @@ export async function startServer(
         return json(res, {
           title: saved.title,
           folder: saved.folder,
-          model: liveModel ?? folderModel,
+          model: liveModel ?? saved.model ?? folderModel,
           messages: saved.messages.map((m) => ({
             role: m.role,
+            ...(m.internal ? { internal: true } : {}),
             parts: m.parts.filter((p) => p.type !== "reasoning"),
           })),
         });
@@ -483,6 +484,7 @@ export async function startServer(
               folder: saved.folder,
               messages: saved.messages.map((m) => ({
                 role: m.role,
+                ...(m.internal ? { internal: true } : {}),
                 parts: m.parts.filter((p) => p.type !== "reasoning"),
               })),
             });

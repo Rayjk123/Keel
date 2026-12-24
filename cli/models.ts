@@ -116,9 +116,12 @@ export async function detectConnections(
 export function apiKeyForConnection(
   connection: ConnectionName | "openrouter",
   env: NodeJS.ProcessEnv = process.env,
+  baseUrl?: string,
 ): string | undefined {
   if (connection === "anthropic") return env.ANTHROPIC_API_KEY;
   if (connection === "openrouter") return env.OPENROUTER_API_KEY;
+  // OpenRouter uses the "openai" wire with its own base URL; route key by address.
+  if (baseUrl?.includes("openrouter.ai")) return env.OPENROUTER_API_KEY;
   return undefined; // openai/Ollama uses no key; claude-code is handled by the CLI
 }
 

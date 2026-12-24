@@ -18,9 +18,10 @@ export type Saved = {
   messages: Message[];
   changes?: Change[];
   coding?: Conversation["coding"];
-  // The model and connection the user chose for this session (overrides the folder profile).
+  // The model, connection and baseUrl the user chose for this session (overrides the folder profile).
   model?: string;
   connection?: string;
+  baseUrl?: string;
 };
 
 export type Listed = Omit<Saved, "messages" | "changes" | "coding"> & {
@@ -265,8 +266,8 @@ export class Store {
                     // Include the tool name and all string argument values so
                     // commands and file paths are found by search.
                     if (typeof p.name === "string") c += p.name + " ";
-                    if (p.arguments && typeof p.arguments === "object") {
-                      for (const v of Object.values(p.arguments)) {
+                    if (p.args && typeof p.args === "object") {
+                      for (const v of Object.values(p.args)) {
                         if (typeof v === "string") c += v + " ";
                       }
                     }
