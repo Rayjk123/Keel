@@ -750,7 +750,7 @@ await step("live dedup hides confirmation-turn duplicate", async () => {
   await page.goto(srv.url);
   await page.waitForTimeout(600);
   // Start a fresh session.
-  const newBtn = page.locator("#new-session-btn");
+  const newBtn = page.locator("#new-btn");
   await newBtn.click();
   await page.waitForTimeout(300);
   const textarea = page.locator("textarea").first();
