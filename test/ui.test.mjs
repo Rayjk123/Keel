@@ -56,13 +56,19 @@ fs.mkdirSync(PROJECT, { recursive: true });
 execFileSync("git", ["init", "-q"], { cwd: PROJECT });
 
 // ── Config ─────────────────────────────────────────────────────────────────
-const CHROME =
-  process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const MAC_CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const CHROME = process.env.CHROME_PATH || MAC_CHROME;
 const REPO = new URL("..", import.meta.url).pathname;
 
 // ── Fake model servers ─────────────────────────────────────────────────────
-let profileRequests = [];
-let ollamaRequests = [];
+// Use fixed arrays and empty with .length = 0 so the handler's closure always
+// writes to the same object — reassigning the variable would break the reference.
+const profileRequests = [];
+const ollamaRequests = [];
+
+// nextCommand lets tests override what bash command the fake model sends.
+let nextCommand = "echo zebra && cat pricing.ts";
+let nextReply = "I added the discount function.";
 
 function makeServer(handler) {
   return new Promise((resolve) => {
@@ -96,7 +102,7 @@ function openAiHandler(requests) {
           {
             message: {
               role: "assistant",
-              content: hasTool ? null : "I added the discount function.",
+              content: hasTool ? null : nextReply,
               tool_calls: hasTool
                 ? undefined
                 : [
@@ -105,7 +111,7 @@ function openAiHandler(requests) {
                       type: "function",
                       function: {
                         name: "bash",
-                        arguments: JSON.stringify({ command: "echo zebra && cat pricing.ts" }),
+                        arguments: JSON.stringify({ command: nextCommand }),
                       },
                     },
                   ],
@@ -173,11 +179,10 @@ if (!profilePath.startsWith(KEEL_HOME)) {
 let srv = await startServer(PROJECT, {});
 
 // ── Browser ────────────────────────────────────────────────────────────────
-const browser = await chromium.launch({
-  executablePath: CHROME,
-  args: ["--no-sandbox"],
-  headless: true,
-});
+// Use the named Chrome path if it exists; fall back to Playwright's bundled Chromium.
+const launchOpts = { args: ["--no-sandbox"], headless: true };
+if (fs.existsSync(CHROME)) launchOpts.executablePath = CHROME;
+const browser = await chromium.launch(launchOpts);
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
 page.on("pageerror", (e) => console.error("PAGEERR", e.message));
 
@@ -206,6 +211,16 @@ async function step(name, fn) {
     console.log("FAIL", name, String(e).split("\n")[0]);
     fail++;
   }
+}
+
+// Wait for a permission button to appear, then return it (or null after timeout).
+async function waitForPermBtn(pattern) {
+  for (let i = 0; i < 20; i++) {
+    await page.waitForTimeout(400);
+    const btn = page.locator("button:visible", { hasText: pattern });
+    if (await btn.count()) return btn.first();
+  }
+  return null;
 }
 
 // ── Tests ──────────────────────────────────────────────────────────────────
@@ -252,43 +267,37 @@ await step("start-screen layout", async () => {
 });
 
 // 2. Send a task and allow once — card collapses to one line.
-profileRequests = [];
+profileRequests.length = 0;
+nextCommand = "echo zebra && cat pricing.ts";
+nextReply = "I added the discount function.";
 await step("send task + allow once", async () => {
   const textarea = page.locator("textarea").first();
   await textarea.fill("Add a discount function");
   await textarea.press("Enter");
 
-  let allowed = false;
-  for (let i = 0; i < 20; i++) {
-    await page.waitForTimeout(400);
-    const btn = page.locator("button:visible", { hasText: /^Allow once/ });
-    if (await btn.count()) {
-      permCalls.length = 0;
-      await btn.first().click();
-      // After answer the full card collapses to .perm-done-line.
-      await page.waitForSelector(".perm-done-line", { timeout: 3000 });
-      const doneText = await page.textContent(".perm-done-line");
-      if (!doneText.toLowerCase().includes("allowed"))
-        throw new Error("collapsed card missing 'Allowed', got: " + doneText);
-      await page.waitForTimeout(300);
-      if (permCalls.length === 0) throw new Error("no permission POST recorded");
-      const body = JSON.parse(permCalls[0].body ?? "{}");
-      if (!body.promptId) throw new Error("promptId missing in permission body");
-      if (!body.allow) throw new Error("allow not true in permission body");
-      if (body.always) throw new Error("always should be false for 'Allow once'");
-      if (permCalls[0].status !== 200)
-        throw new Error("permission POST returned " + permCalls[0].status);
-      allowed = true;
-      break;
-    }
-  }
-  if (!allowed) throw new Error("no Allow once button appeared");
+  const btn = await waitForPermBtn(/^Allow once/);
+  if (!btn) throw new Error("no Allow once button appeared");
+  permCalls.length = 0;
+  await btn.click();
+  // After answer the full card collapses to .perm-done-line.
+  await page.waitForSelector(".perm-done-line", { timeout: 3000 });
+  const doneText = await page.textContent(".perm-done-line");
+  if (!doneText.toLowerCase().includes("allowed"))
+    throw new Error("collapsed card missing 'Allowed', got: " + doneText);
+  if (permCalls.length === 0) throw new Error("no permission POST recorded");
+  const body = JSON.parse(permCalls[0].body ?? "{}");
+  if (!body.promptId) throw new Error("promptId missing in permission body");
+  if (!body.allow) throw new Error("allow not true in permission body");
+  if (body.always) throw new Error("always should be false for 'Allow once'");
+  if (permCalls[0].status !== 200)
+    throw new Error("permission POST returned " + permCalls[0].status);
 
   for (let i = 0; i < 15; i++) {
     await page.waitForTimeout(1000);
     if (profileRequests.length >= 2) break;
   }
-  return `profile requests: ${profileRequests.length}`;
+  if (!profileRequests.length) throw new Error("no requests to profile server");
+  return `profile requests: ${profileRequests.length}, card: "${doneText}"`;
 });
 
 // 3. Picker opens and fits the viewport.
@@ -328,7 +337,7 @@ await page.keyboard.press("Escape");
 await page.waitForTimeout(200);
 
 // 5. Switch to Ollama model.
-ollamaRequests = [];
+ollamaRequests.length = 0;
 await step("switch model to local", async () => {
   await page.click("#model-btn");
   await page.waitForTimeout(1500);
@@ -344,13 +353,18 @@ await step("switch model to local", async () => {
 });
 
 // 6. Send a message on the switched model — requests go to Ollama.
-ollamaRequests = [];
+ollamaRequests.length = 0;
+nextCommand = "echo hello";
+nextReply = "Hello.";
 await step("message goes to switched model", async () => {
   const textarea = page.locator("textarea").first();
   await textarea.fill("hello");
   await textarea.press("Enter");
+  // Allow any permission prompt so the session can finish.
   for (let i = 0; i < 8; i++) {
     await page.waitForTimeout(1000);
+    const btn = page.locator("button:visible", { hasText: /^Allow once/ });
+    if (await btn.count()) await btn.first().click();
     if (ollamaRequests.length >= 1) break;
   }
   if (!ollamaRequests.length) throw new Error("no requests to Ollama server");
@@ -369,10 +383,11 @@ await step("session saved with model+baseUrl", async () => {
   return `model=${saved.model} baseUrl=${saved.baseUrl}`;
 });
 
-// 8. Send task again and test "Always allow" permission.
-profileRequests = [];
+// 8. Always allow — card says "Always allowed".
+profileRequests.length = 0;
+nextCommand = "echo build";
+nextReply = "Build done.";
 await step("always allow collapses with 'Always allowed'", async () => {
-  // Switch back to profile model for this test.
   await page.click("#model-btn");
   await page.waitForTimeout(1000);
   const profileRow = page.locator(".mpick-row", { hasText: "profile-model" });
@@ -384,78 +399,138 @@ await step("always allow collapses with 'Always allowed'", async () => {
   await textarea.fill("Run a build");
   await textarea.press("Enter");
 
-  for (let i = 0; i < 20; i++) {
-    await page.waitForTimeout(400);
-    const alwaysBtn = page.locator("button:visible", { hasText: /Always allow/ });
-    if (await alwaysBtn.count()) {
-      permCalls.length = 0;
-      await alwaysBtn.first().click();
-      await page.waitForSelector(".perm-done-line", { timeout: 3000 });
-      const doneText = await page.textContent(".perm-done-line");
-      if (!doneText.toLowerCase().includes("always"))
-        throw new Error("card text missing 'always', got: " + doneText);
-      const body = JSON.parse(permCalls[0]?.body ?? "{}");
-      if (!body.always) throw new Error("always not true in permission body");
-      return doneText;
-    }
-  }
-  return "no always-allow button appeared (skipping — model may not have called bash)";
+  const btn = await waitForPermBtn(/Always allow/);
+  if (!btn) throw new Error("no 'Always allow' button appeared");
+  permCalls.length = 0;
+  await btn.click();
+  await page.waitForSelector(".perm-done-line", { timeout: 3000 });
+  const doneText = await page.textContent(".perm-done-line");
+  if (!doneText.toLowerCase().includes("always"))
+    throw new Error("card text missing 'always', got: " + doneText);
+  if (permCalls.length === 0) throw new Error("no permission POST recorded");
+  const body = JSON.parse(permCalls[0].body ?? "{}");
+  if (!body.always) throw new Error("always not true in permission body");
+  return doneText;
 });
 
 // 9. Deny permission.
-profileRequests = [];
+profileRequests.length = 0;
+nextCommand = "echo deny-step";
+nextReply = "Command denied.";
 await step("deny collapses with 'Denied'", async () => {
   const textarea = page.locator("textarea").first();
   await textarea.fill("Run another command");
   await textarea.press("Enter");
 
-  for (let i = 0; i < 20; i++) {
-    await page.waitForTimeout(400);
-    const denyBtn = page.locator("button:visible", { hasText: /^Deny$/ });
-    if (await denyBtn.count()) {
-      permCalls.length = 0;
-      await denyBtn.first().click();
-      await page.waitForSelector(".perm-done-line", { timeout: 3000 });
-      const doneText = await page.textContent(".perm-done-line");
-      if (!doneText.toLowerCase().includes("denied"))
-        throw new Error("card text missing 'Denied', got: " + doneText);
-      const body = JSON.parse(permCalls[0]?.body ?? "{}");
-      if (body.allow) throw new Error("allow should be false for Deny");
-      return doneText;
-    }
-  }
-  return "no deny button appeared (skipping)";
+  const btn = await waitForPermBtn(/^Deny$/);
+  if (!btn) throw new Error("no 'Deny' button appeared");
+  permCalls.length = 0;
+  await btn.click();
+  await page.waitForSelector(".perm-done-line", { timeout: 3000 });
+  const doneText = await page.textContent(".perm-done-line");
+  if (!doneText.toLowerCase().includes("denied"))
+    throw new Error("card text missing 'Denied', got: " + doneText);
+  if (permCalls.length === 0) throw new Error("no permission POST recorded");
+  const body = JSON.parse(permCalls[0].body ?? "{}");
+  if (body.allow) throw new Error("allow should be false for Deny");
+  return doneText;
 });
 
 // 10. Deny with reason.
-profileRequests = [];
+profileRequests.length = 0;
+nextCommand = "echo reason-step";
+nextReply = "Command denied with reason.";
 await step("deny with reason sends message", async () => {
   const textarea = page.locator("textarea").first();
   await textarea.fill("Run yet another command");
   await textarea.press("Enter");
 
-  for (let i = 0; i < 20; i++) {
-    await page.waitForTimeout(400);
-    const denyReasonBtn = page.locator("button:visible", { hasText: /Deny with reason/ });
-    if (await denyReasonBtn.count()) {
-      await denyReasonBtn.first().click();
-      await page.waitForTimeout(200);
-      const input = page.locator(".perm-custom-input");
-      await input.fill("Not needed for this task");
-      permCalls.length = 0;
-      await page.locator(".perm-custom-wrap button").click();
-      await page.waitForSelector(".perm-done-line", { timeout: 3000 });
-      const body = JSON.parse(permCalls[0]?.body ?? "{}");
-      if (body.allow) throw new Error("allow should be false");
-      if (!body.message || !body.message.includes("Not needed"))
-        throw new Error("reason missing from body, got: " + body.message);
-      return "reason=" + body.message;
-    }
-  }
-  return "no deny-with-reason button appeared (skipping)";
+  const denyReasonBtn = await waitForPermBtn(/Deny with reason/);
+  if (!denyReasonBtn) throw new Error("no 'Deny with reason' button appeared");
+  await denyReasonBtn.click();
+  await page.waitForTimeout(200);
+  const input = page.locator(".perm-custom-input");
+  await input.fill("Not needed for this task");
+  permCalls.length = 0;
+  await page.locator(".perm-custom-wrap button").click();
+  await page.waitForSelector(".perm-done-line", { timeout: 3000 });
+  if (permCalls.length === 0) throw new Error("no permission POST recorded");
+  const body = JSON.parse(permCalls[0].body ?? "{}");
+  if (body.allow) throw new Error("allow should be false");
+  if (!body.message || !body.message.includes("Not needed"))
+    throw new Error("reason missing from body, got: " + body.message);
+  return "reason=" + body.message;
 });
 
-// 11. Search: "You are Keel" should NOT match anything (excludes system prompt).
+// 11. Exit code 1 shows as "failed" in the tool fold.
+profileRequests.length = 0;
+nextCommand = "false";
+nextReply = "Command exited with 1.";
+await step("exit code 1 shows as failed", async () => {
+  const textarea = page.locator("textarea").first();
+  await textarea.fill("Run a failing command");
+  await textarea.press("Enter");
+
+  const btn = await waitForPermBtn(/^Allow once/);
+  if (!btn) throw new Error("no Allow once button appeared");
+  await btn.click();
+
+  let foldText = "";
+  for (let i = 0; i < 15; i++) {
+    await page.waitForTimeout(500);
+    foldText =
+      (await page
+        .$$eval(".tool-fold-summary", (els) => els.map((e) => e.textContent).join(" "))
+        .catch(() => "")) || "";
+    const errCt = await page.$$eval(".tool-status.error", (els) => els.length).catch(() => 0);
+    if (errCt > 0 || foldText.includes("failed")) break;
+  }
+  const errorStatusCount = await page
+    .$$eval(".tool-status.error", (els) => els.length)
+    .catch(() => 0);
+  if (!errorStatusCount && !foldText.includes("failed"))
+    throw new Error("no .tool-status.error or 'failed' fold summary after exit 1");
+  return `error statuses=${errorStatusCount}, fold="${foldText.trim()}"`;
+});
+
+// 12. Two identical assistant replies for two separate tasks must both appear.
+profileRequests.length = 0;
+nextCommand = "echo done";
+nextReply = "I added the discount function.";
+await step("identical answers to different questions both shown", async () => {
+  const textarea = page.locator("textarea").first();
+
+  await textarea.fill("Task A");
+  await textarea.press("Enter");
+  const btnA = await waitForPermBtn(/^Allow once/);
+  if (!btnA) throw new Error("no Allow once for task A");
+  await btnA.click();
+  for (let i = 0; i < 10; i++) {
+    await page.waitForTimeout(500);
+    if (profileRequests.length >= 2) break;
+  }
+
+  profileRequests.length = 0;
+  await textarea.fill("Task B");
+  await textarea.press("Enter");
+  const btnB = await waitForPermBtn(/^Allow once/);
+  if (!btnB) throw new Error("no Allow once for task B");
+  await btnB.click();
+  for (let i = 0; i < 10; i++) {
+    await page.waitForTimeout(500);
+    if (profileRequests.length >= 2) break;
+  }
+
+  const replyCount = await page.$$eval(
+    ".message-content",
+    (els) => els.filter((e) => e.textContent.trim() === "I added the discount function.").length,
+  );
+  if (replyCount < 2)
+    throw new Error(`expected ≥2 identical replies for two separate tasks, found ${replyCount}`);
+  return `reply appears ${replyCount} times`;
+});
+
+// 13. Search: "You are Keel" should NOT match (excludes system prompt).
 await step("search excludes system prompt", async () => {
   const { Store: S } = await import(`${REPO}cli/store.ts`);
   const results = S.search("You are Keel");
@@ -463,7 +538,7 @@ await step("search excludes system prompt", async () => {
   return "no matches for system prompt";
 });
 
-// 12. Search: task content is found.
+// 14. Search: task content is found.
 await step("search finds user content", async () => {
   const { Store: S } = await import(`${REPO}cli/store.ts`);
   const results = S.search("discount");
@@ -471,18 +546,19 @@ await step("search finds user content", async () => {
   return `${results.length} result(s)`;
 });
 
-// 13. API key is sent on every request to the model server.
+// 15. API key is sent on every request to the model server.
 await step("API key present on model requests", async () => {
   const all = [...profileRequests, ...ollamaRequests];
-  if (!all.length) return "no requests recorded (skipping)";
+  if (!all.length) throw new Error("no requests recorded — cannot check API key");
   const missing = all.filter((r) => !r.auth);
   if (missing.length) throw new Error(`${missing.length} request(s) missing Authorization header`);
   return `${all.length} request(s) all have auth`;
 });
 
-// 14. internal marker is never present in messages sent to the model.
+// 16. internal marker is never present in messages sent to the model.
 await step("internal messages not sent to model", async () => {
   const all = [...profileRequests, ...ollamaRequests];
+  if (!all.length) throw new Error("no requests recorded — cannot check internal flag");
   for (const r of all) {
     const msgs = r.body?.messages ?? [];
     for (const m of msgs) {
@@ -492,8 +568,10 @@ await step("internal messages not sent to model", async () => {
   return `checked ${all.length} request(s)`;
 });
 
-// 15. Restart server and reopen session — requests go to saved service.
-profileRequests = [];
+// 17. Restart server and reopen session — requests go to saved service.
+profileRequests.length = 0;
+nextCommand = "echo reopen";
+nextReply = "Session restored.";
 await step("reopen after restart uses saved model", async () => {
   await srv.close();
   srv = await startServer(PROJECT, {});
@@ -503,16 +581,18 @@ await step("reopen after restart uses saved model", async () => {
   if (!(await item.count())) throw new Error("no session in sidebar");
   await item.click();
   await page.waitForTimeout(1500);
-  ollamaRequests = [];
-  profileRequests = [];
+  ollamaRequests.length = 0;
+  profileRequests.length = 0;
   const textarea = page.locator("textarea").first();
   await textarea.fill("test reopen");
   await textarea.press("Enter");
   for (let i = 0; i < 8; i++) {
     await page.waitForTimeout(1000);
+    const btn = page.locator("button:visible", { hasText: /^Allow once/ });
+    if (await btn.count()) await btn.first().click();
     if (ollamaRequests.length + profileRequests.length >= 1) break;
   }
-  // Last active session was on Ollama.
+  // Last active session was on Ollama (the model selected before restart).
   if (!ollamaRequests.length)
     throw new Error(
       `expected request to Ollama, got profile=${profileRequests.length} ollama=${ollamaRequests.length}`,
@@ -520,7 +600,7 @@ await step("reopen after restart uses saved model", async () => {
   return `ollama=${ollamaRequests.length}`;
 });
 
-// 16. Search in UI shows results.
+// 18. Search in UI shows results.
 await step("search UI shows results", async () => {
   const inp = page.locator("#search-input");
   await inp.fill("discount");

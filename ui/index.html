@@ -791,15 +791,24 @@ async function openSession(id, highlightQuery) {
   $("send-btn").disabled = false;
   $("input").focus();
   refreshSidebar();
-  // Warn if the session's saved service is not currently available.
+  // Warn and block sending if the session's saved service is not currently available.
   if (hist.connection) {
     getWithToken("/api/models" + (hist.folder ? "?folder=" + encodeURIComponent(hist.folder) : ""))
       .then((r) => r.json())
       .then((d) => {
-        const conn = (d.connections ?? []).find((c) => c.id === hist.connection);
+        const conns = d.connections ?? [];
+        // OpenRouter is saved as connection "openai" with an openrouter.ai baseUrl.
+        const isOrUrl = (u) => typeof u === "string" && u.includes("openrouter.ai");
+        let conn;
+        if (hist.connection === "openai" && isOrUrl(hist.baseUrl)) {
+          conn = conns.find((c) => c.id === "openrouter");
+        } else {
+          conn = conns.find((c) => c.id === hist.connection);
+        }
         if (conn && !conn.available) {
+          $("send-btn").disabled = true;
           appendNote(
-            "\u26a0\ufe0f The service for this session (" + conn.name + ") is not available. " +
+            "\u26a0\ufe0f " + conn.name + " is not available. " +
             (conn.hint || "Start it or switch to a different model in the picker."),
             true,
           );
@@ -913,8 +922,9 @@ function renderHistory(messages) {
       const prev = merged[merged.length-1];
       merged[merged.length-1] = { ...prev, parts: [...prev.parts, ...m.parts] };
     } else if (m.role === "user" || m.role === "assistant") {
-      // Dedup: skip assistant messages with identical text to any recent one (CONFIRM_DONE repeat).
-      // Look back up to 6 messages to catch duplicates separated by tool calls.
+      // Dedup: skip the FIRST assistant reply when it's followed in the same exchange
+      // by the same final reply (CONFIRM_DONE pattern). Stop searching at a user message
+      // so two identical answers to two different questions are both shown.
       if (m.role === "assistant" && merged.length) {
         const curText = (m.parts ?? [])
           .filter((p) => p.type === "text")
@@ -922,15 +932,21 @@ function renderHistory(messages) {
           .join("")
           .trim();
         if (curText) {
-          const isDup = merged.slice(-6).some((prev) => {
-            if (prev.role !== "assistant") return false;
+          let isDup = false;
+          for (let i = merged.length - 1; i >= 0; i--) {
+            const prev = merged[i];
+            if (prev.role === "user") break; // don't look past the previous user turn
+            if (prev.role !== "assistant") continue;
             const prevText = (prev.parts ?? [])
               .filter((p) => p.type === "text")
               .map((p) => p.text)
               .join("")
               .trim();
-            return prevText === curText;
-          });
+            if (prevText === curText) {
+              isDup = true;
+              break;
+            }
+          }
           if (isDup) continue;
         }
       }
@@ -1862,8 +1878,6 @@ function renderPickerBody(connections, current) {
       pickerSelectedModel = model.id;
       pickerSelectedConnection = conn.id;
       pickerSelectedBaseUrl = conn.baseUrl ?? null;
-      if (conn.id === "openai" && conn.name.toLowerCase().includes("ollama"))
-        pickerSelectedBaseUrl = "http://127.0.0.1:11434/v1";
       applyModelSelection();
     });
     return row;

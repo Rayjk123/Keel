@@ -470,6 +470,7 @@ export async function startServer(
           folder: saved.folder,
           model: liveModel ?? saved.model ?? folderModel,
           connection: saved.connection ?? folderProfile?.connection,
+          baseUrl: saved.baseUrl ?? folderProfile?.baseUrl,
           messages: saved.messages.map((m) => ({
             role: m.role,
             ...(m.internal ? { internal: true } : {}),

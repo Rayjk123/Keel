@@ -18,6 +18,8 @@ export type ConnectionInfo = {
   available: boolean;
   hint?: string; // set-up hint when not available
   models: ModelInfo[];
+  // Base URL for API calls (populated for Ollama, omitted for cloud services).
+  baseUrl?: string;
   // Environment variable that holds the API key for this connection (empty for Ollama / claude-code).
   apiKeyVar?: string;
 };
@@ -47,27 +49,37 @@ async function checkClaudeCode(): Promise<boolean> {
   }
 }
 
-async function listOllamaModels(env: NodeJS.ProcessEnv = process.env): Promise<ModelInfo[]> {
+function ollamaBase(env: NodeJS.ProcessEnv): string {
+  const raw = env.OLLAMA_HOST ?? "http://127.0.0.1:11434";
+  const withScheme =
+    raw.startsWith("http://") || raw.startsWith("https://") ? raw : `http://${raw}`;
+  return withScheme.replace(/\/$/, "");
+}
+
+async function listOllamaModels(
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<{ models: ModelInfo[]; base: string }> {
+  const base = ollamaBase(env);
   try {
     // OLLAMA_HOST may be set by tests or the user to point at a non-system Ollama instance.
-    const base = (env.OLLAMA_HOST ?? "http://127.0.0.1:11434").replace(/\/$/, "");
     const url = `${base}/api/tags`;
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 2000);
     const res = await fetch(url, { signal: ctrl.signal });
     clearTimeout(timer);
-    if (!res.ok) return [];
+    if (!res.ok) return { models: [], base };
     const data = (await res.json()) as { models?: { name: string }[] };
-    return (data.models ?? []).map((m) => ({ id: m.name, name: m.name }));
+    return { models: (data.models ?? []).map((m) => ({ id: m.name, name: m.name })), base };
   } catch {
-    return [];
+    return { models: [], base };
   }
 }
 
 export async function detectConnections(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<ConnectionInfo[]> {
-  const [claudeOk, ollamaModels] = await Promise.all([checkClaudeCode(), listOllamaModels(env)]);
+  const [claudeOk, ollamaResult] = await Promise.all([checkClaudeCode(), listOllamaModels(env)]);
+  const { models: ollamaModels, base: ollamaBaseUrl } = ollamaResult;
 
   // Keys checked by name but NOT exposed to the picker or commands — the server
   // must route them to API_KEY by destination when the worker is set up.
@@ -77,7 +89,7 @@ export async function detectConnections(
   return [
     {
       id: "claude-code" as const,
-      name: "Claude (via claude CLI)",
+      name: "Claude",
       where: "Sends your code to Anthropic, uses your Claude plan",
       available: claudeOk,
       // "claude --version" does not confirm sign-in; just check if the binary exists.
@@ -87,10 +99,11 @@ export async function detectConnections(
     {
       id: "openai" as const,
       name: "Ollama (local models)",
-      where: "Runs on this machine — no data leaves",
+      where: "Runs on this Mac",
       available: ollamaModels.length > 0,
       hint: ollamaModels.length === 0 ? "Start Ollama to use local models" : undefined,
       models: ollamaModels,
+      baseUrl: `${ollamaBaseUrl}/v1`,
     },
     {
       id: "anthropic" as const,
