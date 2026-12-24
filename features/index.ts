@@ -16,7 +16,7 @@ export const FEATURES = {
   cancellation: "interrupt active requests, waits and subprocesses on cancellation",
   adaptive_retry: "back off on transient errors and respect provider Retry-After",
   skills_support:
-    "read the SKILL.md files from the task's skills directory and include them in the system prompt",
+    "read the SKILL.md files from the task's skills directory and append them to the task message",
 } as const;
 
 export type Feature = keyof typeof FEATURES;

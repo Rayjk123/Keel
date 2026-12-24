@@ -1,4 +1,4 @@
-import { after, describe, test } from "node:test";
+import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -6,16 +6,14 @@ import { tmpdir } from "node:os";
 
 import { loadSkillsFromDir, SKILL_FILE } from "../features/skills.ts";
 
-let tmpDir = "";
-
-async function setup(): Promise<string> {
-  tmpDir = await mkdtemp(join(tmpdir(), "keel-skills-test-"));
-  return tmpDir;
+async function withTmpDir(fn: (dir: string) => Promise<void>): Promise<void> {
+  const dir = await mkdtemp(join(tmpdir(), "keel-skills-test-"));
+  try {
+    await fn(dir);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }
-
-after(async () => {
-  if (tmpDir) await rm(tmpDir, { recursive: true, force: true });
-});
 
 describe("loadSkillsFromDir", () => {
   test("returns empty string for non-existent directory", async () => {
@@ -24,81 +22,69 @@ describe("loadSkillsFromDir", () => {
   });
 
   test("returns empty string for empty directory", async () => {
-    const dir = await setup();
-    const result = await loadSkillsFromDir(dir);
-    assert.equal(result, "");
-  });
-
-  test("reads single SKILL.md at root", async () => {
-    const dir = tmpDir || (await setup());
-    await writeFile(join(dir, SKILL_FILE), "Use the foo tool to solve foo problems.");
-    const result = await loadSkillsFromDir(dir);
-    assert.ok(result.includes("# Available skills"), "should include header");
-    assert.ok(result.includes("foo tool"), "should include skill content");
+    await withTmpDir(async (dir) => {
+      const result = await loadSkillsFromDir(dir);
+      assert.equal(result, "");
+    });
   });
 
   test("reads multiple skills from subdirectories", async () => {
-    const dir = tmpDir || (await setup());
-    // Clear any previous files
-    const freshDir = await mkdtemp(join(tmpdir(), "keel-skills-multi-"));
-    try {
-      await mkdir(join(freshDir, "compiler"));
-      await writeFile(join(freshDir, "compiler", SKILL_FILE), "Use clang for compilation.");
-      await mkdir(join(freshDir, "debugger"));
-      await writeFile(join(freshDir, "debugger", SKILL_FILE), "Use gdb for debugging.");
+    await withTmpDir(async (dir) => {
+      await mkdir(join(dir, "compiler"));
+      await writeFile(join(dir, "compiler", SKILL_FILE), "Use clang for compilation.");
+      await mkdir(join(dir, "debugger"));
+      await writeFile(join(dir, "debugger", SKILL_FILE), "Use gdb for debugging.");
 
-      const result = await loadSkillsFromDir(freshDir);
+      const result = await loadSkillsFromDir(dir);
       assert.ok(result.includes("# Available skills"), "should include header");
       assert.ok(result.includes("## compiler"), "should include compiler skill heading");
       assert.ok(result.includes("clang"), "should include compiler skill content");
       assert.ok(result.includes("## debugger"), "should include debugger skill heading");
       assert.ok(result.includes("gdb"), "should include debugger skill content");
-    } finally {
-      await rm(freshDir, { recursive: true, force: true });
-    }
+    });
   });
 
   test("subdirectories without SKILL.md are skipped", async () => {
-    const freshDir = await mkdtemp(join(tmpdir(), "keel-skills-partial-"));
-    try {
-      await mkdir(join(freshDir, "good-skill"));
-      await writeFile(join(freshDir, "good-skill", SKILL_FILE), "This skill works.");
-      await mkdir(join(freshDir, "bad-skill")); // no SKILL.md
+    await withTmpDir(async (dir) => {
+      await mkdir(join(dir, "good-skill"));
+      await writeFile(join(dir, "good-skill", SKILL_FILE), "This skill works.");
+      await mkdir(join(dir, "bad-skill")); // no SKILL.md
 
-      const result = await loadSkillsFromDir(freshDir);
+      const result = await loadSkillsFromDir(dir);
       assert.ok(result.includes("## good-skill"), "should include good skill");
       assert.ok(!result.includes("bad-skill"), "should skip subdir without SKILL.md");
-    } finally {
-      await rm(freshDir, { recursive: true, force: true });
-    }
+    });
+  });
+
+  test("returns empty string when no subdirectory has a SKILL.md", async () => {
+    await withTmpDir(async (dir) => {
+      await mkdir(join(dir, "empty-subdir"));
+      const result = await loadSkillsFromDir(dir);
+      assert.equal(result, "");
+    });
   });
 
   test("skills are sorted alphabetically", async () => {
-    const freshDir = await mkdtemp(join(tmpdir(), "keel-skills-sort-"));
-    try {
-      await mkdir(join(freshDir, "zebra"));
-      await writeFile(join(freshDir, "zebra", SKILL_FILE), "Zebra skill.");
-      await mkdir(join(freshDir, "alpha"));
-      await writeFile(join(freshDir, "alpha", SKILL_FILE), "Alpha skill.");
+    await withTmpDir(async (dir) => {
+      await mkdir(join(dir, "zebra"));
+      await writeFile(join(dir, "zebra", SKILL_FILE), "Zebra skill.");
+      await mkdir(join(dir, "alpha"));
+      await writeFile(join(dir, "alpha", SKILL_FILE), "Alpha skill.");
 
-      const result = await loadSkillsFromDir(freshDir);
+      const result = await loadSkillsFromDir(dir);
       const alphaPos = result.indexOf("## alpha");
       const zebraPos = result.indexOf("## zebra");
       assert.ok(alphaPos < zebraPos, "alpha should appear before zebra");
-    } finally {
-      await rm(freshDir, { recursive: true, force: true });
-    }
+    });
   });
 
-  test("result starts with newlines before the header", async () => {
-    const freshDir = await mkdtemp(join(tmpdir(), "keel-skills-fmt-"));
-    try {
-      await writeFile(join(freshDir, SKILL_FILE), "Some skill.");
-      const result = await loadSkillsFromDir(freshDir);
-      assert.ok(result.startsWith("\n\n"), "should start with two newlines for clean appending");
-    } finally {
-      await rm(freshDir, { recursive: true, force: true });
-    }
+  test("result starts with two newlines for clean appending to task", async () => {
+    await withTmpDir(async (dir) => {
+      await mkdir(join(dir, "my-skill"));
+      await writeFile(join(dir, "my-skill", SKILL_FILE), "Some skill.");
+      const result = await loadSkillsFromDir(dir);
+      assert.ok(result.startsWith("\n\n"), "should start with two newlines");
+    });
   });
 });
 

@@ -11,6 +11,7 @@ import { adapterFor, nativeLoop } from "./features/native-tools.ts";
 import { settle, type Adapter } from "./messages.ts";
 import { ContextOverflow, ModelError, newUsage } from "./model.ts";
 import { RejectedCall } from "./features/rejected-call.ts";
+import { loadSkillsFromDir } from "./features/skills.ts";
 
 export async function execute(
   adapter: Adapter,
@@ -57,7 +58,6 @@ export async function execute(
     if (features.skills_support) {
       const skillsDir = process.env.SKILLS_DIR;
       if (skillsDir) {
-        const { loadSkillsFromDir } = await import("./features/skills.ts");
         const skillsText = await loadSkillsFromDir(skillsDir);
         if (skillsText) effectiveTask = task + skillsText;
       }
