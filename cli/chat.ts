@@ -21,7 +21,7 @@ const newId = () =>
   randomBytes(3).toString("hex");
 
 export class Chat {
-  readonly config: Config;
+  config: Config;
   readonly store: Store;
   readonly saved: Saved;
   readonly conversation: Conversation;

@@ -154,6 +154,19 @@ export class Store {
   }
 
   // Find which on-disk project folder a session id lives in.
+  static mtimeById(id: string): number | undefined {
+    if (!/^[\w-]{1,64}$/.test(id)) return undefined;
+    const projectsDir = path.join(home(), "projects");
+    if (!fs.existsSync(projectsDir)) return undefined;
+    for (const proj of fs.readdirSync(projectsDir)) {
+      const f = path.join(projectsDir, proj, "sessions", id + ".json");
+      try {
+        return fs.statSync(f).mtimeMs;
+      } catch {}
+    }
+    return undefined;
+  }
+
   static findFolder(id: string): string | undefined {
     if (!/^[\w-]{1,64}$/.test(id)) return undefined;
     const projectsDir = path.join(home(), "projects");

@@ -335,6 +335,62 @@ a{color:var(--accent)}
 #send-btn:not(:disabled):hover{opacity:.85}
 #send-btn.stop-mode{background:#ef4444}
 #input-hint{font-size:11px;color:var(--muted);padding:0 4px}
+#model-btn{
+  flex:0 0 auto;font-size:12px;color:var(--muted);background:transparent;
+  border:1px solid transparent;border-radius:6px;padding:2px 7px;cursor:pointer;
+  line-height:1.5;white-space:nowrap;transition:border-color .15s,color .15s;
+  margin-left:auto;
+}
+#model-btn:hover{border-color:var(--border);color:var(--text)}
+
+/* ── Model picker panel ───────────────────────────────────────────────────── */
+#model-picker{
+  position:fixed;inset:0;z-index:200;display:flex;align-items:flex-end;justify-content:center;
+  background:rgba(0,0,0,.35);backdrop-filter:blur(2px);
+}
+#model-picker-inner{
+  width:min(480px,96vw);max-height:70vh;overflow:hidden;
+  background:var(--surface);border-radius:16px 16px 0 0;border:1px solid var(--border);
+  display:flex;flex-direction:column;
+  box-shadow:0 -4px 24px rgba(0,0,0,.12);
+  animation:picker-up .18s ease;
+}
+@keyframes picker-up{from{transform:translateY(16px);opacity:0}to{transform:none;opacity:1}}
+#model-picker-header{
+  display:flex;align-items:center;justify-content:space-between;
+  padding:14px 18px 12px;border-bottom:1px solid var(--border);font-weight:600;font-size:15px;
+}
+#model-picker-close{background:transparent;border:none;cursor:pointer;color:var(--muted);font-size:18px;line-height:1;padding:2px 6px;border-radius:6px}
+#model-picker-close:hover{color:var(--text)}
+#model-picker-body{overflow-y:auto;padding:8px 0;}
+.mpick-group{padding:4px 0}
+.mpick-group-label{
+  font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;
+  color:var(--muted);padding:4px 18px 2px;
+}
+.mpick-row{
+  display:flex;align-items:flex-start;gap:10px;padding:8px 18px;cursor:pointer;
+  border-radius:0;transition:background .1s;
+}
+.mpick-row:hover{background:var(--sidebar-hover)}
+.mpick-row.selected{background:var(--accent-dim)}
+.mpick-dot{
+  width:8px;height:8px;border-radius:50%;border:1.5px solid var(--muted);flex:0 0 auto;margin-top:5px;
+}
+.mpick-row.selected .mpick-dot{background:var(--accent);border-color:var(--accent)}
+.mpick-row-text{flex:1;min-width:0}
+.mpick-row-name{font-size:14px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mpick-row-where{font-size:12px;color:var(--muted);margin-top:1px}
+.mpick-unavail{opacity:.45;cursor:default}
+.mpick-unavail:hover{background:transparent}
+.mpick-hint{font-size:12px;color:var(--muted);padding:2px 18px 4px 36px}
+.mpick-sep{height:1px;background:var(--border);margin:4px 18px}
+#model-picker-footer{
+  padding:10px 18px 14px;border-top:1px solid var(--border);
+  display:flex;align-items:center;gap:8px;
+}
+#model-save-label{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);cursor:pointer;user-select:none}
+#model-save-check{cursor:pointer;accent-color:var(--accent)}
 
 /* ── Diff panel ───────────────────────────────────────────────────────────── */
 #diff-panel{
@@ -454,6 +510,7 @@ button:focus-visible{outline:2px solid var(--accent)}
       <div id="compose-inner">
         <div id="folder-row">
           <span id="folder-name" title="Current folder">—</span>
+          <button type="button" id="model-btn" title="Switch model" aria-label="Current model">—</button>
         </div>
         <div id="compose-box">
           <textarea id="input" placeholder="Message Keel…" rows="1" aria-label="Message input"></textarea>
@@ -464,6 +521,23 @@ button:focus-visible{outline:2px solid var(--accent)}
     </div>
 
   </main>
+</div>
+
+<!-- Model picker -->
+<div id="model-picker" role="dialog" aria-modal="true" aria-label="Switch model" style="display:none">
+  <div id="model-picker-inner">
+    <div id="model-picker-header">
+      <span>Switch model</span>
+      <button type="button" id="model-picker-close" aria-label="Close">✕</button>
+    </div>
+    <div id="model-picker-body"></div>
+    <div id="model-picker-footer">
+      <label id="model-save-label">
+        <input type="checkbox" id="model-save-check">
+        Use for new sessions in this folder
+      </label>
+    </div>
+  </div>
 </div>
 
 <!-- Diff panel -->
@@ -498,6 +572,7 @@ let historyOffset = 0;
 let currentDiff = null;
 let allDiffs = [];
 let searchQuery = "";
+let currentModel = null; // model string for the current session
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 const $ = (id) => document.getElementById(id);
@@ -667,6 +742,8 @@ async function openSession(id) {
   const sessionTitle = hist.title || "Session";
   $("toolbar-title").textContent = sessionTitle;
   document.title = sessionTitle + " — Keel";
+  pickerFolder = hist.folder || null;
+  setModelBtn(hist.model || null);
   await post(`/api/sessions/${id}/open`, {});
   connectSSE(id);
   $("send-btn").disabled = false;
@@ -690,6 +767,11 @@ async function newSession(folder) {
   const data = await post("/api/sessions", { folder: f });
   if (data.error) { appendNote("Error: " + esc(data.error), true); return; }
   currentId = data.id;
+  pickerFolder = f;
+  // Show model from folder profile for the new session.
+  getWithToken("/api/models?folder=" + encodeURIComponent(f)).then((r) => r.json()).then((d) => {
+    if (d.current?.model) setModelBtn(d.current.model);
+  }).catch(() => {});
   renderHistory([]);
   connectSSE(data.id);
   $("send-btn").disabled = false;
@@ -1227,6 +1309,10 @@ function handleEvent(ev) {
       appendNote("Error: " + ev.message, true);
       scrollToBottom();
       break;
+
+    case "model_changed":
+      setModelBtn(ev.model);
+      break;
   }
 }
 
@@ -1479,6 +1565,7 @@ document.addEventListener("keydown", (e) => {
   if (mod && e.key === "z" && !e.shiftKey) { e.preventDefault(); undoChange(); }
   if (mod && e.key === "z" && e.shiftKey) { e.preventDefault(); redoChange(); }
   if (mod && e.key === "y") { e.preventDefault(); redoChange(); }
+  if (e.key === "Escape" && $("model-picker").style.display !== "none") { closeModelPicker(); return; }
   if (e.key === "Escape" && busy) post(`/api/sessions/${currentId}/interrupt`, {});
 });
 
@@ -1491,6 +1578,160 @@ $("folder-name").addEventListener("click", () => {
   const name = next.split("/").filter(Boolean).pop() || next;
   $("folder-name").textContent = name;
   $("folder-name").title = next;
+});
+
+// ── Model picker ───────────────────────────────────────────────────────────
+let pickerConnections = null;
+let pickerFolder = null;
+let pickerSelectedModel = null;
+let pickerSelectedConnection = null;
+let pickerSelectedBaseUrl = null;
+
+function modelShortName(model) {
+  if (!model) return "—";
+  // "claude-sonnet-4-6" → "Sonnet 4.6", "claude-opus-5-6" → "Opus 5.6"
+  const m = model.match(/^claude-(\w+)-(\d+)-(\d+)$/);
+  if (m) return m[1].charAt(0).toUpperCase() + m[1].slice(1) + " " + m[2] + "." + m[3];
+  // "devstral:24b" → "devstral:24b" (keep as-is)
+  return model.length > 24 ? model.slice(0, 22) + "…" : model;
+}
+
+function setModelBtn(model) {
+  currentModel = model;
+  const btn = $("model-btn");
+  if (btn) btn.textContent = modelShortName(model);
+}
+
+async function openModelPicker() {
+  const folder = pickerFolder || defaultFolder;
+  const picker = $("model-picker");
+  picker.style.display = "flex";
+  const body = $("model-picker-body");
+  body.innerHTML = '<div style="padding:16px 18px;color:var(--muted);font-size:13px">Loading…</div>';
+
+  try {
+    const r = await getWithToken("/api/models" + (folder ? "?folder=" + encodeURIComponent(folder) : ""));
+    const data = await r.json();
+    pickerConnections = data.connections;
+    // Start with current session's model selected.
+    const cur = data.current;
+    if (cur) {
+      pickerSelectedModel = currentModel || cur.model;
+      pickerSelectedConnection = cur.connection;
+      pickerSelectedBaseUrl = cur.baseUrl;
+    } else if (currentModel) {
+      pickerSelectedModel = currentModel;
+    }
+    renderPickerBody(data.connections, data.current);
+  } catch {
+    body.innerHTML = '<div style="padding:16px 18px;color:var(--muted);font-size:13px">Could not load connections.</div>';
+  }
+}
+
+function renderPickerBody(connections, current) {
+  const body = $("model-picker-body");
+  body.innerHTML = "";
+
+  for (const conn of connections) {
+    const group = document.createElement("div");
+    group.className = "mpick-group";
+
+    const lbl = document.createElement("div");
+    lbl.className = "mpick-group-label";
+    lbl.textContent = conn.name;
+    group.appendChild(lbl);
+
+    if (!conn.available) {
+      if (conn.hint) {
+        const hint = document.createElement("div");
+        hint.className = "mpick-hint";
+        hint.textContent = conn.hint;
+        group.appendChild(hint);
+      }
+      body.appendChild(group);
+      continue;
+    }
+
+    // "where" row for the connection
+    const whereEl = document.createElement("div");
+    whereEl.style.cssText = "font-size:11px;color:var(--muted);padding:0 18px 4px;";
+    whereEl.textContent = conn.where;
+    group.appendChild(whereEl);
+
+    if (conn.models.length === 0 && conn.id === "openrouter") {
+      // OpenRouter: free-form model entry
+      const row = document.createElement("div");
+      row.style.cssText = "padding:6px 18px;";
+      row.innerHTML = '<input type="text" placeholder="Enter model name, e.g. openai/gpt-4o" style="width:100%;padding:6px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--text);font:inherit;font-size:13px;" id="openrouter-model-input">';
+      group.appendChild(row);
+      const inp = row.querySelector("#openrouter-model-input");
+      if (pickerSelectedConnection === conn.id) inp.value = pickerSelectedModel || "";
+      inp.addEventListener("input", () => {
+        pickerSelectedModel = inp.value.trim() || null;
+        pickerSelectedConnection = "openai"; // OpenRouter uses openai wire
+        pickerSelectedBaseUrl = "https://openrouter.ai/api/v1";
+      });
+      body.appendChild(group);
+      continue;
+    }
+
+    for (const model of conn.models) {
+      const isSelected = pickerSelectedModel === model.id &&
+        (pickerSelectedConnection === conn.id || (conn.id === "openrouter" && pickerSelectedBaseUrl?.includes("openrouter")));
+      const row = document.createElement("div");
+      row.className = "mpick-row" + (isSelected ? " selected" : "");
+      row.innerHTML = '<div class="mpick-dot"></div><div class="mpick-row-text"><div class="mpick-row-name"></div></div>';
+      row.querySelector(".mpick-row-name").textContent = model.name;
+      row.addEventListener("click", () => {
+        pickerSelectedModel = model.id;
+        pickerSelectedConnection = conn.id;
+        pickerSelectedBaseUrl = conn.baseUrl ?? null;
+        // For ollama (openai connection with ollama baseUrl), set baseUrl
+        if (conn.id === "openai" && conn.name.toLowerCase().includes("ollama")) {
+          pickerSelectedBaseUrl = "http://127.0.0.1:11434/v1";
+        }
+        applyModelSelection();
+      });
+      group.appendChild(row);
+    }
+
+    const sep = document.createElement("div");
+    sep.className = "mpick-sep";
+    body.appendChild(group);
+    body.appendChild(sep);
+  }
+  // Remove trailing separator
+  const last = body.lastChild;
+  if (last && last.className === "mpick-sep") body.removeChild(last);
+}
+
+async function applyModelSelection() {
+  if (!pickerSelectedModel || !currentId) {
+    closeModelPicker();
+    return;
+  }
+  const saveToFolder = $("model-save-check").checked;
+  try {
+    await post(`/api/sessions/${currentId}/model`, {
+      model: pickerSelectedModel,
+      connection: pickerSelectedConnection,
+      baseUrl: pickerSelectedBaseUrl,
+      saveToFolder,
+    });
+    setModelBtn(pickerSelectedModel);
+  } catch {}
+  closeModelPicker();
+}
+
+function closeModelPicker() {
+  const picker = $("model-picker");
+  picker.style.display = "none";
+}
+
+$("model-btn").addEventListener("click", openModelPicker);
+$("model-picker-close").addEventListener("click", closeModelPicker);
+$("model-picker").addEventListener("click", (e) => {
+  if (e.target === $("model-picker")) closeModelPicker();
 });
 
 // ── Init ───────────────────────────────────────────────────────────────────

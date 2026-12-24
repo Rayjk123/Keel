@@ -15,6 +15,7 @@ import type net from "node:net";
 import { fileURLToPath } from "node:url";
 import { loadConfig, loadSettings } from "./config.ts";
 import { KEEL_ENV, type Question } from "./guard.ts";
+import { detectConnections, readFolderModel, saveFolderModel } from "./models.ts";
 import { Store } from "./store.ts";
 
 // A live session: one child process per open session.
@@ -37,7 +38,12 @@ export type ServerSession = {
     undo?: { resolve: (r: { ok: boolean; files?: string[]; error?: string }) => void };
     redo?: { resolve: (r: { ok: boolean; files?: string[]; error?: string }) => void };
     diff?: { resolve: (diff: string) => void };
+    setModel?: { resolve: (r: { ok: boolean; model?: string; error?: string }) => void };
   };
+  // Current model (updated when worker confirms set_model).
+  model?: string;
+  // Last known mtime of the session file (checked on SSE reconnect to detect external edits).
+  knownMtime?: number;
 };
 
 function sse(res: ServerResponse, event: object) {
@@ -100,7 +106,9 @@ function validateFolder(folder: string): string {
 
 export async function startServer(
   cwd: string,
+  opts: { testMode?: boolean } = {},
 ): Promise<{ port: number; url: string; close: () => Promise<void> }> {
+  const testMode = opts.testMode ?? false;
   const store = new Store(cwd);
   const settings = loadSettings(store);
   const env = { ...process.env };
@@ -230,6 +238,7 @@ export async function startServer(
             clearTimeout(timer);
             const id = msg.id as string;
             sess.id = id;
+            sess.knownMtime = Store.mtimeById(id);
             active.set(id, sess);
             resolve();
             return;
@@ -266,6 +275,7 @@ export async function startServer(
           }
 
           if (msg.type === "session_updated") {
+            sess.knownMtime = Store.mtimeById(sess.id);
             broadcast(clients, { type: "session_updated" });
             return;
           }
@@ -296,6 +306,18 @@ export async function startServer(
             delete sess.pending.diff;
             return;
           }
+
+          if (msg.type === "model_set") {
+            if (msg.ok) {
+              sess.model = msg.model as string;
+              broadcast(clients, { type: "model_changed", model: msg.model });
+            }
+            sess.pending.setModel?.resolve(
+              msg as unknown as { ok: boolean; model?: string; error?: string },
+            );
+            delete sess.pending.setModel;
+            return;
+          }
         });
 
         child.on("error", (e) => {
@@ -313,14 +335,18 @@ export async function startServer(
             reject(new Error("session worker exited with code " + (code ?? signal)));
             return;
           }
-          if (code !== 0 && code !== null) {
-            // Worker crashed while session was open — notify any connected clients so
-            // they can show an error and let the user reopen.
+          // Broadcast an error for unexpected exits: nonzero exit code, or a signal
+          // other than SIGTERM (which is the clean-shutdown path from close()).
+          const unexpected =
+            (code !== null && code !== 0) || (signal !== null && signal !== "SIGTERM");
+          if (unexpected) {
             sess.busy = false;
             broadcast(sess.clients, {
               type: "error",
               message:
-                "Session stopped unexpectedly (exit " + code + "). Reopen the session to continue.",
+                "Session stopped unexpectedly" +
+                (code !== null ? " (exit " + code + ")" : signal ? " (" + signal + ")" : "") +
+                ". Reopen the session to continue.",
             });
           }
         });
@@ -422,9 +448,12 @@ export async function startServer(
         const folder = Store.findFolder(id);
         const sessStore = folder ? new Store(validateFolder(folder)) : store;
         const saved = sessStore.load(id);
+        const liveModel = active.get(id)?.model;
+        const folderModel = readFolderModel(sessStore)?.model;
         return json(res, {
           title: saved.title,
           folder: saved.folder,
+          model: liveModel ?? folderModel,
           messages: saved.messages.map((m) => ({
             role: m.role,
             parts: m.parts.filter((p) => p.type !== "reasoning"),
@@ -490,9 +519,17 @@ export async function startServer(
       for (const [permId, { question }] of sess.pendingPermissions) {
         sse(res, { type: "permission", id: permId, question });
       }
-      // Ask the worker to check for external disk edits (e.g. the terminal wrote
-      // to this session). The worker broadcasts session_updated if the file changed.
-      if (!sess.busy) sess.child.send({ type: "check_reload" });
+      // Check for external disk edits (e.g. the terminal wrote to this session).
+      // Compare mtime inline — avoids an IPC round-trip that can be slow under load.
+      // Still send check_reload so the worker reloads its in-memory chat state.
+      if (!sess.busy) {
+        const currentMtime = Store.mtimeById(sess.id);
+        if (currentMtime !== undefined && currentMtime !== sess.knownMtime) {
+          sess.knownMtime = currentMtime;
+          broadcast(sess.clients, { type: "session_updated" });
+        }
+        sess.child.send({ type: "check_reload" });
+      }
       req.on("close", () => sess!.clients.delete(res));
       return;
     }
@@ -651,6 +688,106 @@ export async function startServer(
         sess.child.send({ type: "diff", all: body.all });
       });
       return json(res, { diff });
+    }
+
+    // GET /api/models?folder=... — available connections + models for the picker.
+    if (method === "GET" && parts[0] === "api" && parts[1] === "models" && parts.length === 2) {
+      if (!tokenOk(req)) return forbidden(res);
+      const folderParam = new URL(req.url ?? "", "http://x").searchParams.get("folder");
+      const folderPath = folderParam ? validateFolder(folderParam) : store.root;
+      const folderStore = new Store(folderPath);
+      const [connections, current] = await Promise.all([
+        detectConnections(process.env),
+        Promise.resolve(readFolderModel(folderStore)),
+      ]);
+      return json(res, { connections, current });
+    }
+
+    // POST /api/sessions/:id/model — switch model for a live session.
+    if (
+      method === "POST" &&
+      parts[0] === "api" &&
+      parts[1] === "sessions" &&
+      parts[3] === "model" &&
+      parts.length === 4
+    ) {
+      if (!tokenOk(req)) return forbidden(res);
+      const id = parts[2];
+      const body = JSON.parse(await readBody(req)) as {
+        model: string;
+        connection: string;
+        baseUrl?: string;
+        saveToFolder?: boolean;
+      };
+      if (!body.model) return json(res, { error: "model is required" }, 400);
+      // Save to folder profile if requested.
+      if (body.saveToFolder) {
+        const sess = getSession(id);
+        const folderPath = sess?.folder ?? store.root;
+        try {
+          const folderStore = new Store(folderPath);
+          saveFolderModel(folderStore, {
+            model: body.model,
+            connection: (body.connection as import("../connections.ts").ConnectionName) ?? "openai",
+            baseUrl: body.baseUrl,
+          });
+        } catch (e) {
+          return json(res, { error: "failed to save profile: " + (e as Error).message }, 500);
+        }
+      }
+      // If session is active, tell the worker to switch model.
+      const sess = getSession(id);
+      if (!sess) return json(res, { ok: true }); // no live session, folder profile was updated
+      if (sess.busy) return json(res, { error: "session is busy — wait for it to finish" }, 409);
+      const result = await new Promise<{ ok: boolean; model?: string; error?: string }>(
+        (resolve) => {
+          sess.pending.setModel = { resolve };
+          sess.child.send({
+            type: "set_model",
+            model: body.model,
+            connection: body.connection,
+            baseUrl: body.baseUrl,
+          });
+        },
+      );
+      if (!result.ok) return json(res, { error: result.error }, 500);
+      return json(res, { ok: true, model: result.model });
+    }
+
+    // POST /api/sessions/:id/kill-worker — test-only: kill the worker with SIGKILL to simulate a crash.
+    if (
+      testMode &&
+      method === "POST" &&
+      parts[0] === "api" &&
+      parts[1] === "sessions" &&
+      parts[3] === "kill-worker" &&
+      parts.length === 4
+    ) {
+      if (!tokenOk(req)) return forbidden(res);
+      const id = parts[2];
+      const sess = getSession(id);
+      if (!sess) return json(res, { error: "session not found" }, 404);
+      sess.child.kill("SIGKILL");
+      return json(res, { ok: true });
+    }
+
+    // DELETE /api/sessions — test-only: kill all active workers and clear the session map.
+    // Used in afterEach to prevent worker accumulation from slowing down later tests.
+    if (
+      testMode &&
+      method === "DELETE" &&
+      parts[0] === "api" &&
+      parts[1] === "sessions" &&
+      parts.length === 2
+    ) {
+      if (!tokenOk(req)) return forbidden(res);
+      for (const sess of active.values()) {
+        try {
+          sess.child.kill();
+        } catch {}
+      }
+      active.clear();
+      return json(res, { ok: true });
     }
 
     notFound(res);

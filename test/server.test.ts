@@ -1,5 +1,5 @@
 // Web UI server: security, session management, message send, permissions, undo/redo.
-import { after, before, test } from "node:test";
+import { after, afterEach, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import http from "node:http";
@@ -22,7 +22,13 @@ type Reply =
   | (() => void);
 const script: Reply[] = [];
 const model = http.createServer(async (req, res) => {
-  for await (const _chunk of req) void 0;
+  // Drain the request body. If the connection resets (e.g. the caller was killed
+  // mid-request), handle the error so the server stays healthy for subsequent tests.
+  try {
+    for await (const _chunk of req) void 0;
+  } catch {
+    return; // connection was reset; nothing to respond to
+  }
   const next = script.shift() ?? { content: "done" };
   if (typeof next === "function") return next();
   res.writeHead(200, { "Content-Type": "application/json" });
@@ -81,7 +87,7 @@ before(async () => {
     }),
   );
 
-  srv = await startServer(tmp);
+  srv = await startServer(tmp, { testMode: true });
   baseUrl = srv.url;
   host = `127.0.0.1:${srv.port}`;
   // Extract the token from the page (the page already uses correct Host).
@@ -89,6 +95,17 @@ before(async () => {
   const m = html.match(/const TOKEN = "([0-9a-f]+)"/);
   assert.ok(m, "token not found in HTML");
   token = m[1];
+});
+
+// Kill all session workers after each test to prevent worker accumulation from
+// slowing down later tests (each test may leave behind an idle worker process).
+afterEach(async () => {
+  if (srv && token) {
+    await fetch(`${baseUrl}/api/sessions`, {
+      method: "DELETE",
+      headers: { host, "X-Keel-Token": token },
+    }).catch(() => {});
+  }
 });
 
 after(async () => {
@@ -795,6 +812,69 @@ test("SSE reconnect to idle session reloads externally modified file and broadca
       m.parts.some((p) => p.text === "injected by terminal"),
     ),
     "reloaded history should include the externally injected message",
+  );
+});
+
+// ── Child crash handling ──────────────────────────────────────────────────────
+
+test("crashed worker broadcasts an error event and session can be reopened", async () => {
+  // Open a session.
+  const { id } = await post("/api/sessions", {}).then((r) => r.json());
+  await new Promise((r) => setTimeout(r, 60));
+  await post(`/api/sessions/${id}/open`, {});
+
+  // Connect an SSE client that listens for connected, then error (same connection).
+  // Fire kill-worker from inside the predicate callback after seeing `connected`,
+  // so the kill happens ONLY after the SSE stream is confirmed open and can receive
+  // the error broadcast — avoiding the race where kill fires before the stream is ready.
+  let killed = false;
+  const events = await collectSSE(
+    id,
+    (evts) => {
+      const hasConnected = evts.some((e) => (e as { type: string }).type === "connected");
+      if (hasConnected && !killed) {
+        killed = true;
+        // Fire-and-forget: the kill is sent, error will arrive on this same stream.
+        post(`/api/sessions/${id}/kill-worker`, {});
+      }
+      const hasError = evts.some((e) => (e as { type: string }).type === "error");
+      return hasConnected && hasError;
+    },
+    10000,
+  );
+
+  assert.ok(
+    events.some((e) => (e as { type: string }).type === "connected"),
+    "SSE client should have received the connected event before crash",
+  );
+  assert.ok(
+    events.some((e) => (e as { type: string }).type === "error"),
+    "SSE client should receive an error event when worker crashes",
+  );
+  const errEvt = events.find((e) => (e as { type: string }).type === "error") as {
+    type: string;
+    message: string;
+  };
+  assert.ok(
+    errEvt?.message?.includes("stopped unexpectedly"),
+    "error message should mention 'stopped unexpectedly'",
+  );
+
+  // The session should be removed from active, but can be reopened for further work.
+  const reopenR = (await post(`/api/sessions/${id}/open`, {})) as { error?: string };
+  assert.ok(!reopenR.error, "reopen after crash should succeed");
+
+  // Send a message on the reopened session — verify it still works.
+  script.push({ content: "back online" });
+  await post(`/api/sessions/${id}/send`, { text: "are you still there?" });
+  const afterEvents = await collectSSE(
+    id,
+    (evts) => evts.some((e) => (e as { type: string }).type === "turn_end"),
+    15000,
+  );
+  assert.ok(
+    afterEvents.some((e) => (e as { type: string }).type === "turn_end"),
+    "should get turn_end after sending to reopened session",
   );
 });
 

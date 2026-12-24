@@ -50,7 +50,8 @@ type InMsg =
   | { type: "undo" }
   | { type: "redo" }
   | { type: "diff"; all?: boolean }
-  | { type: "check_reload" };
+  | { type: "check_reload" }
+  | { type: "set_model"; model: string; connection?: string; baseUrl?: string };
 
 function emit(msg: object) {
   process.send?.(msg);
@@ -271,6 +272,34 @@ async function init(msg: InitMsg) {
       }
       const diff = await snapshots.diff(change.before, last.after).catch(() => "");
       emit({ type: "diff_result", diff: readable(diff) });
+      return;
+    }
+
+    if (msg.type === "set_model") {
+      if (chat.busy) {
+        emit({ type: "model_set", ok: false, error: "session is busy" });
+        return;
+      }
+      try {
+        // Update env vars — model.ts reads MODEL, BASE_URL, and connection reads process.env.
+        process.env.MODEL = msg.model;
+        if (msg.baseUrl) process.env.BASE_URL = msg.baseUrl;
+        else delete process.env.BASE_URL;
+        // Update the connection in chat config (determines which wire is used).
+        chat.config = {
+          ...chat.config,
+          model: msg.model,
+          options: {
+            ...chat.config.options,
+            connection:
+              (msg.connection as import("../connections.ts").ConnectionName | undefined) ??
+              chat.config.options.connection,
+          },
+        };
+        emit({ type: "model_set", ok: true, model: msg.model });
+      } catch (e) {
+        emit({ type: "model_set", ok: false, error: (e as Error).message });
+      }
       return;
     }
   });
