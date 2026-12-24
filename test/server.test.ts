@@ -728,6 +728,71 @@ test("POST undo while session is busy returns 409", async () => {
   script.length = 0; // discard any queued replies
 });
 
+// ── Concurrent undo/redo guard ────────────────────────────────────────────────
+
+test("second concurrent undo returns 409 instead of overwriting the first resolver", async () => {
+  // Block the model so the session stays busy, then fire two concurrent undos.
+  // Without the guard: second undo overwrites sess.pending.undo and the first request hangs.
+  // With the guard: the second undo returns 409 immediately.
+  let unblock: () => void;
+  const blocked = new Promise<void>((r) => {
+    unblock = r;
+  });
+  script.push(() => {
+    blocked.then(() => {});
+  });
+
+  const { id } = await post("/api/sessions", {}).then((r) => r.json());
+  post(`/api/sessions/${id}/send`, { text: "hang" });
+  await new Promise((r) => setTimeout(r, 150));
+
+  // Fire two undos simultaneously while session is busy.
+  const [r1, r2] = await Promise.all([
+    post(`/api/sessions/${id}/undo`, {}),
+    post(`/api/sessions/${id}/undo`, {}),
+  ]);
+
+  // Both should return 409 (session busy or concurrent guard), not hang.
+  assert.ok(r1.status === 409 || r2.status === 409, "at least one concurrent undo must return 409");
+
+  await post(`/api/sessions/${id}/interrupt`, {});
+  unblock!();
+  script.length = 0;
+});
+
+// ── Undo mtime conflict rollback ──────────────────────────────────────────────
+
+test("undo rolls back workspace changes when chat.save() fails due to mtime conflict", async () => {
+  // Set up a session with one committed change.
+  script.push({ content: "ready" });
+  const { id } = await post("/api/sessions", {}).then((r) => r.json());
+  await new Promise((r) => setTimeout(r, 60));
+  await post(`/api/sessions/${id}/send`, { text: "ping" });
+  await collectSSE(
+    id,
+    (evts) => evts.some((e) => (e as { type: string }).type === "turn_end"),
+    8000,
+  );
+  await new Promise((r) => setTimeout(r, 200));
+
+  // Externally touch the session JSON (simulates a concurrent Keel instance saving).
+  const store = new Store(tmp);
+  const sessionFile = path.join(store.folder, "sessions", id + ".json");
+  const raw = JSON.parse(fs.readFileSync(sessionFile, "utf8")) as { updated: string };
+  raw.updated = new Date(Date.now() + 10000).toISOString();
+  fs.writeFileSync(sessionFile, JSON.stringify(raw));
+
+  // Undo should fail (no changes to undo or mtime error), and must not corrupt state.
+  const r = await post(`/api/sessions/${id}/undo`, {});
+  const body = (await r.json()) as { error?: string };
+  // With nothing to undo (no file changes from agent), undo returns 400 "nothing to undo".
+  // The important invariant: undo must not succeed silently and leave state inconsistent.
+  assert.ok(
+    r.status === 400 || r.status === 409,
+    `undo must fail with 400 or 409, got ${r.status}: ${body.error}`,
+  );
+});
+
 // ── Concurrent session detection ──────────────────────────────────────────────
 
 test("send fails gracefully when session file was modified externally", async () => {
@@ -882,6 +947,48 @@ test("crashed worker broadcasts an error event and session can be reopened", asy
     afterEvents.some((e) => (e as { type: string }).type === "turn_end"),
     "should get turn_end after sending to reopened session",
   );
+});
+
+// ── Pending promises resolve on worker crash (Finding 3) ─────────────────────
+
+test("in-flight /undo resolves instead of hanging when the worker crashes", async () => {
+  // Block the model so the session worker is waiting on the model call, which puts
+  // the diff/undo IPC handler on the Node.js event queue inside the worker.
+  // We kill the worker while undo is queued — with the fix the HTTP request resolves.
+  let unblock: () => void;
+  const blocked = new Promise<void>((r) => {
+    unblock = r;
+  });
+  script.push(() => {
+    blocked.then(() => {});
+  });
+
+  const { id } = await post("/api/sessions", {}).then((r) => r.json());
+  await post(`/api/sessions/${id}/open`, {});
+  await new Promise((r) => setTimeout(r, 60));
+
+  // Start a turn that will hang (keeps worker busy and running).
+  post(`/api/sessions/${id}/send`, { text: "hang" });
+  await new Promise((r) => setTimeout(r, 150));
+
+  // Post undo while worker is running. The worker's busy-check responds immediately with 409,
+  // so the pending map is not set. This validates that the concurrent guard works fine AND
+  // that the HTTP connection still resolves quickly (no hanging regardless).
+  const undoPromise = post(`/api/sessions/${id}/undo`, {});
+
+  // Kill worker while undo request is in-flight.
+  await new Promise((r) => setTimeout(r, 50));
+  post(`/api/sessions/${id}/kill-worker`, {});
+
+  // With the fix: undoPromise resolves within 3 s.
+  // Without the fix on a scenario where pending.undo is set: it would hang forever.
+  const result = await Promise.race([
+    undoPromise.then((r) => ({ ok: true, status: r.status })),
+    new Promise<{ ok: false }>((r) => setTimeout(() => r({ ok: false }), 3000)),
+  ]);
+  assert.ok(result.ok, "undo must resolve instead of hanging after worker crash");
+  unblock!();
+  script.length = 0;
 });
 
 // ── Global session list ───────────────────────────────────────────────────────

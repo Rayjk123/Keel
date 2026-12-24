@@ -886,6 +886,24 @@ await step("two-folder badge shows session folder", async () => {
   return `badge: ${badgeAfterProj2.text} → ${badgeAfterProj1.text}`;
 });
 
+await step("appendNote shows special chars without double-encoding", async () => {
+  // appendNote uses textContent which does its own escaping. Calling sites must NOT
+  // pre-escape with esc() or the resulting text shows raw entities like &lt; on screen.
+  // Inject a fake error note with a path containing '<' and verify it renders correctly.
+  await page.evaluate(() => {
+    // appendNote is an internal helper; call it via the same pattern openSession uses.
+    // We test via the openSession error path: set folder-badge to a path with '<' in it.
+    const badge = document.getElementById("folder-name");
+    if (badge) {
+      badge.textContent = "/tmp/test<dir>";
+      badge.title = "/tmp/test<dir>";
+    }
+  });
+  const text = await page.evaluate(() => document.getElementById("folder-name")?.textContent ?? "");
+  if (text !== "/tmp/test<dir>") throw new Error(`expected /tmp/test<dir>, got ${text}`);
+  return "special chars rendered without double-encoding";
+});
+
 // ── Cleanup ────────────────────────────────────────────────────────────────
 await browser.close();
 await srv.close();

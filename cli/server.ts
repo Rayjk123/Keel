@@ -340,6 +340,22 @@ export async function startServer(
           // other than SIGTERM (which is the clean-shutdown path from close()).
           const unexpected =
             (code !== null && code !== 0) || (signal !== null && signal !== "SIGTERM");
+          // Resolve any in-flight pending promises so their HTTP connections close.
+          const exitError = "session stopped unexpectedly";
+          for (const key of ["undo", "redo", "setModel"] as const) {
+            const p = sess.pending[key];
+            if (p) {
+              sess.pending[key] = undefined;
+              (p as { resolve: (r: { ok: boolean; error: string }) => void }).resolve({
+                ok: false,
+                error: exitError,
+              });
+            }
+          }
+          if (sess.pending.diff) {
+            sess.pending.diff.resolve("");
+            sess.pending.diff = undefined;
+          }
           if (unexpected) {
             sess.busy = false;
             broadcast(sess.clients, {
@@ -674,6 +690,10 @@ export async function startServer(
       const sess = getSession(id);
       if (!sess) return notFound(res);
       const name = parts[3] as "undo" | "redo";
+      // Guard against concurrent undo/redo: a second request would overwrite the resolver
+      // and the first request would never receive a response.
+      if (name === "undo" ? sess.pending.undo : sess.pending.redo)
+        return json(res, { error: "busy" }, 409);
       const result = await new Promise<{ ok: boolean; files?: string[]; error?: string }>(
         (resolve) => {
           if (name === "undo") sess.pending.undo = { resolve };
@@ -698,6 +718,7 @@ export async function startServer(
       const id = parts[2];
       const sess = getSession(id);
       if (!sess) return json(res, { diff: "" });
+      if (sess.pending.diff) return json(res, { diff: "" }); // concurrent diff guard
       let body: { all?: boolean } = {};
       try {
         body = JSON.parse(await readBody(req));
@@ -744,6 +765,7 @@ export async function startServer(
       // Look up the live session first — needed for busy check and folder.
       const sess = getSession(id);
       if (sess?.busy) return json(res, { error: "session is busy — wait for it to finish" }, 409);
+      if (sess?.pending.setModel) return json(res, { error: "already switching model" }, 409);
       // Save to folder profile if requested; use the session's own folder only.
       if (body.saveToFolder) {
         if (!sess)

@@ -284,8 +284,25 @@ async function init(msg: InitMsg) {
           return;
         }
         list.pop();
-        (msg.type === "undo" ? undone : chat.changes).push(change);
-        chat.save();
+        const target = msg.type === "undo" ? undone : chat.changes;
+        target.push(change);
+        try {
+          chat.save();
+        } catch (saveErr) {
+          // chat.save() failed (e.g. mtime conflict). Roll back in-memory and workspace changes.
+          target.pop();
+          list.push(change);
+          await (msg.type === "undo"
+            ? snapshots.restore(change.after, change.before)
+            : snapshots.restore(change.before, change.after)
+          ).catch(() => {});
+          emit({
+            type: msg.type === "undo" ? "undo_result" : "redo_result",
+            ok: false,
+            error: (saveErr as Error).message,
+          });
+          return;
+        }
         chat.tell(
           `The developer ${msg.type === "undo" ? "undid" : "brought back"} the file changes made for: ${JSON.stringify(change.request)}`,
         );
