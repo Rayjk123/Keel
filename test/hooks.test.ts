@@ -668,7 +668,7 @@ test("formatter after-hook: model can edit same file again without re-reading it
 test("replay: pre-aborted signal blocks without running the hook process", async () => {
   // In replay mode reliability.ts skips before() entirely. Here we test that a pre-aborted
   // signal blocks the call immediately (doesn't hang, doesn't spawn a process).
-  let ran = false;
+  const ran = false;
   const defs: HookDef[] = [
     {
       event: "before_tool",
@@ -858,17 +858,10 @@ test("HookRunner.before: {file} hook is skipped for bash (no file arg)", async (
     {
       event: "before_tool",
       tools: ["bash"],
-      command: ["node", "-e", "process.exit(1)"],
-    },
-  ];
-  const defs2: HookDef[] = [
-    {
-      event: "before_tool",
-      tools: ["bash"],
       command: ["cat", "{file}"], // has {file} but bash has no path arg
     },
   ];
-  const runner = new HookRunner(defs2, []);
+  const runner = new HookRunner(defs, []);
   const call = { id: "c1", name: "bash", args: { command: "ls" }, type: "tool_call" as const };
   // hook with {file} should be skipped (not throw or block)
   const result = await runner.before(call);
