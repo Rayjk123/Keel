@@ -30,6 +30,7 @@ import os from "node:os";
 import { Chat } from "./chat.ts";
 import { loadConfig, loadSettings } from "./config.ts";
 import { Guard, KEEL_ENV, readable, type Answer, type Question } from "./guard.ts";
+import { HookRunner } from "./hooks.ts";
 import { Snapshots } from "./snapshots.ts";
 import { Toolbox } from "./toolbox.ts";
 import { Store } from "./store.ts";
@@ -103,7 +104,19 @@ async function init(msg: InitMsg) {
     process.env,
   );
 
-  const sessionOptions = { ...config.options, guard, extra: toolbox };
+  const globalHooks = settings.hooks ?? [];
+  const projectHooks = config.options.hookDefs ?? [];
+  const toolHooks =
+    globalHooks.length || projectHooks.length
+      ? new HookRunner(globalHooks, projectHooks, {
+          root: store.root,
+          approvalPath: projectHooks.length ? store.file("approved-hooks") : undefined,
+          scratch,
+          sandboxed: guard.sandboxed,
+        })
+      : undefined;
+
+  const sessionOptions = { ...config.options, guard, extra: toolbox, toolHooks };
   const sessionConfig = { ...config, options: sessionOptions };
 
   const snapshots = Snapshots.open(store.root, store.file("snapshots"));
