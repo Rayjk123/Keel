@@ -15,6 +15,8 @@ export const FEATURES = {
   checkpoints: "save and resume explicit task checkpoints at step boundaries",
   cancellation: "interrupt active requests, waits and subprocesses on cancellation",
   adaptive_retry: "back off on transient errors and respect provider Retry-After",
+  turn_meter: "append a one-line status footer (turn, context tokens, cost, elapsed time) to each tool-result message",
+  editable_transcript: "write the conversation to /work/transcript.json after each turn so the model can edit it",
 } as const;
 
 export type Feature = keyof typeof FEATURES;
@@ -27,6 +29,9 @@ export const ALL: Features = every(true);
 
 export function parseFeatures(spec = ""): Features {
   const features = every(true);
+  // Opt-in only: these change the message format and must not activate by default.
+  features.turn_meter = false;
+  features.editable_transcript = false;
   for (const token of spec.split(/[\s,]+/).filter(Boolean)) {
     if (token === "all" || token === "none") {
       for (const k of codingNames) delete features[k];

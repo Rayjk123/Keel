@@ -90,6 +90,7 @@ export type Profile = Pick<
   hookDefs?: string | HookDef[]; // path to a project hooks file, or an inline array
   loopRepeats?: number;
   staleSteps?: number;
+  commandTimeoutCap?: number; // maximum bash command timeout in seconds (120 = no model override; omit = model may set up to 600s)
 };
 // A before-tool hook can block a call; an after-tool hook can report a problem to the model.
 export type HookDef = {
@@ -139,6 +140,7 @@ export type Options = Controls &
     hookDefs?: HookDef[]; // resolved hook definitions; set by configure() from Profile.hookDefs
     changed?: () => Promise<boolean>; // whether files differ from when the task began or the checks last passed
     signal?: AbortSignal;
+    commandTimeoutCap?: number; // maximum bash command timeout in seconds; overrides the model's choice
   };
 
 function keys(value: unknown, allowed: string[], label: string) {
@@ -174,6 +176,7 @@ export function profile(value: unknown): Profile {
       "hookDefs",
       "loopRepeats",
       "staleSteps",
+      "commandTimeoutCap",
     ],
     "profile",
   );
@@ -303,6 +306,7 @@ export function profile(value: unknown): Profile {
     "maxOutputTokens",
     "loopRepeats",
     "staleSteps",
+    "commandTimeoutCap",
   ] as const)
     if (key in p && (!Number.isSafeInteger(p[key]) || p[key]! < (key === "loopRepeats" ? 2 : 1)))
       throw Error("invalid " + key);
@@ -504,6 +508,7 @@ export function configure(
         p.hookDefs !== undefined ? loadHookDefs(p.hookDefs, file ? dirname(file) : ".") : undefined,
       loopRepeats: p.loopRepeats,
       staleSteps: p.staleSteps,
+      commandTimeoutCap: p.commandTimeoutCap,
     },
   };
 }

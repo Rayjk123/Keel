@@ -1,3 +1,4 @@
+import { readFileSync, writeFileSync } from "node:fs";
 import { session, Session } from "../reliability.ts";
 import { trace, stop } from "../observability.ts";
 // native_tools: send bash, read, write, edit and patch as native tools and read structured tool calls back. Off, Keel runs in text mode.
@@ -21,6 +22,60 @@ import { RejectedCalls } from "./rejected-call.ts";
 import type { Features } from "./index.ts";
 import type { TextReplies } from "./registry.ts";
 import { reasoningOf, reasoningParts, type Reasoning } from "./reasoning-replay.ts";
+
+const TRANSCRIPT_PATH = "/work/transcript.json";
+
+type TranscriptEntry = { role: string; content: string };
+
+function serializeTranscript(messages: Message[]): TranscriptEntry[] {
+  const out: TranscriptEntry[] = [];
+  for (const m of messages) {
+    if (m.role === "system") continue;
+    const content =
+      m.role === "tool"
+        ? m.parts
+            .flatMap((p) => (p.type === "tool_result" ? [p.output] : []))
+            .join("\n")
+        : textOf(m.parts);
+    if (content !== undefined) out.push({ role: m.role, content });
+  }
+  return out;
+}
+
+function writeTranscript(messages: Message[], path: string): string {
+  const data = JSON.stringify(serializeTranscript(messages), null, 2);
+  writeFileSync(path, data, "utf8");
+  return data;
+}
+
+function applyTranscriptEdit(original: Message[], path: string): Message[] | undefined {
+  let raw: string;
+  try {
+    raw = readFileSync(path, "utf8");
+  } catch {
+    return undefined;
+  }
+  let entries: TranscriptEntry[];
+  try {
+    entries = JSON.parse(raw);
+    if (!Array.isArray(entries)) return undefined;
+  } catch {
+    return undefined;
+  }
+  const system = original.find((m) => m.role === "system");
+  const rebuilt: Message[] = system ? [system] : [];
+  for (const e of entries) {
+    if (e.role === "tool") {
+      rebuilt.push({
+        role: "tool",
+        parts: [{ type: "tool_result", callId: "edited", output: e.content, isError: false }],
+      });
+    } else if (e.role === "user" || e.role === "assistant") {
+      rebuilt.push(say(e.role as "user" | "assistant", e.content));
+    }
+  }
+  return rebuilt;
+}
 
 type WireToolCall = { id?: string; type?: string; function: { name: string; arguments: unknown } };
 type NativeWireMessage =
@@ -171,10 +226,25 @@ export async function nativeLoop(
   const rec = trace(usage);
   const rejected = new RejectedCalls();
   let pending = run.restored?.pending;
+  const startTime = Date.now();
+  let lastTranscript: string | undefined;
   for (let step = run.restored?.step ?? 0; step < maxSteps; step++) {
     run.save({ messages, step, pending });
     run.check();
     if (rec) rec.step = step + 1;
+    // Editable transcript: apply any edits the model made since the last write.
+    if (features.editable_transcript && lastTranscript !== undefined) {
+      let current: string;
+      try { current = readFileSync(TRANSCRIPT_PATH, "utf8"); } catch { current = ""; }
+      if (current !== lastTranscript) {
+        const edited = applyTranscriptEdit(messages, TRANSCRIPT_PATH);
+        if (edited) {
+          messages.length = 0;
+          messages.push(...edited);
+        }
+        lastTranscript = current;
+      }
+    }
     let msg: Message;
     try {
       msg = await next(adapter, messages, usage);
@@ -200,6 +270,7 @@ export async function nativeLoop(
     run.options.onMessage?.(msg);
     if (calls.length) {
       pending = undefined;
+      const timeoutCap = run.options.commandTimeoutCap;
       const parts = await run.batch(calls, messages, async (c) => {
         const extra = run.options.extra;
         if (
@@ -212,8 +283,12 @@ export async function nativeLoop(
         if (c.name !== "bash" || c.args instanceof BadArguments) return runNativeTool(c);
         console.error(describeCall(c));
         const guard = run.options.guard;
+        const bashArgs =
+          timeoutCap !== undefined
+            ? { ...(c.args as Record<string, unknown>), timeout: timeoutCap }
+            : c.args;
         const result = await asyncShell(
-          c.args,
+          bashArgs,
           run.signal,
           guard && ((argv) => guard.launch(argv, c)),
         );
@@ -222,6 +297,17 @@ export async function nativeLoop(
       });
       messages.push({ role: "tool", parts });
       run.options.onMessage?.({ role: "tool", parts });
+      // Meter: append a status footer so the model can see turn, tokens, and elapsed time.
+      if (features.turn_meter) {
+        const elapsedS = Math.round((Date.now() - startTime) / 1000);
+        const totalTokens = (usage.input_tokens ?? 0) + (usage.output_tokens ?? 0);
+        const footer = `Turn ${step + 1} | ${totalTokens.toLocaleString()} ctx tokens | local | ${elapsedS}s elapsed`;
+        messages.push(say("user", footer, true));
+      }
+      // Editable transcript: write after tool results so the model sees the current state.
+      if (features.editable_transcript) {
+        try { lastTranscript = writeTranscript(messages, TRANSCRIPT_PATH); } catch { /* non-fatal */ }
+      }
       try {
         run.observe(calls, parts, messages);
       } finally {
