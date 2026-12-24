@@ -87,7 +87,7 @@ export function loadConfig(store: Store, file?: string, model?: string): Config 
   }
   if (!file && options.hookDefs) {
     const from = JSON.parse(fs.readFileSync(own, "utf8")).hookDefs;
-    if (typeof from === "string" && !approvedHooks(store, options.hookDefs)) {
+    if (typeof from === "string" && !approvedHooks(store, options.hookDefs, store.root)) {
       const name = path.relative(store.root, from);
       throw Error(
         `${name} changed since you agreed to it. Read it, then run: keel setup --hooks ${name}`,

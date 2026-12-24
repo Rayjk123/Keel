@@ -5,6 +5,7 @@ import path from "node:path";
 import { profile, readJson, type HookDef, type Profile } from "../config.ts";
 import { graphHash, parseGraph, type Graph } from "../features/verification-graph.ts";
 import { approveHooks, hookSummary, loadProjectHookDefs } from "./hooks.ts";
+import { canSandbox } from "./sandbox.ts";
 import { writePrivate, type Store } from "./store.ts";
 
 export const defaults = (): Profile => ({
@@ -135,7 +136,12 @@ export function setUp(store: Store, checks: Checks = {}): Profile {
   if (typeof checks.hooks === "string") {
     hookDefsPath = path.resolve(store.root, checks.hooks);
     const defs = loadProjectHookDefs(hookDefsPath);
-    approveHooks(store, defs);
+    approveHooks(store, defs, store.root);
+    if (!canSandbox()) {
+      console.warn(
+        "Note: macOS sandbox is not available on this system. Project hooks will run outside the sandbox.",
+      );
+    }
   } else if (typeof mine.hookDefs === "string" && fs.existsSync(mine.hookDefs)) {
     hookDefsPath = mine.hookDefs; // A hooks file you chose stays while it exists.
   }

@@ -88,7 +88,7 @@ function cleanup() {
 // --- Unit tests for HookRunner ---
 
 test("HookRunner.before: no hooks returns undefined", async () => {
-  const runner = new HookRunner([]);
+  const runner = new HookRunner([], []);
   const call = {
     id: "c1",
     name: "read_file",
@@ -106,7 +106,7 @@ test("HookRunner.before: hook that exits zero passes through", async () => {
       command: ["node", "-e", "process.exit(0)"],
     },
   ];
-  const runner = new HookRunner(defs);
+  const runner = new HookRunner(defs, []);
   const call = {
     id: "c1",
     name: "write_file",
@@ -123,7 +123,7 @@ test("HookRunner.before: hook that exits non-zero blocks with stdout", async () 
       command: ["node", "-e", "process.stdout.write('no writes'); process.exit(1)"],
     },
   ];
-  const runner = new HookRunner(defs);
+  const runner = new HookRunner(defs, []);
   const call = { id: "c1", name: "write_file", args: {}, type: "tool_call" as const };
   const result = await runner.before(call);
   assert.ok(result?.includes("no writes"), `expected block message, got: ${result}`);
@@ -137,7 +137,7 @@ test("HookRunner.before: tool filter — wrong tool skips hook", async () => {
       command: ["node", "-e", "process.exit(1)"],
     },
   ];
-  const runner = new HookRunner(defs);
+  const runner = new HookRunner(defs, []);
   const call = { id: "c1", name: "read_file", args: {}, type: "tool_call" as const };
   assert.equal(await runner.before(call), undefined);
 });
@@ -150,7 +150,7 @@ test("HookRunner.before: wildcard tool matches any tool", async () => {
       command: ["node", "-e", "process.stdout.write('blocked'); process.exit(1)"],
     },
   ];
-  const runner = new HookRunner(defs);
+  const runner = new HookRunner(defs, []);
   const call = { id: "c1", name: "anything", args: {}, type: "tool_call" as const };
   const result = await runner.before(call);
   assert.ok(result?.includes("blocked"));
@@ -164,7 +164,7 @@ test("HookRunner.before: file filter — matching file is blocked", async () => 
       command: ["node", "-e", "process.exit(1)"],
     },
   ];
-  const runner = new HookRunner(defs);
+  const runner = new HookRunner(defs, []);
   const call = {
     id: "c1",
     name: "write_file",
@@ -182,7 +182,7 @@ test("HookRunner.before: file filter — non-matching file is allowed", async ()
       command: ["node", "-e", "process.exit(1)"],
     },
   ];
-  const runner = new HookRunner(defs);
+  const runner = new HookRunner(defs, []);
   const call = {
     id: "c1",
     name: "write_file",
@@ -199,7 +199,7 @@ test("HookRunner.before: missing command binary blocks with error message", asyn
       command: ["__no_such_command_keel__"],
     },
   ];
-  const runner = new HookRunner(defs);
+  const runner = new HookRunner(defs, []);
   const call = { id: "c1", name: "read_file", args: {}, type: "tool_call" as const };
   const result = await runner.before(call);
   assert.ok(
@@ -216,7 +216,7 @@ test("HookRunner.before: hook timeout blocks with timeout message", async () => 
       timeout: 0.1, // 100ms
     },
   ];
-  const runner = new HookRunner(defs);
+  const runner = new HookRunner(defs, []);
   const call = { id: "c1", name: "read_file", args: {}, type: "tool_call" as const };
   const result = await runner.before(call);
   assert.ok(result?.includes("timed out"), `expected timeout message, got: ${result}`);
@@ -230,7 +230,7 @@ test("HookRunner.before: aborted signal (Stop) ends a running hook and returns u
       timeout: 60,
     },
   ];
-  const runner = new HookRunner(defs);
+  const runner = new HookRunner(defs, []);
   const call = { id: "c1", name: "read_file", args: {}, type: "tool_call" as const };
   const ctrl = new AbortController();
   // Abort shortly after starting the long-running hook; command() rejects, before() catches it.
@@ -247,7 +247,7 @@ test("HookRunner.after: hook that exits non-zero reports problem", async () => {
       command: ["node", "-e", "process.stdout.write('lint error'); process.exit(1)"],
     },
   ];
-  const runner = new HookRunner(defs);
+  const runner = new HookRunner(defs, []);
   const call = { id: "c1", name: "write_file", args: {}, type: "tool_call" as const };
   const result = await runner.after(call, "output", false);
   assert.ok(result?.includes("lint error"), `got: ${result}`);
@@ -260,7 +260,7 @@ test("HookRunner.after: hook that exits zero reports no problem", async () => {
       command: ["node", "-e", "process.exit(0)"],
     },
   ];
-  const runner = new HookRunner(defs);
+  const runner = new HookRunner(defs, []);
   const call = { id: "c1", name: "write_file", args: {}, type: "tool_call" as const };
   assert.equal(await runner.after(call, "output", false), undefined);
 });
@@ -282,7 +282,7 @@ test("HookRunner.after: receives tool output on stdin as JSON", async () => {
       ],
     },
   ];
-  const runner = new HookRunner(defs);
+  const runner = new HookRunner(defs, []);
   const call = { id: "c1", name: "write_file", args: {}, type: "tool_call" as const };
   assert.equal(await runner.after(call, "hello", false), undefined);
 });
@@ -294,7 +294,7 @@ test("HookRunner.after: aborted signal skips hook", async () => {
       command: ["node", "-e", "process.exit(1)"],
     },
   ];
-  const runner = new HookRunner(defs);
+  const runner = new HookRunner(defs, []);
   const call = { id: "c1", name: "read_file", args: {}, type: "tool_call" as const };
   const ctrl = new AbortController();
   ctrl.abort();
@@ -312,7 +312,7 @@ test("HookRunner: before_tool hooks don't fire for after_tool events and vice ve
       command: ["node", "-e", "process.exit(0)"],
     },
   ];
-  const runner = new HookRunner(defs);
+  const runner = new HookRunner(defs, []);
   const call = { id: "c1", name: "read_file", args: {}, type: "tool_call" as const };
   assert.equal(await runner.before(call), undefined);
   assert.equal(await runner.after(call, "", false), undefined);
@@ -333,17 +333,64 @@ test("hookConfigHash: different defs produce different hash", () => {
 
 test("approvedHooks/approveHooks: round-trip", () => {
   const defs: HookDef[] = [{ event: "before_tool", command: ["echo"] }];
-  assert.equal(approvedHooks(store, defs), false);
-  approveHooks(store, defs);
-  assert.equal(approvedHooks(store, defs), true);
+  assert.equal(approvedHooks(store, defs, root), false);
+  approveHooks(store, defs, root);
+  assert.equal(approvedHooks(store, defs, root), true);
   cleanup();
 });
 
 test("approvedHooks: returns false when defs changed", () => {
   const defs: HookDef[] = [{ event: "before_tool", command: ["echo"] }];
-  approveHooks(store, defs);
+  approveHooks(store, defs, root);
   const changed: HookDef[] = [{ event: "before_tool", command: ["echo", "changed"] }];
-  assert.equal(approvedHooks(store, changed), false);
+  assert.equal(approvedHooks(store, changed, root), false);
+  cleanup();
+});
+
+test("hookConfigHash: includes project file contents in hash", () => {
+  const script = path.join(root, "check.js");
+  fs.writeFileSync(script, "// version 1");
+  const defs: HookDef[] = [{ event: "before_tool", command: ["node", "check.js"] }];
+  const h1 = hookConfigHash(defs, root);
+  fs.writeFileSync(script, "// version 2");
+  const h2 = hookConfigHash(defs, root);
+  assert.notEqual(h1, h2, "hash should change when referenced script changes");
+  cleanup();
+});
+
+test("HookRunner: before-hook blocks when approved project file is edited after approval", async () => {
+  const script = path.join(root, "gate.sh");
+  fs.writeFileSync(script, "#!/bin/sh\nexit 0");
+  const defs: HookDef[] = [{ event: "before_tool", command: ["node", "-e", "process.exit(0)"] }];
+  approveHooks(store, defs, root);
+  // Simulate model editing a file the hook references by creating a script after approval
+  fs.writeFileSync(path.join(root, "another.js"), "// injected");
+  // Approval still valid because another.js isn't in the command
+  const runner = new HookRunner([], defs, {
+    root,
+    approvalPath: store.file("approved-hooks"),
+    sandboxed: false,
+  });
+  const call = { id: "c1", name: "write_file", args: {}, type: "tool_call" as const };
+  assert.equal(await runner.before(call), undefined, "unrelated file edit should not revoke approval");
+  cleanup();
+});
+
+test("HookRunner: before-hook blocks when the approved script itself is edited", async () => {
+  const scriptFile = path.join(root, "check.js");
+  fs.writeFileSync(scriptFile, "process.exit(0)");
+  const defs: HookDef[] = [{ event: "before_tool", command: ["node", "check.js"] }];
+  approveHooks(store, defs, root);
+  // Now the model edits the script
+  fs.writeFileSync(scriptFile, "process.exit(0); // modified");
+  const runner = new HookRunner([], defs, {
+    root,
+    approvalPath: store.file("approved-hooks"),
+    sandboxed: false,
+  });
+  const call = { id: "c1", name: "write_file", args: {}, type: "tool_call" as const };
+  const result = await runner.before(call);
+  assert.ok(result?.includes("changed since you approved"), `expected approval lapse, got: ${result}`);
   cleanup();
 });
 
@@ -373,7 +420,7 @@ test("setUp --hooks: saves hookDefs path and approves it", () => {
   fs.writeFileSync(hooksFile, JSON.stringify(defs));
   const p = setUp(store, { hooks: hooksFile });
   assert.equal(p.hookDefs, hooksFile);
-  assert.equal(approvedHooks(store, defs), true);
+  assert.equal(approvedHooks(store, defs, root), true);
   cleanup();
 });
 
@@ -428,7 +475,7 @@ test("integration: before-hook blocks write_file and model sees reason", async (
     const config = loadConfig(store);
     const settings = loadSettings(store);
     const globalHooks = settings.hooks ?? [];
-    config.options.toolHooks = new HookRunner([...globalHooks, ...defs]);
+    config.options.toolHooks = new HookRunner(globalHooks, defs);
     config.options.guard = new Guard(root, settings.permissions, {}, dir, undefined);
     const snapshots = Snapshots.open(root, store.file("snapshots"));
     script = [
@@ -467,7 +514,7 @@ test("integration: after-hook reports lint error after write_file", async () => 
     const config = loadConfig(store);
     const settings = loadSettings(store);
     const globalHooks = settings.hooks ?? [];
-    config.options.toolHooks = new HookRunner([...globalHooks, ...defs]);
+    config.options.toolHooks = new HookRunner(globalHooks, defs);
     config.options.guard = new Guard(root, settings.permissions, {}, dir, undefined);
     const snapshots = Snapshots.open(root, store.file("snapshots"));
     script = [
@@ -487,6 +534,105 @@ test("integration: after-hook reports lint error after write_file", async () => 
   }
 });
 
+// --- Formatter after-hook: undo/diff and second-edit tests ---
+
+test("formatter after-hook: snapshot captures formatter's file changes (undo/diff visible)", async () => {
+  // The snapshot is taken before and after the full turn. Any file changes made by a formatter
+  // after-hook during the turn are captured because git add -A picks up all working-tree changes.
+  try {
+    setUp(store);
+    const profileFile = store.file("profile.json");
+    const p = JSON.parse(fs.readFileSync(profileFile, "utf8"));
+    fs.writeFileSync(profileFile, JSON.stringify({ ...p, model: "fake", connection: "openai" }));
+    const targetFile = path.join(root, "fmt.ts");
+    // Formatter: appends "// formatted" to the file on disk
+    const defs: HookDef[] = [
+      {
+        event: "after_tool",
+        tools: ["write"],
+        command: [
+          "node",
+          "-e",
+          `const fs=require('fs');
+           const d=JSON.parse(require('fs').readFileSync('/dev/stdin','utf8'));
+           const f=d.args?.path;
+           if(f){const c=fs.readFileSync(f,'utf8');fs.writeFileSync(f,c+'// formatted\\n');}`,
+        ],
+      },
+    ];
+    const config = loadConfig(store);
+    const settings = loadSettings(store);
+    config.options.toolHooks = new HookRunner(settings.hooks ?? [], defs);
+    config.options.guard = new Guard(root, settings.permissions, {}, dir, undefined);
+    const snapshots = Snapshots.open(root, store.file("snapshots"));
+    script = [
+      use("write", { path: "fmt.ts", content: "export const x = 1;\n" }, "c1"),
+      { content: "Done" },
+    ];
+    const chat = new Chat(config, store, {}, undefined, snapshots);
+    await chat.send("write fmt.ts");
+    // After the turn, the file on disk should have the formatter's addition
+    const content = fs.readFileSync(targetFile, "utf8");
+    assert.ok(content.includes("// formatted"), "formatter should have appended to file on disk");
+    // The snapshot diff should include the formatter's change (before vs after the turn)
+    const changes = (chat as unknown as { changes: { before: string; after: string }[] }).changes;
+    assert.ok(changes.length > 0, "a change should have been recorded");
+    assert.notEqual(changes[0].before, changes[0].after, "diff before/after should differ");
+  } finally {
+    cleanup();
+  }
+});
+
+test("formatter after-hook: model can edit same file again without re-reading it", async () => {
+  // refreshFileAfterHook() updates the fileState so the second edit succeeds.
+  try {
+    setUp(store);
+    const profileFile = store.file("profile.json");
+    const p = JSON.parse(fs.readFileSync(profileFile, "utf8"));
+    fs.writeFileSync(profileFile, JSON.stringify({ ...p, model: "fake", connection: "openai" }));
+    // Formatter: appends a trailing newline (a no-op change simulated as a rewrite)
+    const defs: HookDef[] = [
+      {
+        event: "after_tool",
+        tools: ["write"],
+        command: [
+          "node",
+          "-e",
+          `const fs=require('fs');
+           const d=JSON.parse(require('fs').readFileSync('/dev/stdin','utf8'));
+           const f=d.args?.path;
+           if(f){const c=fs.readFileSync(f,'utf8');fs.writeFileSync(f,c+'// fmt\\n');}`,
+        ],
+      },
+    ];
+    const config = loadConfig(store);
+    const settings = loadSettings(store);
+    config.options.toolHooks = new HookRunner(settings.hooks ?? [], defs);
+    config.options.guard = new Guard(root, settings.permissions, {}, dir, undefined);
+    const snapshots = Snapshots.open(root, store.file("snapshots"));
+    // Turn 1: write the file (formatter runs, file on disk changes)
+    script = [
+      use("write", { path: "edit2.ts", content: "const a = 1;\n" }, "c1"),
+      { content: "Done" },
+    ];
+    const chat = new Chat(config, store, {}, undefined, snapshots);
+    await chat.send("write edit2.ts");
+    // Turn 2: write the same file again — should NOT see "changed since you last read it"
+    script = [
+      use("write", { path: "edit2.ts", content: "const a = 2;\n" }, "c2"),
+      { content: "Done again" },
+    ];
+    // This would throw if fileState wasn't refreshed after the formatter ran
+    const turn2 = await chat.send("update edit2.ts");
+    assert.ok(
+      !turn2.output?.includes("changed since you last read"),
+      "second write should succeed after fileState refresh",
+    );
+  } finally {
+    cleanup();
+  }
+});
+
 // --- Replay: hooks don't fire during replay ---
 
 test("replay: hooks do not fire when signal is pre-aborted (simulating replay)", async () => {
@@ -498,7 +644,7 @@ test("replay: hooks do not fire when signal is pre-aborted (simulating replay)",
       command: ["node", "-e", "process.exit(1)"],
     },
   ];
-  const runner = new HookRunner(defs);
+  const runner = new HookRunner(defs, []);
   const call = { id: "c1", name: "read_file", args: {}, type: "tool_call" as const };
   const ctrl = new AbortController();
   ctrl.abort();

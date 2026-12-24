@@ -87,6 +87,15 @@ export function forgetFiles(): void {
   seen().clear();
 }
 
+// Called after an after-hook may have changed a file on disk (e.g. a formatter).
+// Updates the fileState so the model can edit the file again without re-reading it.
+export function refreshFileAfterHook(p: string): void {
+  if (!seen().has(identity(p))) return; // model never read this file; nothing to refresh
+  try {
+    remember(p, fs.readFileSync(resolve(p), "utf8"));
+  } catch {}
+}
+
 function readText(p: string): string {
   const full = resolve(p);
   let stat: fs.Stats;

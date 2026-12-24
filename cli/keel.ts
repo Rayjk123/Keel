@@ -236,9 +236,6 @@ async function main() {
   const config = loadConfig(store, args.profile, args.model);
   const globalHooks = settings.hooks ?? [];
   const projectHooks = config.options.hookDefs ?? [];
-  if (globalHooks.length || projectHooks.length) {
-    config.options.toolHooks = new HookRunner([...globalHooks, ...projectHooks]);
-  }
   let input: Input | undefined;
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "keel-"));
   process.on("exit", () => fs.rmSync(scratch, { recursive: true, force: true }));
@@ -250,6 +247,14 @@ async function main() {
     args.print ? undefined : (q, signal) => approve(input!, q, signal),
   );
   config.options.guard = guard;
+  if (globalHooks.length || projectHooks.length) {
+    config.options.toolHooks = new HookRunner(globalHooks, projectHooks, {
+      root: store.root,
+      approvalPath: projectHooks.length ? store.file("approved-hooks") : undefined,
+      scratch,
+      sandboxed: guard.sandboxed,
+    });
+  }
   const toolbox = new Toolbox(guard);
   cleanUp = () => toolbox.close();
   if (settings.web) toolbox.addWeb(config.options.connection === "claude-code");

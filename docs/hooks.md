@@ -111,9 +111,11 @@ Hooks run **outside the sandbox** because they are user-configured scripts that 
 
 **Guards (deny/ask) take priority over before hooks.** A before hook fires only after the tool call passes the guard. If the guard blocks or asks the user, the hook never runs. A before hook cannot turn a denied or ask-required call into an allow.
 
-**After-hook file edits are invisible to the undo stack and verification graph.** An after hook that runs a formatter edits files directly via its own process. Keel does not track those changes through `rec.write()`, so they will not appear in diff, undo, or the verification graph's file hashes. The model will see updated content next time it reads the file, but the edit is not attributable to a Keel tool call.
+**After-hook file edits appear in diff and undo.** Keel snapshots the working tree with `git add -A` before and after each turn, so any file a formatter after-hook changes on disk is captured in the diff and in undo. The verification graph's file hashes are computed at turn boundaries as well, so formatter changes are reflected there too.
 
-**Script contents are not part of the approval hash.** The approval hash covers the hook definition itself — the `command` array, `event`, `tools`, `files`, and `timeout` fields. If your hook runs a script (`["node", "scripts/check.js"]`), edits to that script do not trigger a re-approval. Keep sensitive hook logic inline in `command`, or treat the hook script as trusted project code and audit it in code review.
+**After-hook formatter edits don't block the model's next write.** When a formatter after-hook changes a file on disk, Keel refreshes its internal read-fingerprint for that file so the model's next write to the same file is not rejected with a "changed since you last read it" error.
+
+**Script contents are part of the approval hash.** The approval hash covers the `command` array, `event`, `tools`, `files`, and `timeout` fields, plus the full contents of any project file referenced in the command (e.g. `["node", "scripts/check.js"]`). Editing that script invalidates the stored approval and triggers a re-approval prompt on the next run.
 
 **Hooks do not run on tape replay.** When Keel replays a session from a tape, all hook calls are skipped. This keeps replays deterministic.
 

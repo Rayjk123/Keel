@@ -14,6 +14,7 @@ import type { Usage } from "./model.ts";
 import type { Message, Part, ToolCallPart } from "./messages.ts";
 import { graphHash, parseGraph } from "./features/verification-graph.ts";
 import { completionPolicies, profile, type CompletionPolicy, type Options } from "./config.ts";
+import { refreshFileAfterHook } from "./tools.ts";
 
 const sessions = new WeakMap<Usage, Session>();
 export const session = (u: Usage) => sessions.get(u);
@@ -635,6 +636,12 @@ export class Session {
           if (problem !== undefined) {
             trace(this.usage)?.event("tool.hook_reported", { name: call.name });
             return { ...part, output: part.output + "\n[hook] " + problem };
+          }
+          // Refresh the fileState for file-writing calls so a formatter after-hook doesn't
+          // leave Keel thinking the file is in a state the formatter already changed.
+          if (!part.isError) {
+            const fileArg = (call.args as Record<string, unknown> | undefined)?.path;
+            if (typeof fileArg === "string") refreshFileAfterHook(fileArg);
           }
         }
         return part;
