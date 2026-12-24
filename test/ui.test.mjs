@@ -106,7 +106,28 @@ function openAiHandler(requests) {
     }
     const sinceLast = lastUserIdx >= 0 ? msgs.slice(lastUserIdx + 1) : [];
     const hasTool = sinceLast.some((m) => m.role === "tool");
+    // If the last user message is Keel's internal confirmation prompt, reply with
+    // the same text so the dedup logic can suppress the duplicate.
+    const lastUserContent =
+      lastUserIdx >= 0
+        ? typeof msgs[lastUserIdx].content === "string"
+          ? msgs[lastUserIdx].content
+          : (msgs[lastUserIdx].content ?? [])
+              .filter((c) => c.type === "text")
+              .map((c) => c.text)
+              .join("")
+        : "";
+    const isConfirmPrompt = lastUserContent.startsWith("You replied without calling a tool");
     res.setHeader("Content-Type", "application/json");
+    if (isConfirmPrompt) {
+      res.end(
+        JSON.stringify({
+          choices: [{ message: { role: "assistant", content: nextReply }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 1, completion_tokens: 1 },
+        }),
+      );
+      return;
+    }
     res.end(
       JSON.stringify({
         choices: [
@@ -705,6 +726,51 @@ await step("search UI shows results", async () => {
   const items = page.locator(".session-item");
   if (!(await items.count())) throw new Error("no session items in search results");
   return `${await items.count()} session(s)`;
+});
+
+// 20. Live dedup: confirmation turn must not show the reply twice.
+profileRequests.length = 0;
+nextCommand = "echo dedup";
+nextReply = "Dedup confirmed.";
+await step("live dedup hides confirmation-turn duplicate", async () => {
+  // Switch to completionPolicy:"summary" and restart so the harness sends CONFIRM_DONE.
+  fs.writeFileSync(
+    st.file("profile.json"),
+    JSON.stringify({
+      model: "profile-model",
+      connection: "openai",
+      baseUrl: `http://127.0.0.1:${profilePort}/v1`,
+      features: { native_tools: true },
+      completionPolicy: "summary",
+      maxSteps: 5,
+    }),
+  );
+  await srv.close();
+  srv = await startServer(PROJECT, {});
+  await page.goto(srv.url);
+  await page.waitForTimeout(600);
+  // Start a fresh session.
+  const newBtn = page.locator("#new-session-btn");
+  await newBtn.click();
+  await page.waitForTimeout(300);
+  const textarea = page.locator("textarea").first();
+  await textarea.fill("dedup test");
+  await textarea.press("Enter");
+  // Wait for allow button and approve; then wait for ≥3 profile requests
+  // (tool call → reply → confirmation → reply).
+  for (let i = 0; i < 15; i++) {
+    await page.waitForTimeout(500);
+    const btn = page.locator("button:visible", { hasText: /^Allow once/ });
+    if (await btn.count()) await btn.first().click();
+    if (profileRequests.length >= 3) break;
+  }
+  await page.waitForTimeout(800);
+  const count = await page.$$eval(
+    ".msg.assistant .bubble",
+    (els) => els.filter((e) => e.textContent.trim() === "Dedup confirmed.").length,
+  );
+  if (count !== 1) throw new Error(`expected 1 "Dedup confirmed." reply, found ${count}`);
+  return `reply shown exactly once (profileRequests=${profileRequests.length})`;
 });
 
 // ── Cleanup ────────────────────────────────────────────────────────────────

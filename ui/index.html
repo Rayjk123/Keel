@@ -1080,6 +1080,27 @@ function buildMessageEl(m) {
 
 function appendMessage(m) {
   if (isInternalMessage(m)) return; // hide harness-injected prompts
+  // Live-stream dedup: when the confirmation turn echoes the same reply, suppress it.
+  // renderHistory() already handles this for reloads; this covers SSE delivery.
+  if (m.role === "assistant") {
+    const curText = (m.parts ?? [])
+      .filter((p) => p.type === "text")
+      .map((p) => p.text)
+      .join("")
+      .trim();
+    if (curText) {
+      const container = $("messages");
+      const msgEls = container.querySelectorAll(".msg.assistant, .msg.user");
+      let isDup = false;
+      for (let i = msgEls.length - 1; i >= 0; i--) {
+        const me = msgEls[i];
+        if (me.classList.contains("user")) break;
+        const bubbleText = me.querySelector(".bubble")?.textContent?.trim() ?? "";
+        if (bubbleText === curText) { isDup = true; break; }
+      }
+      if (isDup) return;
+    }
+  }
   const el = $("messages");
   const welcome = $("start-welcome");
   if (welcome) {
@@ -1135,7 +1156,12 @@ function updateFoldSummary(fold) {
   const hasError = Array.from(fold.querySelectorAll(".tool-status.error")).length > 0;
   const summary = summarizeTools(names, argsByVerb);
   const sumEl = fold.querySelector(".tool-fold-summary");
-  if (sumEl) sumEl.textContent = (hasError ? "failed: " : "") + (summary || "done");
+  // Append non-zero exit codes from bash blocks neutrally (e.g. "ran grep, exit code 1").
+  const exitCodes = [...new Set(
+    blocks.filter(b => b.dataset.exitCode).map(b => b.dataset.exitCode)
+  )];
+  const exitSuffix = !hasError && exitCodes.length ? ", exit code " + exitCodes.join(", ") : "";
+  if (sumEl) sumEl.textContent = (hasError ? "failed: " : "") + (summary || "done") + exitSuffix;
 }
 
 function summarizeTools(names, argsByName) {
@@ -1248,6 +1274,11 @@ function updateToolResult(block, result) {
   if (status) {
     status.textContent = result.isError ? "error" : "done";
     status.className = "tool-status " + (result.isError ? "error" : "ok");
+  }
+  // Extract non-zero exit code from bash output for fold-summary display.
+  if (!result.isError && toolVerbPast(block.dataset.toolName) === "ran") {
+    const m = (result.output ?? "").match(/\[exit code: (\d+)\][\s]*$/);
+    if (m && m[1] !== "0") block.dataset.exitCode = m[1];
   }
   const pre = block.querySelector("pre");
   if (pre && result.output) {

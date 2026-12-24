@@ -681,7 +681,7 @@ export async function asyncShell(
       { env },
     );
     const out = shellOutput(r, seconds);
-    return { output: out, isError: r.status !== 0 };
+    return { output: out, isError: false };
   } catch (e) {
     if (e instanceof ToolError) return { output: "error: " + e.message, isError: true };
     throw e;
