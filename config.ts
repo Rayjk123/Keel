@@ -361,6 +361,8 @@ function loadGraph(source: string | Graph, folder: string) {
   return parseGraph(parseJson(text, source));
 }
 
+const KEEL_NATIVE_TOOL_NAMES = new Set(["bash", "read", "write", "edit", "patch", "*"]);
+
 export function parseHookDefs(raw: unknown): HookDef[] {
   if (!Array.isArray(raw)) throw Error("hookDefs must be a JSON array");
   for (const [i, def] of raw.entries()) {
@@ -376,6 +378,17 @@ export function parseHookDefs(raw: unknown): HookDef[] {
       (!Array.isArray(tools) || tools.some((t) => typeof t !== "string" || !t))
     )
       throw Error(`hookDefs[${i}].tools must be an array of strings`);
+    if (Array.isArray(tools)) {
+      for (const t of tools) {
+        if (!KEEL_NATIVE_TOOL_NAMES.has(t) && !t.includes(":") && !t.includes("__")) {
+          console.warn(
+            `hookDefs[${i}].tools: "${t}" is not a known Keel tool name ` +
+              `(known: ${[...KEEL_NATIVE_TOOL_NAMES].filter((n) => n !== "*").join(", ")}). ` +
+              `A misspelled blocking hook will silently never run.`,
+          );
+        }
+      }
+    }
     if (files !== undefined && (typeof files !== "string" || !files))
       throw Error(`hookDefs[${i}].files must be a non-empty string`);
     if (!Array.isArray(command) || !command[0] || command.some((c) => typeof c !== "string"))

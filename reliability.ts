@@ -15,6 +15,7 @@ import type { Message, Part, ToolCallPart } from "./messages.ts";
 import { graphHash, parseGraph } from "./features/verification-graph.ts";
 import { completionPolicies, profile, type CompletionPolicy, type Options } from "./config.ts";
 import { refreshFileAfterHook } from "./tools.ts";
+import { fileArgs } from "./cli/hooks.ts";
 
 const sessions = new WeakMap<Usage, Session>();
 export const session = (u: Usage) => sessions.get(u);
@@ -639,9 +640,9 @@ export class Session {
           }
           // Refresh the fileState for file-writing calls so a formatter after-hook doesn't
           // leave Keel thinking the file is in a state the formatter already changed.
+          // fileArgs returns all paths from write/edit/patch calls.
           if (!part.isError) {
-            const fileArg = (call.args as Record<string, unknown> | undefined)?.path;
-            if (typeof fileArg === "string") refreshFileAfterHook(fileArg);
+            for (const p of fileArgs(call)) refreshFileAfterHook(p);
           }
         }
         return part;

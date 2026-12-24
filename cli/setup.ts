@@ -113,7 +113,7 @@ export function steps(source: string | Graph) {
     )
     .join("");
 }
-export type Checks = { test?: string[]; graph?: string; hooks?: string };
+export type Checks = { test?: string[]; graph?: string; hooks?: string; allowUnsandboxed?: boolean };
 // Keeps anything you changed by hand. Only the checks are looked up again.
 export function setUp(store: Store, checks: Checks = {}): Profile {
   const file = store.file("profile.json");
@@ -136,7 +136,7 @@ export function setUp(store: Store, checks: Checks = {}): Profile {
   if (typeof checks.hooks === "string") {
     hookDefsPath = path.resolve(store.root, checks.hooks);
     const defs = loadProjectHookDefs(hookDefsPath);
-    approveHooks(store, defs, store.root);
+    approveHooks(store, defs, store.root, { allowUnsandboxed: checks.allowUnsandboxed });
     if (!canSandbox()) {
       console.warn(
         "Note: macOS sandbox is not available on this system. Hooks will run outside the sandbox.",

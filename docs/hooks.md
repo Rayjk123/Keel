@@ -10,8 +10,8 @@ Create a JSON file that lists your hooks. Each hook names when to run (`before_t
 [
   {
     "event": "after_tool",
-    "tools": ["write_file", "edit"],
-    "command": ["npx", "prettier", "--write", "--ignore-unknown"]
+    "tools": ["write", "edit"],
+    "command": ["npx", "prettier", "--write", "{file}"]
   }
 ]
 ```
@@ -33,7 +33,7 @@ That's your explicit yes to the commands in the file. If the file changes, Keel 
 Both kinds receive the tool call as JSON on stdin:
 
 ```json
-{ "name": "write_file", "args": { "path": "src/util.ts", "content": "..." } }
+{ "name": "write", "args": { "path": "src/util.ts", "content": "..." } }
 ```
 
 After-tool hooks also receive `"output"` and `"isError"` fields in that object.
@@ -42,15 +42,26 @@ After-tool hooks also receive `"output"` and `"isError"` fields in that object.
 
 A hook definition has these fields:
 
-| Field     | Required | What it does                                                                                           |
-| --------- | -------- | ------------------------------------------------------------------------------------------------------ |
-| `event`   | yes      | `"before_tool"` or `"after_tool"`                                                                      |
-| `tools`   | no       | Array of tool names to match, or `["*"]` for all tools. Omit to match all tools.                       |
-| `files`   | no       | Glob pattern matched against the file the tool is editing (`*` = any non-`/` chars, `**` = any chars). |
-| `command` | yes      | The command as an argv array — no shell, no interpolation.                                             |
-| `timeout` | no       | Seconds before the hook is killed. Default is 10. A timeout blocks the call.                           |
+| Field         | Required | What it does                                                                                           |
+| ------------- | -------- | ------------------------------------------------------------------------------------------------------ |
+| `event`       | yes      | `"before_tool"` or `"after_tool"`                                                                      |
+| `tools`       | no       | Array of tool names to match, or `["*"]` for all tools. Omit to match all tools.                       |
+| `files`       | no       | Glob pattern matched against the file the tool is editing (`*` = any non-`/` chars, `**` = any chars). Does not apply to `bash` — use a before-hook on the `bash` tool to block shell writes. |
+| `command`     | yes      | The command as an argv array — no shell. Use `{file}` as a placeholder for the edited file's path (see below). |
+| `timeout`     | no       | Seconds before the hook is killed. Default is 10. A timeout blocks the call.                           |
+| `unsandboxed` | no       | Set `true` to run outside the macOS sandbox (e.g. a hook that must write outside the project). Requires a separate `--allow-unsandboxed` flag when running `keel setup --hooks`. |
 
-**Tool names** you can match: `write_file`, `edit`, `patch`, `bash`, `read_file`, and any MCP tool names active in your session.
+**Tool names** you can match: `write`, `edit`, `patch`, `bash`, `read`, and any MCP tool names active in your session.
+
+### The `{file}` placeholder
+
+Use `{file}` as one element of the `command` array to pass the edited file's absolute path to your hook:
+
+```json
+{ "event": "after_tool", "tools": ["write", "edit"], "command": ["npx", "prettier", "--write", "{file}"] }
+```
+
+Keel replaces `{file}` with the file's absolute path at runtime. Because it is always absolute, it cannot be misread as a flag by the subprocess. The placeholder expands to exactly one argument. Hooks that contain `{file}` are skipped for tool calls that have no file argument (such as `bash`).
 
 ## Examples
 
@@ -62,9 +73,9 @@ Run Prettier automatically whenever the model writes or edits a TypeScript file:
 [
   {
     "event": "after_tool",
-    "tools": ["write_file", "edit", "patch"],
+    "tools": ["write", "edit", "patch"],
     "files": "**/*.ts",
-    "command": ["npx", "prettier", "--write", "--ignore-unknown"],
+    "command": ["npx", "prettier", "--write", "{file}"],
     "timeout": 30
   }
 ]
@@ -81,21 +92,14 @@ Refuse any `bash` call that mentions your production cluster name:
   {
     "event": "before_tool",
     "tools": ["bash"],
-    "command": ["node", "-e", "
-      let d = ''; process.stdin.on('data', c => d += c);
-      process.stdin.on('end', () => {
-        const { args } = JSON.parse(d);
-        if (/prod-cluster/.test(args.command)) {
-          process.stdout.write('blocked: do not touch prod-cluster directly');
-          process.exit(1);
-        }
-      });
-    "]
+    "command": ["node", "-e", "const d=require('fs').readFileSync(0,'utf8'); const {args}=JSON.parse(d); if(/prod-cluster/.test(args.command)){process.stdout.write('blocked: do not touch prod-cluster directly');process.exit(1);}"]
   }
 ]
 ```
 
 The model sees `Hook blocked this call: blocked: do not touch prod-cluster directly` and can try something else.
+
+> **Note:** A `files` pattern on `write`/`edit`/`patch` hooks does not block `bash` from writing to those same paths. Add a separate `before_tool` hook on the `bash` tool if you need to control shell writes.
 
 ## Security
 

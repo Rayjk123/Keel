@@ -1,10 +1,11 @@
 // Configurable before/after tool hooks: user-defined commands that run around native tool calls.
 // Before-tool hooks block the call when they exit non-zero or crash/time out.
 // After-tool hooks report a problem to the model when they exit non-zero.
-// PROJECT hooks run inside the macOS sandbox and their command's file contents are included in the
-// approval hash. GLOBAL hooks (settings.json) run outside the sandbox unless any command arg names
-// a file inside the project, in which case the same sandbox rules apply.
+// ALL hooks run inside the macOS sandbox by default (opt out with unsandboxed: true in the def).
+// GLOBAL hooks (settings.json) don't require an approval step — they live in the user store.
+// PROJECT hooks (a path in profile.json → hookDefs) need approval because the model can edit them.
 // The model cannot approve its own hook changes: approval requires a user-run "keel setup --hooks".
+// Note: a "files" hook on write/edit/patch tools does NOT stop "bash" from writing the same path.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -17,6 +18,9 @@ import { canSandbox, sandboxProfile } from "./sandbox.ts";
 import { writePrivate, type Store } from "./store.ts";
 
 export type { HookDef };
+
+// Keel's own native tool names. Used to warn when a hook's tools list contains unknown names.
+export const KEEL_NATIVE_TOOLS = new Set(["bash", "read", "write", "edit", "patch", "*"]);
 
 // Resolve all file args in a command that fall inside the project root.
 // Used both for hashing (include file contents) and sandbox decisions.
@@ -59,8 +63,38 @@ export function approvedHooks(store: Store, hooks: HookDef[], root?: string): bo
   }
 }
 
-export function approveHooks(store: Store, hooks: HookDef[], root?: string) {
+export function approveHooks(
+  store: Store,
+  hooks: HookDef[],
+  root?: string,
+  opts?: { allowUnsandboxed?: boolean },
+) {
+  const unsandboxed = hooks.filter((h) => h.unsandboxed);
+  if (unsandboxed.length && !opts?.allowUnsandboxed) {
+    throw new Error(
+      `${unsandboxed.length} hook(s) have "unsandboxed: true". Their transitive imports are not ` +
+        `covered by the approval hash.\n` +
+        `To approve these hooks, re-run: keel setup --hooks <file> --allow-unsandboxed`,
+    );
+  }
   writePrivate(store.file("approved-hooks"), hookConfigHash(hooks, root));
+}
+
+// Expand {file} placeholders in an argv array using the primary file from the tool call.
+// If no file arg is present and the command contains {file}, returns undefined (skip the hook).
+// A file arg that starts with "-" is prefixed with "./" so it isn't parsed as an option.
+export function expandPlaceholders(
+  argv: string[],
+  call: ToolCallPart,
+): string[] | undefined {
+  if (!argv.some((a) => a === "{file}")) return argv;
+  const a = (call.args ?? {}) as Record<string, unknown>;
+  let file: string | undefined;
+  if (typeof a.path === "string") file = a.path;
+  if (!file) return undefined; // no file to expand; skip the hook
+  // Resolve to absolute path so the hook can't interpret it as a flag (absolute paths never start with -)
+  const resolved = path.isAbsolute(file) ? file : path.resolve(file);
+  return argv.map((arg) => (arg === "{file}" ? resolved : arg));
 }
 
 // Load and validate a hooks file from a project path, throwing on parse errors.
@@ -78,21 +112,36 @@ function matchesGlob(pattern: string, filePath: string): boolean {
   return new RegExp(`^${re}$`).test(filePath);
 }
 
-function fileArg(call: ToolCallPart): string | undefined {
+// Return all file paths from a tool call, optionally resolved to root-relative paths.
+// Handles write/read/edit (args.path) and patch (all Update/Add/Delete/Move-to paths).
+// When root is given, paths are resolved (following symlinks if the file exists) and
+// filtered to only those that fall inside the project root.
+export function fileArgs(call: ToolCallPart, root?: string): string[] {
   const a = (call.args ?? {}) as Record<string, unknown>;
-  if (typeof a.path === "string") return a.path;
-  if (call.name === "patch" && typeof a.patch === "string") {
-    const m = /^\*\*\*\s*(?:Update|Add|Delete|Move)\s+File:\s*(.+)$/m.exec(a.patch);
-    return m?.[1];
+  const raw: string[] = [];
+  if (typeof a.path === "string") {
+    raw.push(a.path);
+  } else if (call.name === "patch" && typeof a.patch === "string") {
+    const re = /^\*\*\*\s*(?:Update|Add|Delete)\s+File:\s*(.+)$|^\*\*\*\s*Move\s+to:\s*(.+)$/gm;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(a.patch)) !== null) raw.push((m[1] ?? m[2]).trim());
   }
-  return undefined;
+  if (!root) return raw;
+  return raw.flatMap((p) => {
+    const abs = path.isAbsolute(p) ? path.normalize(p) : path.resolve(root, p);
+    let resolved = abs;
+    try { resolved = fs.realpathSync(abs); } catch {}
+    const rel = path.relative(root, resolved);
+    return rel.startsWith("..") || rel === "" ? [] : [rel];
+  });
 }
 
-function matchesDef(def: HookDef, call: ToolCallPart): boolean {
+function matchesDef(def: HookDef, call: ToolCallPart, root?: string): boolean {
   if (def.tools && !def.tools.includes(call.name) && !def.tools.includes("*")) return false;
   if (def.files) {
-    const file = fileArg(call);
-    if (!file || !matchesGlob(def.files, file)) return false;
+    const files = fileArgs(call, root ?? process.cwd());
+    if (!files.length) return false;
+    if (!files.some((f) => matchesGlob(def.files!, f))) return false;
   }
   return true;
 }
@@ -175,9 +224,9 @@ export class HookRunner implements ToolHookRunner {
   }
 
   async before(call: ToolCallPart, signal?: AbortSignal): Promise<string | undefined> {
-    if (signal?.aborted) return undefined;
+    if (signal?.aborted) return "call blocked: session was stopped";
     // Check project-hook approval before running any project hook that matches.
-    if (this.projectHooks.some((def) => def.event === "before_tool" && matchesDef(def, call))) {
+    if (this.projectHooks.some((def) => def.event === "before_tool" && matchesDef(def, call, this.root))) {
       const err = this.checkApproval();
       if (err) return err;
     }
@@ -185,15 +234,17 @@ export class HookRunner implements ToolHookRunner {
       ...this.projectHooks.map((d) => [d, true] as const),
       ...this.globalHooks.map((d) => [d, false] as const),
     ]) {
-      if (def.event !== "before_tool" || !matchesDef(def, call)) continue;
+      if (def.event !== "before_tool" || !matchesDef(def, call, this.root)) continue;
+      const expanded = expandPlaceholders(def.command, call);
+      if (!expanded) continue; // {file} in command but no file arg — skip this hook
       const stdin = JSON.stringify({ name: call.name, args: call.args ?? {} });
-      const argv = this.launchArgs(def, isProject);
+      const argv = this.launchArgs({ ...def, command: expanded }, isProject);
       try {
         const { blocked, message } = await runHook(argv, (def.timeout ?? 10) * 1000, stdin, signal);
         if (blocked) return message || "blocked by hook";
       } catch {
-        // signal was aborted (Stop) — the hook's process group was killed; treat as not blocked
-        return undefined;
+        // signal was aborted (Stop) — the hook's process group was killed; block the call
+        return "call blocked: session was stopped";
       }
     }
     return undefined;
@@ -207,7 +258,7 @@ export class HookRunner implements ToolHookRunner {
   ): Promise<string | undefined> {
     if (signal?.aborted) return undefined;
     // Check project-hook approval before running any project hook that matches.
-    if (this.projectHooks.some((def) => def.event === "after_tool" && matchesDef(def, call))) {
+    if (this.projectHooks.some((def) => def.event === "after_tool" && matchesDef(def, call, this.root))) {
       const err = this.checkApproval();
       if (err) return err;
     }
@@ -215,9 +266,11 @@ export class HookRunner implements ToolHookRunner {
       ...this.projectHooks.map((d) => [d, true] as const),
       ...this.globalHooks.map((d) => [d, false] as const),
     ]) {
-      if (def.event !== "after_tool" || !matchesDef(def, call)) continue;
+      if (def.event !== "after_tool" || !matchesDef(def, call, this.root)) continue;
+      const expanded = expandPlaceholders(def.command, call);
+      if (!expanded) continue; // {file} in command but no file arg — skip this hook
       const stdin = JSON.stringify({ name: call.name, args: call.args ?? {}, output, isError });
-      const argv = this.launchArgs(def, isProject);
+      const argv = this.launchArgs({ ...def, command: expanded }, isProject);
       try {
         const { blocked: problem, message } = await runHook(
           argv,
@@ -234,14 +287,17 @@ export class HookRunner implements ToolHookRunner {
   }
 }
 
-// A file-pattern summary for setup output.
+// A human-readable summary of hook definitions for setup output.
+// Shows the full command (not just the binary name) and flags unsandboxed hooks.
 export function hookSummary(hooks: HookDef[]): string {
   if (!hooks.length) return "none";
   return hooks
     .map((h) => {
       const tools = h.tools?.join(", ") ?? "all tools";
       const filter = h.files ? ` on ${h.files}` : "";
-      return `${h.event} ${tools}${filter}: ${path.basename(h.command[0])}`;
+      const unsandboxed = h.unsandboxed ? " [UNSANDBOXED — transitive imports not hashed]" : "";
+      const cmd = h.command.join(" ");
+      return `${h.event} ${tools}${filter}${unsandboxed}: ${cmd}`;
     })
-    .join(", ");
+    .join("\n  ");
 }

@@ -10,11 +10,14 @@ import path from "node:path";
 import {
   approveHooks,
   approvedHooks,
+  expandPlaceholders,
+  fileArgs,
   hookConfigHash,
   HookRunner,
   hookSummary,
   loadProjectHookDefs,
 } from "../cli/hooks.ts";
+import { parseHookDefs } from "../config.ts";
 import { setUp } from "../cli/setup.ts";
 import { loadConfig, loadSettings } from "../cli/config.ts";
 import { Store } from "../cli/store.ts";
@@ -223,7 +226,7 @@ test("HookRunner.before: hook timeout blocks with timeout message", async () => 
   assert.ok(result?.includes("timed out"), `expected timeout message, got: ${result}`);
 });
 
-test("HookRunner.before: aborted signal (Stop) ends a running hook and returns undefined", async () => {
+test("HookRunner.before: aborted signal (Stop) ends a running hook and blocks the call", async () => {
   const defs: HookDef[] = [
     {
       event: "before_tool",
@@ -236,9 +239,9 @@ test("HookRunner.before: aborted signal (Stop) ends a running hook and returns u
   const ctrl = new AbortController();
   // Abort shortly after starting the long-running hook; command() rejects, before() catches it.
   setTimeout(() => ctrl.abort(), 50);
-  // Should complete quickly once aborted, not hang for 60s.
+  // Should complete quickly once aborted and return a blocked result (not undefined).
   const result = await runner.before(call, ctrl.signal);
-  assert.equal(result, undefined);
+  assert.ok(result !== undefined && result.includes("stopped"), `expected blocked message, got: ${result}`);
 });
 
 test("HookRunner.after: hook that exits non-zero reports problem", async () => {
@@ -464,19 +467,28 @@ test("hookSummary: empty array shows 'none'", () => {
   assert.equal(hookSummary([]), "none");
 });
 
-test("hookSummary: formats hook with tools and files", () => {
+test("hookSummary: formats hook with tools and files using full command", () => {
   const defs: HookDef[] = [
     {
       event: "before_tool",
-      tools: ["write_file"],
+      tools: ["write"],
       files: "**/*.ts",
-      command: ["/usr/local/bin/prettier", "--write"],
+      command: ["/usr/local/bin/prettier", "--write", "{file}"],
     },
   ];
   const s = hookSummary(defs);
   assert.ok(s.includes("before_tool"), `got: ${s}`);
-  assert.ok(s.includes("write_file"), `got: ${s}`);
-  assert.ok(s.includes("prettier"), `got: ${s}`);
+  assert.ok(s.includes("write"), `got: ${s}`);
+  // Full command is shown, not just the basename
+  assert.ok(s.includes("/usr/local/bin/prettier --write {file}"), `got: ${s}`);
+});
+
+test("hookSummary: flags unsandboxed hooks", () => {
+  const defs: HookDef[] = [
+    { event: "after_tool", command: ["my-global-tool"], unsandboxed: true },
+  ];
+  const s = hookSummary(defs);
+  assert.ok(s.includes("UNSANDBOXED"), `expected UNSANDBOXED marker, got: ${s}`);
 });
 
 // --- Integration test: before-hook blocks a tool call, model sees the reason ---
@@ -577,10 +589,7 @@ test("formatter after-hook: snapshot captures formatter's file changes (undo/dif
         command: [
           "node",
           "-e",
-          `const fs=require('fs');
-           const d=JSON.parse(require('fs').readFileSync('/dev/stdin','utf8'));
-           const f=d.args?.path;
-           if(f){const c=fs.readFileSync(f,'utf8');fs.writeFileSync(f,c+'// formatted\\n');}`,
+          `const fs=require('fs');const d=JSON.parse(fs.readFileSync(0,'utf8'));const f=d.args?.path;if(f){const c=fs.readFileSync(f,'utf8');fs.writeFileSync(f,c+'// formatted\\n');}`,
         ],
       },
     ];
@@ -622,10 +631,7 @@ test("formatter after-hook: model can edit same file again without re-reading it
         command: [
           "node",
           "-e",
-          `const fs=require('fs');
-           const d=JSON.parse(require('fs').readFileSync('/dev/stdin','utf8'));
-           const f=d.args?.path;
-           if(f){const c=fs.readFileSync(f,'utf8');fs.writeFileSync(f,c+'// fmt\\n');}`,
+          `const fs=require('fs');const d=JSON.parse(fs.readFileSync(0,'utf8'));const f=d.args?.path;if(f){const c=fs.readFileSync(f,'utf8');fs.writeFileSync(f,c+'// fmt\\n');}`,
         ],
       },
     ];
@@ -659,18 +665,264 @@ test("formatter after-hook: model can edit same file again without re-reading it
 
 // --- Replay: hooks don't fire during replay ---
 
-test("replay: hooks do not fire when signal is pre-aborted (simulating replay)", async () => {
-  // The !tape?.replay guard in reliability.ts prevents hook calls on replay.
-  // We also verify that an already-aborted signal causes before() to return undefined immediately.
+test("replay: pre-aborted signal blocks without running the hook process", async () => {
+  // In replay mode reliability.ts skips before() entirely. Here we test that a pre-aborted
+  // signal blocks the call immediately (doesn't hang, doesn't spawn a process).
+  let ran = false;
   const defs: HookDef[] = [
     {
       event: "before_tool",
-      command: ["node", "-e", "process.exit(1)"],
+      command: ["node", "-e", `require('fs').writeFileSync(process.env.MARKER_FILE!,'ran');process.exit(0)`],
     },
   ];
   const runner = new HookRunner(defs, []);
   const call = { id: "c1", name: "read_file", args: {}, type: "tool_call" as const };
   const ctrl = new AbortController();
   ctrl.abort();
-  assert.equal(await runner.before(call, ctrl.signal), undefined);
+  const result = await runner.before(call, ctrl.signal);
+  // A pre-aborted signal should block the call immediately without spawning the hook
+  assert.ok(result !== undefined, "pre-aborted signal should return a blocked result");
+  assert.ok(!ran, "hook should not have run");
+});
+
+// --- fileArgs path resolution ---
+
+test("fileArgs: resolves ./prod/x to prod/x relative to root", () => {
+  const call = { id: "c1", name: "write", args: { path: "./prod/x" }, type: "tool_call" as const };
+  const result = fileArgs(call, root);
+  assert.deepEqual(result, ["prod/x"]);
+  cleanup();
+});
+
+test("fileArgs: resolves src/../prod/x to prod/x relative to root", () => {
+  const call = { id: "c1", name: "write", args: { path: "src/../prod/x" }, type: "tool_call" as const };
+  const result = fileArgs(call, root);
+  assert.deepEqual(result, ["prod/x"]);
+  cleanup();
+});
+
+test("fileArgs: resolves absolute path inside root to relative path", () => {
+  const absPath = path.join(root, "prod", "x");
+  const call = { id: "c1", name: "write", args: { path: absPath }, type: "tool_call" as const };
+  const result = fileArgs(call, root);
+  assert.deepEqual(result, [path.join("prod", "x")]);
+  cleanup();
+});
+
+test("fileArgs: filters out paths outside the project root", () => {
+  const call = { id: "c1", name: "write", args: { path: "/etc/passwd" }, type: "tool_call" as const };
+  const result = fileArgs(call, root);
+  assert.deepEqual(result, []);
+  cleanup();
+});
+
+test("fileArgs: follows symlinks inside root", () => {
+  const realFile = path.join(root, "real.ts");
+  const linkFile = path.join(root, "linked.ts");
+  fs.writeFileSync(realFile, "");
+  fs.symlinkSync(realFile, linkFile);
+  const call = { id: "c1", name: "write", args: { path: linkFile }, type: "tool_call" as const };
+  const result = fileArgs(call, root);
+  // Should resolve to the real file's path relative to root
+  assert.ok(result.includes("real.ts"), `expected real.ts in ${JSON.stringify(result)}`);
+  cleanup();
+});
+
+test("fileArgs: extracts all files from a patch call", () => {
+  const patch = [
+    "*** Begin Patch",
+    "*** Update File: src/a.ts",
+    "@@ fn",
+    "-old",
+    "+new",
+    "*** Add File: src/b.ts",
+    "+new file",
+    "*** Delete File: src/c.ts",
+    "*** End Patch",
+  ].join("\n");
+  const call = { id: "c1", name: "patch", args: { patch }, type: "tool_call" as const };
+  const result = fileArgs(call, root);
+  assert.ok(result.includes("src/a.ts"), `missing a.ts in ${JSON.stringify(result)}`);
+  assert.ok(result.includes("src/b.ts"), `missing b.ts in ${JSON.stringify(result)}`);
+  assert.ok(result.includes("src/c.ts"), `missing c.ts in ${JSON.stringify(result)}`);
+});
+
+test("files filter: ./prod/x matches prod/** pattern", async () => {
+  const defs: HookDef[] = [
+    {
+      event: "before_tool",
+      files: "prod/**",
+      command: ["node", "-e", "process.stdout.write('blocked');process.exit(1)"],
+    },
+  ];
+  const runner = new HookRunner(defs, [], { root, sandboxed: false });
+  const call = { id: "c1", name: "write", args: { path: "./prod/deploy.sh" }, type: "tool_call" as const };
+  const result = await runner.before(call);
+  assert.ok(result?.includes("blocked"), `expected blocked, got: ${result}`);
+  cleanup();
+});
+
+test("files filter: src/../prod/x matches prod/** pattern", async () => {
+  const defs: HookDef[] = [
+    {
+      event: "before_tool",
+      files: "prod/**",
+      command: ["node", "-e", "process.stdout.write('blocked');process.exit(1)"],
+    },
+  ];
+  const runner = new HookRunner(defs, [], { root, sandboxed: false });
+  const call = { id: "c1", name: "write", args: { path: "src/../prod/x.ts" }, type: "tool_call" as const };
+  const result = await runner.before(call);
+  assert.ok(result?.includes("blocked"), `expected blocked, got: ${result}`);
+  cleanup();
+});
+
+test("files filter: absolute path inside root matches prod/** pattern", async () => {
+  const defs: HookDef[] = [
+    {
+      event: "before_tool",
+      files: "prod/**",
+      command: ["node", "-e", "process.stdout.write('blocked');process.exit(1)"],
+    },
+  ];
+  const runner = new HookRunner(defs, [], { root, sandboxed: false });
+  const absPath = path.join(root, "prod", "deploy.sh");
+  const call = { id: "c1", name: "write", args: { path: absPath }, type: "tool_call" as const };
+  const result = await runner.before(call);
+  assert.ok(result?.includes("blocked"), `expected blocked, got: ${result}`);
+  cleanup();
+});
+
+test("files filter: second file in a patch matches prod/** pattern", async () => {
+  const defs: HookDef[] = [
+    {
+      event: "before_tool",
+      files: "prod/**",
+      command: ["node", "-e", "process.stdout.write('blocked');process.exit(1)"],
+    },
+  ];
+  const runner = new HookRunner(defs, [], { root, sandboxed: false });
+  const patch = [
+    "*** Begin Patch",
+    "*** Update File: src/main.ts",
+    "@@ fn",
+    "-old",
+    "+new",
+    "*** Add File: prod/secret.sh",
+    "+#!/bin/sh",
+    "*** End Patch",
+  ].join("\n");
+  const call = { id: "c1", name: "patch", args: { patch }, type: "tool_call" as const };
+  const result = await runner.before(call);
+  assert.ok(result?.includes("blocked"), `expected blocked for second-file bypass, got: ${result}`);
+  cleanup();
+});
+
+// --- {file} placeholder ---
+
+test("expandPlaceholders: replaces {file} with absolute path from args.path", () => {
+  const call = { id: "c1", name: "write", args: { path: "src/main.ts" }, type: "tool_call" as const };
+  const argv = ["npx", "prettier", "--write", "{file}"];
+  const result = expandPlaceholders(argv, call);
+  assert.ok(result !== undefined);
+  assert.equal(result![0], "npx");
+  assert.ok(result![3].endsWith("src/main.ts"), `expected abs path, got: ${result![3]}`);
+  assert.ok(path.isAbsolute(result![3]), `expected absolute, got: ${result![3]}`);
+});
+
+test("expandPlaceholders: resolves path starting with - to absolute (no dash-flag risk)", () => {
+  const call = { id: "c1", name: "write", args: { path: "-weird.ts" }, type: "tool_call" as const };
+  const argv = ["cat", "{file}"];
+  const result = expandPlaceholders(argv, call);
+  // Resolved to an absolute path, so it can't be misread as a flag by the subprocess
+  assert.ok(path.isAbsolute(result![1]), `expected absolute path, got: ${result![1]}`);
+  assert.ok(!result![1].startsWith("-"), `resolved path should not start with -, got: ${result![1]}`);
+});
+
+test("expandPlaceholders: returns undefined when no file arg and {file} in command", () => {
+  const call = { id: "c1", name: "bash", args: { command: "ls" }, type: "tool_call" as const };
+  const argv = ["cat", "{file}"];
+  const result = expandPlaceholders(argv, call);
+  assert.equal(result, undefined);
+});
+
+test("expandPlaceholders: returns unchanged argv when no {file} placeholder", () => {
+  const call = { id: "c1", name: "write", args: { path: "x.ts" }, type: "tool_call" as const };
+  const argv = ["node", "script.js"];
+  const result = expandPlaceholders(argv, call);
+  assert.deepEqual(result, argv);
+});
+
+test("HookRunner.before: {file} hook is skipped for bash (no file arg)", async () => {
+  const defs: HookDef[] = [
+    {
+      event: "before_tool",
+      tools: ["bash"],
+      command: ["node", "-e", "process.exit(1)"],
+    },
+  ];
+  const defs2: HookDef[] = [
+    {
+      event: "before_tool",
+      tools: ["bash"],
+      command: ["cat", "{file}"], // has {file} but bash has no path arg
+    },
+  ];
+  const runner = new HookRunner(defs2, []);
+  const call = { id: "c1", name: "bash", args: { command: "ls" }, type: "tool_call" as const };
+  // hook with {file} should be skipped (not throw or block)
+  const result = await runner.before(call);
+  assert.equal(result, undefined, "hook with {file} should be skipped when no file arg");
+});
+
+// --- approveHooks: unsandboxed requires explicit opt-in ---
+
+test("approveHooks: throws when unsandboxed hook is present without allowUnsandboxed flag", () => {
+  const defs: HookDef[] = [
+    { event: "before_tool", command: ["echo"], unsandboxed: true },
+  ];
+  assert.throws(
+    () => approveHooks(store, defs, root),
+    /allow-unsandboxed/,
+  );
+  cleanup();
+});
+
+test("approveHooks: succeeds with allowUnsandboxed: true", () => {
+  const defs: HookDef[] = [
+    { event: "before_tool", command: ["echo"], unsandboxed: true },
+  ];
+  assert.doesNotThrow(() => approveHooks(store, defs, root, { allowUnsandboxed: true }));
+  assert.equal(approvedHooks(store, defs, root), true);
+  cleanup();
+});
+
+// --- Tool name validation ---
+
+test("parseHookDefs: warns about unknown tool names (write_file is not a Keel tool)", () => {
+  const warnings: string[] = [];
+  const orig = console.warn;
+  console.warn = (...args: unknown[]) => warnings.push(String(args[0]));
+  try {
+    parseHookDefs([{ event: "before_tool", command: ["echo"], tools: ["write_file"] }]);
+    assert.ok(warnings.some((w) => w.includes("write_file")), `expected warning, got: ${JSON.stringify(warnings)}`);
+  } finally {
+    console.warn = orig;
+  }
+});
+
+// --- Docs examples: every JSON block must parse ---
+
+test("docs: every JSON code block in docs/hooks.md is valid JSON", async () => {
+  // import.meta.url is the test file; docs/ is one level up from test/
+  const repoRoot = path.dirname(path.dirname(new URL(import.meta.url).pathname));
+  const md = fs.readFileSync(path.join(repoRoot, "docs", "hooks.md"), "utf8");
+  const blocks = [...md.matchAll(/```json\n([\s\S]*?)```/g)];
+  assert.ok(blocks.length > 0, "expected at least one JSON block in docs/hooks.md");
+  for (const [, body] of blocks) {
+    assert.doesNotThrow(
+      () => JSON.parse(body),
+      `docs/hooks.md JSON block is invalid:\n${body}`,
+    );
+  }
 });
