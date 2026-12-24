@@ -30,6 +30,11 @@ export type ServerSession = {
   // re-sent to a client that reconnects after the browser was refreshed.
   pendingPermissions: Map<string, { question: Question; resolve: (answer: Answer) => void }>;
   undone: import("./store.ts").Change[];
+  // True when the session's folder is different from the server's root.
+  // These sessions are opened in read-only mode: the history can be read
+  // but no messages can be sent, because tools.ts resolves paths from
+  // process.cwd() (the server's folder), not the session's own folder.
+  readOnly?: boolean;
 };
 
 function sse(res: ServerResponse, event: object) {
@@ -169,31 +174,35 @@ export async function startServer(
     // For sessions from other project folders, load their own Store/config/settings.
     let sessStore = store;
     let sessSettings = settings;
-    let sessEnv = env;
+    const sessEnv = env;
     let sessConfig = config;
+
+    // Whether this session will be opened in read-only mode.
+    let readOnly = false;
 
     if (sessionId) {
       const folder = Store.findFolder(sessionId);
       if (!folder) throw new Error("session not found: " + sessionId);
       const realFolder = validateFolder(folder);
       if (realFolder !== store.root) {
+        // Session belongs to a different project folder. Open read-only: tools.ts
+        // resolves paths from process.cwd() (the server's root), so running agents
+        // for another folder would silently touch the wrong files.
+        readOnly = true;
         sessStore = new Store(realFolder);
-        sessSettings = loadSettings(sessStore);
-        sessEnv = { ...process.env };
-        for (const name of KEEL_ENV)
-          if (!sessSettings.permissions.passEnv?.includes(name)) delete sessEnv[name];
-        sessConfig = loadConfig(sessStore);
+        sessSettings = settings; // use server's settings for read-only display
+        sessConfig = config;
       }
     } else if (newFolder) {
       // New session in a caller-specified folder.
       const realFolder = validateFolder(newFolder);
       if (realFolder !== store.root) {
-        sessStore = new Store(realFolder);
-        sessSettings = loadSettings(sessStore);
-        sessEnv = { ...process.env };
-        for (const name of KEEL_ENV)
-          if (!sessSettings.permissions.passEnv?.includes(name)) delete sessEnv[name];
-        sessConfig = loadConfig(sessStore);
+        throw new Error(
+          "Cannot start a session in a different folder from the server. " +
+            "Run `keel serve` from " +
+            realFolder +
+            " to work in that folder.",
+        );
       }
     }
 
@@ -262,6 +271,7 @@ export async function startServer(
         clients,
         pendingPermissions,
         undone: [],
+        readOnly,
       };
       active.set(chat.saved.id, sess);
       return sess;
@@ -351,6 +361,8 @@ export async function startServer(
       if (live) {
         return json(res, {
           title: live.chat.saved.title,
+          readOnly: live.readOnly,
+          folder: live.readOnly ? live.chat.saved.folder : undefined,
           messages: live.chat.saved.messages.map((m) => ({
             role: m.role,
             parts: m.parts.filter((p) => p.type !== "reasoning"),
@@ -359,11 +371,13 @@ export async function startServer(
       }
       try {
         const folder = Store.findFolder(id);
-        const sessStore =
-          folder && folder !== store.root ? new Store(validateFolder(folder)) : store;
+        const isOtherFolder = folder && folder !== store.root;
+        const sessStore = isOtherFolder ? new Store(validateFolder(folder!)) : store;
         const saved = sessStore.load(id);
         return json(res, {
           title: saved.title,
+          readOnly: isOtherFolder ? true : undefined,
+          folder: isOtherFolder ? saved.folder : undefined,
           messages: saved.messages.map((m) => ({
             role: m.role,
             parts: m.parts.filter((p) => p.type !== "reasoning"),
@@ -494,6 +508,19 @@ export async function startServer(
       const id = parts[2];
       const sess = getSession(id);
       if (!sess) return notFound(res);
+      if (sess.readOnly) {
+        return json(
+          res,
+          {
+            error:
+              "This session is in a different folder from the server and is read-only. " +
+              "Run `keel serve` from " +
+              sess.chat.saved.folder +
+              " to send messages.",
+          },
+          403,
+        );
+      }
       if (sess.chat.busy) return json(res, { error: "busy" }, 409);
       // Refuse to overwrite if another instance saved this session since we loaded it.
       const currentMtime = sess.chat.store.mtime(sess.chat.saved.id);
