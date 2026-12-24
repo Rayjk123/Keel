@@ -2,8 +2,9 @@ import json
 import os
 import shlex
 from pathlib import Path
-from typing import override
+from typing import ClassVar, override
 
+from harbor.agents.capabilities import AgentCapabilities
 from harbor.agents.installed.base import BaseInstalledAgent, with_prompt_template
 from harbor.agents.installed.node_install import nvm_node_install_snippet
 from harbor.environments.base import BaseEnvironment
@@ -21,6 +22,11 @@ USAGE_FILE = "usage.json"
 
 
 class KeelAgent(BaseInstalledAgent):
+    capabilities: ClassVar[AgentCapabilities] = AgentCapabilities(
+        base_url=True,
+        skills=True,
+    )
+
     @staticmethod
     @override
     def name() -> str:
@@ -76,6 +82,8 @@ class KeelAgent(BaseInstalledAgent):
         }
         if os.environ.get("KEEL_API_KEY"):
             env["API_KEY"] = os.environ["KEEL_API_KEY"]
+        if self.skills_dir:
+            env["SKILLS_DIR"] = self.skills_dir
         await self.exec_as_agent(
             environment,
             command=(

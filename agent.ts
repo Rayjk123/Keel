@@ -53,8 +53,17 @@ export async function execute(
     if (run.restored && maxSteps < run.restored.step)
       throw new Halt("checkpoint_error", "maxSteps below saved step");
     if (run.coding.enabled) await run.coding.start();
+    let effectiveTask = task;
+    if (features.skills_support) {
+      const skillsDir = process.env.SKILLS_DIR;
+      if (skillsDir) {
+        const { loadSkillsFromDir } = await import("./features/skills.ts");
+        const skillsText = await loadSkillsFromDir(skillsDir);
+        if (skillsText) effectiveTask = task + skillsText;
+      }
+    }
     output = await withFileState(
-      () => adapter.loop(adapter, task, maxSteps, usage, features),
+      () => adapter.loop(adapter, effectiveTask, maxSteps, usage, features),
       options.conversation?.files,
     );
     run.tape?.check();
