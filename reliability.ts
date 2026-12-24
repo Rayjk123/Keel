@@ -15,7 +15,7 @@ import type { Message, Part, ToolCallPart } from "./messages.ts";
 import { graphHash, parseGraph } from "./features/verification-graph.ts";
 import { completionPolicies, profile, type CompletionPolicy, type Options } from "./config.ts";
 import { refreshFileAfterHook } from "./tools.ts";
-import { fileArgs } from "./cli/hooks.ts";
+import { fileArgs } from "./file-args.ts";
 
 const sessions = new WeakMap<Usage, Session>();
 export const session = (u: Usage) => sessions.get(u);
