@@ -31,6 +31,7 @@ import { Chat } from "./chat.ts";
 import { loadConfig, loadSettings } from "./config.ts";
 import { Guard, KEEL_ENV, readable, type Answer, type Question } from "./guard.ts";
 import { HookRunner } from "./hooks.ts";
+import { apiKeyForConnection } from "./models.ts";
 import { Snapshots } from "./snapshots.ts";
 import { Toolbox } from "./toolbox.ts";
 import { Store } from "./store.ts";
@@ -122,6 +123,18 @@ async function init(msg: InitMsg) {
 
   const snapshots = Snapshots.open(store.root, store.file("snapshots"));
   const saved = msg.sessionId ? store.load(msg.sessionId) : undefined;
+
+  // Restore the model choice the user made in a previous open of this session.
+  if (saved?.model) {
+    process.env.MODEL = saved.model;
+    if (saved.connection) {
+      const conn = saved.connection as import("../connections.ts").ConnectionName;
+      const apiKey = apiKeyForConnection(conn, process.env);
+      if (apiKey !== undefined) process.env.API_KEY = apiKey;
+      else delete process.env.API_KEY;
+    }
+    // Keep BASE_URL from the env (profile may have set it); do not clear it here.
+  }
 
   const listeners = {
     onMessage: (m: import("../messages.ts").Message) => {
@@ -294,21 +307,41 @@ async function init(msg: InitMsg) {
         return;
       }
       try {
-        // Update env vars — model.ts reads MODEL, BASE_URL, and connection reads process.env.
+        const conn =
+          (msg.connection as import("../connections.ts").ConnectionName | undefined) ??
+          chat.config.options.connection;
+
+        // Route the API key by destination so each service gets its own key and no
+        // key leaks to a different service or to the commands/hooks the model runs.
+        const apiKey = apiKeyForConnection(
+          conn as import("../connections.ts").ConnectionName | "openrouter",
+          process.env,
+        );
+        if (apiKey !== undefined) process.env.API_KEY = apiKey;
+        else delete process.env.API_KEY;
+
         process.env.MODEL = msg.model;
         if (msg.baseUrl) process.env.BASE_URL = msg.baseUrl;
         else delete process.env.BASE_URL;
+
+        // Clear per-model options that don't carry across connections.
+        delete process.env.EFFORT;
+        delete process.env.CONTEXT_WINDOW;
+
         // Update the connection in chat config (determines which wire is used).
         chat.config = {
           ...chat.config,
           model: msg.model,
           options: {
             ...chat.config.options,
-            connection:
-              (msg.connection as import("../connections.ts").ConnectionName | undefined) ??
-              chat.config.options.connection,
+            connection: conn,
           },
         };
+        // Persist the new model choice so it is restored on the next reopen.
+        // chat.saved is readonly but its fields are mutable.
+        (chat.saved as import("./store.ts").Saved).model = msg.model;
+        (chat.saved as import("./store.ts").Saved).connection = conn;
+        chat.save();
         emit({ type: "model_set", ok: true, model: msg.model });
       } catch (e) {
         emit({ type: "model_set", ok: false, error: (e as Error).message });

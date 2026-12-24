@@ -18,6 +18,9 @@ export type Saved = {
   messages: Message[];
   changes?: Change[];
   coding?: Conversation["coding"];
+  // The model and connection the user chose for this session (overrides the folder profile).
+  model?: string;
+  connection?: string;
 };
 
 export type Listed = Omit<Saved, "messages" | "changes" | "coding"> & {
@@ -210,10 +213,10 @@ export class Store {
     return undefined;
   }
 
-  // Keyword search across all saved sessions. Returns sessions where every term
-  // in `query` (split on whitespace, case-insensitive) appears somewhere in the
-  // session title or message text. Each result includes a short snippet showing
-  // the context of the first matching term.
+  // Keyword search across all saved sessions. Results are cached by file mtime
+  // to avoid re-parsing unchanged sessions on every keystroke.
+  private static _searchCache = new Map<string, { mtime: number; meta: Listed; corpus: string }>();
+
   static search(query: string): Array<Listed & { snippet: string }> {
     const terms = query
       .toLowerCase()
@@ -231,22 +234,48 @@ export class Store {
       if (!fs.existsSync(sessDir)) continue;
       for (const name of fs.readdirSync(sessDir)) {
         if (!name.endsWith(".json")) continue;
+        const filePath = path.join(sessDir, name);
         try {
-          const raw = JSON.parse(fs.readFileSync(path.join(sessDir, name), "utf8"));
-          if (raw?.version !== 1 || typeof raw.id !== "string") continue;
-          const { messages: _m, changes: _c, coding: _co, ...meta } = raw;
+          const mtime = fs.statSync(filePath).mtimeMs;
+          const cached = Store._searchCache.get(filePath);
 
-          // Build a flat corpus: title + all text/tool_result parts.
-          let corpus = (raw.title ?? "") + " ";
-          if (Array.isArray(raw.messages)) {
-            for (const msg of raw.messages) {
-              if (!Array.isArray(msg?.parts)) continue;
-              for (const p of msg.parts) {
-                if (p?.type === "text" && typeof p.text === "string") corpus += p.text + " ";
-                else if (p?.type === "tool_result" && typeof p.output === "string")
-                  corpus += p.output + " ";
+          let meta: Listed;
+          let corpus: string;
+
+          if (cached && cached.mtime === mtime) {
+            meta = cached.meta;
+            corpus = cached.corpus;
+          } else {
+            const raw = JSON.parse(fs.readFileSync(filePath, "utf8"));
+            if (raw?.version !== 1 || typeof raw.id !== "string") continue;
+            const { messages: _m, changes: _c, coding: _co, ...rest } = raw;
+            const folderMissing = typeof raw.folder === "string" && !fs.existsSync(raw.folder);
+            meta = { ...rest, folderMissing } as Listed;
+
+            // Build a flat corpus: title + all text, tool_call arguments and tool_result parts.
+            let c = (raw.title ?? "") + " ";
+            if (Array.isArray(raw.messages)) {
+              for (const msg of raw.messages) {
+                if (!Array.isArray(msg?.parts)) continue;
+                for (const p of msg.parts) {
+                  if (p?.type === "text" && typeof p.text === "string") c += p.text + " ";
+                  else if (p?.type === "tool_result" && typeof p.output === "string")
+                    c += p.output + " ";
+                  else if (p?.type === "tool_call") {
+                    // Include the tool name and all string argument values so
+                    // commands and file paths are found by search.
+                    if (typeof p.name === "string") c += p.name + " ";
+                    if (p.arguments && typeof p.arguments === "object") {
+                      for (const v of Object.values(p.arguments)) {
+                        if (typeof v === "string") c += v + " ";
+                      }
+                    }
+                  }
+                }
               }
             }
+            corpus = c;
+            Store._searchCache.set(filePath, { mtime, meta, corpus });
           }
 
           const lower = corpus.toLowerCase();
@@ -261,8 +290,7 @@ export class Store {
             corpus.slice(start, end).trim() +
             (end < corpus.length ? "…" : "");
 
-          const folderMissing = typeof raw.folder === "string" && !fs.existsSync(raw.folder);
-          results.push({ ...(meta as Listed), folderMissing, snippet });
+          results.push({ ...meta, snippet });
         } catch {}
       }
     }

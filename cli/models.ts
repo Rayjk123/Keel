@@ -14,10 +14,12 @@ export type ModelInfo = { id: string; name: string };
 export type ConnectionInfo = {
   id: ConnectionName | "openrouter";
   name: string;
-  where: string; // "Runs on this Mac" | "Sends to ..."
+  where: string;
   available: boolean;
   hint?: string; // set-up hint when not available
   models: ModelInfo[];
+  // Environment variable that holds the API key for this connection (empty for Ollama / claude-code).
+  apiKeyVar?: string;
 };
 
 // Static list of well-known Claude models available through claude-code.
@@ -65,22 +67,25 @@ export async function detectConnections(
 ): Promise<ConnectionInfo[]> {
   const [claudeOk, ollamaModels] = await Promise.all([checkClaudeCode(), listOllamaModels()]);
 
+  // Keys checked by name but NOT exposed to the picker or commands — the server
+  // must route them to API_KEY by destination when the worker is set up.
   const hasAnthropicKey = !!env.ANTHROPIC_API_KEY;
   const hasOpenRouterKey = !!env.OPENROUTER_API_KEY;
 
   return [
     {
       id: "claude-code" as const,
-      name: "Claude",
-      where: "Runs on this Mac",
+      name: "Claude (via claude CLI)",
+      where: "Sends your code to Anthropic, uses your Claude plan",
       available: claudeOk,
-      hint: claudeOk ? undefined : "Sign in with the claude command to use Claude",
+      // "claude --version" does not confirm sign-in; just check if the binary exists.
+      hint: claudeOk ? undefined : "Install and sign in to Claude Code to use this connection",
       models: claudeOk ? CLAUDE_MODELS : [],
     },
     {
       id: "openai" as const,
       name: "Ollama (local models)",
-      where: "Runs on this Mac",
+      where: "Runs on this machine — no data leaves",
       available: ollamaModels.length > 0,
       hint: ollamaModels.length === 0 ? "Start Ollama to use local models" : undefined,
       models: ollamaModels,
@@ -90,18 +95,31 @@ export async function detectConnections(
       name: "Anthropic API",
       where: "Sends your code to Anthropic",
       available: hasAnthropicKey,
-      hint: hasAnthropicKey ? undefined : "Set ANTHROPIC_API_KEY to use",
+      hint: hasAnthropicKey ? undefined : "Set ANTHROPIC_API_KEY to use the Anthropic API directly",
       models: hasAnthropicKey ? ANTHROPIC_MODELS : [],
+      apiKeyVar: "ANTHROPIC_API_KEY",
     },
     {
       id: "openrouter" as const,
       name: "OpenRouter",
       where: "Sends your code to OpenRouter",
       available: hasOpenRouterKey,
-      hint: hasOpenRouterKey ? undefined : "Set OPENROUTER_API_KEY to use",
+      hint: hasOpenRouterKey ? undefined : "Set OPENROUTER_API_KEY to use OpenRouter",
       models: [], // user enters model name manually
+      apiKeyVar: "OPENROUTER_API_KEY",
     },
   ];
+}
+
+// Resolve the API_KEY value for a given connection and env.
+// Returns undefined for connections that need no key (Ollama, claude-code).
+export function apiKeyForConnection(
+  connection: ConnectionName | "openrouter",
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  if (connection === "anthropic") return env.ANTHROPIC_API_KEY;
+  if (connection === "openrouter") return env.OPENROUTER_API_KEY;
+  return undefined; // openai/Ollama uses no key; claude-code is handled by the CLI
 }
 
 export type SessionModel = {

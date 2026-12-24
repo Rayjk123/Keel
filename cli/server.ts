@@ -705,7 +705,7 @@ export async function startServer(
 
     // GET /api/models?folder=... — available connections + models for the picker.
     if (method === "GET" && parts[0] === "api" && parts[1] === "models" && parts.length === 2) {
-      if (!tokenOk(req)) return forbidden(res);
+      if (!tokenOkGet(url)) return forbidden(res);
       const folderParam = new URL(req.url ?? "", "http://x").searchParams.get("folder");
       const folderPath = folderParam ? validateFolder(folderParam) : store.root;
       const folderStore = new Store(folderPath);
@@ -733,12 +733,19 @@ export async function startServer(
         saveToFolder?: boolean;
       };
       if (!body.model) return json(res, { error: "model is required" }, 400);
-      // Save to folder profile if requested.
+      // Look up the live session first — needed for busy check and folder.
+      const sess = getSession(id);
+      if (sess?.busy) return json(res, { error: "session is busy — wait for it to finish" }, 409);
+      // Save to folder profile if requested; use the session's own folder only.
       if (body.saveToFolder) {
-        const sess = getSession(id);
-        const folderPath = sess?.folder ?? store.root;
+        if (!sess)
+          return json(
+            res,
+            { error: "no live session — open it before saving the model to its folder" },
+            409,
+          );
         try {
-          const folderStore = new Store(folderPath);
+          const folderStore = new Store(sess.folder);
           saveFolderModel(folderStore, {
             model: body.model,
             connection: (body.connection as import("../connections.ts").ConnectionName) ?? "openai",
@@ -749,9 +756,7 @@ export async function startServer(
         }
       }
       // If session is active, tell the worker to switch model.
-      const sess = getSession(id);
-      if (!sess) return json(res, { ok: true }); // no live session, folder profile was updated
-      if (sess.busy) return json(res, { error: "session is busy — wait for it to finish" }, 409);
+      if (!sess) return json(res, { ok: true }); // no live session, nothing else to do
       const result = await new Promise<{ ok: boolean; model?: string; error?: string }>(
         (resolve) => {
           sess.pending.setModel = { resolve };
