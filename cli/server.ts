@@ -75,9 +75,19 @@ function forbidden(res: ServerResponse) {
 // add it to the map once the first message is sent.
 function validateFolder(folder: string): string {
   if (!path.isAbsolute(folder)) throw new Error("folder must be an absolute path");
-  const real = fs.realpathSync(folder);
-  if (!fs.statSync(real).isDirectory()) throw new Error("not a directory: " + real);
-  return real;
+  try {
+    const real = fs.realpathSync(folder);
+    if (!fs.statSync(real).isDirectory()) throw new Error("not a directory: " + real);
+    return real;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") {
+      throw Object.assign(new Error("This session's folder no longer exists: " + folder), {
+        folderMissing: true,
+        missingFolder: folder,
+      });
+    }
+    throw e;
+  }
 }
 
 export async function startServer(
@@ -359,7 +369,22 @@ export async function startServer(
             parts: m.parts.filter((p) => p.type !== "reasoning"),
           })),
         });
-      } catch {
+      } catch (e) {
+        // If the original project folder is gone, still serve the history (read-only).
+        if ((e as { folderMissing?: boolean }).folderMissing) {
+          const saved = Store.loadRaw(id);
+          if (saved) {
+            return json(res, {
+              title: saved.title,
+              folderMissing: true,
+              folder: saved.folder,
+              messages: saved.messages.map((m) => ({
+                role: m.role,
+                parts: m.parts.filter((p) => p.type !== "reasoning"),
+              })),
+            });
+          }
+        }
         return notFound(res);
       }
     }
@@ -387,8 +412,12 @@ export async function startServer(
         // Open the existing session.
         try {
           sess = await openSession(id);
-        } catch {
-          sse(res, { type: "error", message: "session not found" });
+        } catch (e) {
+          const err = e as { folderMissing?: boolean; missingFolder?: string };
+          const message = err.folderMissing
+            ? "This session's folder no longer exists: " + (err.missingFolder ?? "unknown")
+            : "session not found";
+          sse(res, { type: "error", message });
           res.end();
           return;
         }

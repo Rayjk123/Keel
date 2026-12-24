@@ -903,6 +903,93 @@ test("POST open and send work for a session in a second folder", async () => {
   }
 });
 
+test("history returns folderMissing and messages when the project folder is gone", async () => {
+  const goneDir = "/tmp/keel-test-gone-folder-" + Date.now();
+  const kh = process.env.KEEL_HOME!;
+  const proj = path.join(kh, "projects", "gone-proj-abc123", "sessions");
+  fs.mkdirSync(proj, { recursive: true });
+  const goneId = "20991224-gg01-aabbcc";
+  fs.writeFileSync(
+    path.join(proj, goneId + ".json"),
+    JSON.stringify({
+      version: 1,
+      id: goneId,
+      folder: goneDir,
+      title: "Session in gone folder",
+      created: new Date().toISOString(),
+      updated: new Date().toISOString(),
+      turns: 1,
+      messages: [{ role: "user", parts: [{ type: "text", text: "hello from the past" }] }],
+    }),
+  );
+
+  const data = await getWithToken(`/api/sessions/${goneId}/history`).then((r) => r.json());
+  assert.strictEqual(data.folderMissing, true, "history must report folderMissing");
+  assert.strictEqual(data.folder, goneDir, "history must include the missing folder path");
+  assert.ok(data.messages?.length === 1, "history must still include messages");
+  assert.strictEqual(data.title, "Session in gone folder", "history must include the title");
+});
+
+test("Store.listAll marks sessions as folderMissing when their project folder is gone", async () => {
+  const goneDir = "/tmp/keel-test-gone-listall-" + Date.now();
+  const kh = process.env.KEEL_HOME!;
+  const proj = path.join(kh, "projects", "gone-listall-abc123", "sessions");
+  fs.mkdirSync(proj, { recursive: true });
+  const goneId = "20991224-gg02-aabbcc";
+  fs.writeFileSync(
+    path.join(proj, goneId + ".json"),
+    JSON.stringify({
+      version: 1,
+      id: goneId,
+      folder: goneDir,
+      title: "Gone folder session",
+      created: new Date().toISOString(),
+      updated: new Date().toISOString(),
+      turns: 1,
+      messages: [],
+    }),
+  );
+
+  const { Store: S } = await import("../cli/store.ts");
+  const all = S.listAll();
+  const found = all.find((s) => s.id === goneId);
+  assert.ok(found, "listAll must include the gone-folder session");
+  assert.strictEqual(found?.folderMissing, true, "listAll must mark it folderMissing");
+});
+
+test("SSE events endpoint returns a helpful error message when the project folder is gone", async () => {
+  const goneDir = "/tmp/keel-test-gone-sse-" + Date.now();
+  const kh = process.env.KEEL_HOME!;
+  const proj = path.join(kh, "projects", "gone-sse-abc123", "sessions");
+  fs.mkdirSync(proj, { recursive: true });
+  const goneId = "20991224-gg03-aabbcc";
+  fs.writeFileSync(
+    path.join(proj, goneId + ".json"),
+    JSON.stringify({
+      version: 1,
+      id: goneId,
+      folder: goneDir,
+      title: "SSE gone folder",
+      created: new Date().toISOString(),
+      updated: new Date().toISOString(),
+      turns: 1,
+      messages: [],
+    }),
+  );
+
+  const events = await collectSSE(goneId, (evts) => evts.some((e) => (e as { type: string }).type === "error"), 5000);
+  const err = events.find((e) => (e as { type: string }).type === "error") as { type: string; message: string } | undefined;
+  assert.ok(err, "SSE must emit an error event for a gone-folder session");
+  assert.ok(
+    err?.message?.includes("no longer exists"),
+    `error message must mention the folder is gone; got: ${JSON.stringify(err?.message)}`,
+  );
+  assert.ok(
+    err?.message?.includes(goneDir),
+    `error message must include the missing path; got: ${JSON.stringify(err?.message)}`,
+  );
+});
+
 test("Allow always in folder A does not carry over to folder B", async () => {
   // Set up folder B with its own store and profile.
   const folderB = fs.mkdtempSync(path.join(os.tmpdir(), "keel-folderB-"));

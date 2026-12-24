@@ -20,7 +20,9 @@ export type Saved = {
   coding?: Conversation["coding"];
 };
 
-export type Listed = Omit<Saved, "messages" | "changes" | "coding">;
+export type Listed = Omit<Saved, "messages" | "changes" | "coding"> & {
+  folderMissing?: boolean;
+};
 export const home = () => path.resolve(process.env.KEEL_HOME || path.join(os.homedir(), ".keel"));
 
 // Replace a file in one step, so a crash never leaves half of it.
@@ -142,7 +144,8 @@ export class Store {
             typeof raw.turns === "number"
           ) {
             const { messages: _m, changes: _c, coding: _co, ...rest } = raw;
-            all.push(rest as Listed);
+            const folderMissing = !fs.existsSync(raw.folder);
+            all.push({ ...rest, folderMissing } as Listed);
           }
         } catch {}
       }
@@ -163,6 +166,33 @@ export class Store {
           if (typeof raw?.folder === "string") return raw.folder;
         } catch {}
       }
+    }
+    return undefined;
+  }
+
+  // Load a session's full data from KEEL_HOME without requiring the original
+  // project folder to exist. Used when a folder has been deleted.
+  static loadRaw(id: string): Saved | undefined {
+    if (!/^[\w-]{1,64}$/.test(id)) return undefined;
+    const projectsDir = path.join(home(), "projects");
+    if (!fs.existsSync(projectsDir)) return undefined;
+    for (const proj of fs.readdirSync(projectsDir)) {
+      const f = path.join(projectsDir, proj, "sessions", id + ".json");
+      if (!fs.existsSync(f)) continue;
+      try {
+        const raw = JSON.parse(fs.readFileSync(f, "utf8")) as Saved;
+        if (
+          raw?.version !== 1 ||
+          raw.id !== id ||
+          ![raw.title, raw.created, raw.updated].every((v) => typeof v === "string") ||
+          !Number.isSafeInteger(raw.turns) ||
+          !Array.isArray(raw.messages) ||
+          !raw.messages.every((m) => m && typeof m.role === "string" && Array.isArray(m.parts))
+        )
+          continue;
+        settle(raw.messages);
+        return raw;
+      } catch {}
     }
     return undefined;
   }
