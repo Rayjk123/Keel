@@ -62,7 +62,7 @@ const BASE = [
   "textReplies",
   "loopRepeats",
   "staleSteps",
-  "commandTimeoutCap",
+  "commandTimeoutFixed",
 ];
 const MODEL = /^(scripted\/[a-z-]+|ollama\/[A-Za-z0-9._:/-]+|hosted\/[A-Za-z0-9._:/-]+)$/;
 

@@ -23,58 +23,108 @@ import type { Features } from "./index.ts";
 import type { TextReplies } from "./registry.ts";
 import { reasoningOf, reasoningParts, type Reasoning } from "./reasoning-replay.ts";
 
-const TRANSCRIPT_PATH = "/work/transcript.json";
+// Transcript lives outside /work so it is never a task deliverable, never appears in the
+// model's own file listings, and does not get picked up by grading.
+const TRANSCRIPT_PATH = "/tmp/keel-transcript.json";
 
-type TranscriptEntry = { role: string; content: string };
+type WireToolCallFull = { id: string; type: "function"; function: { name: string; arguments: string } };
+type TranscriptWireMessage =
+  | { role: "user"; content: string }
+  | { role: "assistant"; content: string | null; tool_calls?: WireToolCallFull[] }
+  | { role: "tool"; tool_call_id: string; content: string };
 
-function serializeTranscript(messages: Message[]): TranscriptEntry[] {
-  const out: TranscriptEntry[] = [];
-  for (const m of messages) {
-    if (m.role === "system") continue;
-    const content =
-      m.role === "tool"
-        ? m.parts
-            .flatMap((p) => (p.type === "tool_result" ? [p.output] : []))
-            .join("\n")
-        : textOf(m.parts);
-    if (content !== undefined) out.push({ role: m.role, content });
-  }
-  return out;
+function messagesToTranscript(messages: Message[]): TranscriptWireMessage[] {
+  let callId = 0;
+  return messages.flatMap((m): TranscriptWireMessage[] => {
+    if (m.role === "system") return [];
+    if (m.role === "user") return [{ role: "user", content: textOf(m.parts) ?? "" }];
+    if (m.role === "tool") {
+      return m.parts.flatMap((p): TranscriptWireMessage[] =>
+        p.type === "tool_result"
+          ? [{ role: "tool", tool_call_id: p.callId, content: p.output }]
+          : [],
+      );
+    }
+    if (m.role === "assistant") {
+      const calls = toolCallsOf(m.parts).map((c) => ({
+        id: c.id ?? `call_${callId++}`,
+        type: "function" as const,
+        function: { name: c.name, arguments: c.args instanceof BadArguments ? c.args.raw : JSON.stringify(c.args ?? {}) },
+      }));
+      const text = textOf(m.parts);
+      const reasoning = reasoningOf(m.parts);
+      if (calls.length) return [{ role: "assistant", content: text || null, tool_calls: calls, ...reasoning }];
+      return [{ role: "assistant", content: text ?? null, ...reasoning }];
+    }
+    return [];
+  });
 }
 
 function writeTranscript(messages: Message[], path: string): string {
-  const data = JSON.stringify(serializeTranscript(messages), null, 2);
+  const data = JSON.stringify(messagesToTranscript(messages), null, 2);
   writeFileSync(path, data, "utf8");
   return data;
 }
 
-function applyTranscriptEdit(original: Message[], path: string): Message[] | undefined {
+// Returns rebuilt messages on a valid edit, Error on parse/validation failure, undefined if unchanged.
+function readTranscriptEdit(path: string, lastTranscript: string, original: Message[]): Message[] | Error | undefined {
   let raw: string;
+  try { raw = readFileSync(path, "utf8"); } catch { return undefined; }
+  if (raw === lastTranscript) return undefined;
+  let wire: TranscriptWireMessage[];
   try {
-    raw = readFileSync(path, "utf8");
-  } catch {
-    return undefined;
-  }
-  let entries: TranscriptEntry[];
-  try {
-    entries = JSON.parse(raw);
-    if (!Array.isArray(entries)) return undefined;
-  } catch {
-    return undefined;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Error("transcript must be a JSON array");
+    for (const [i, w] of parsed.entries()) {
+      if (!w || typeof w !== "object" || typeof w.role !== "string")
+        return new Error(`entry ${i}: must have a role string`);
+      if (w.role === "user" && typeof w.content !== "string")
+        return new Error(`entry ${i}: user content must be a string`);
+      if (w.role === "assistant" && w.content !== null && typeof w.content !== "string")
+        return new Error(`entry ${i}: assistant content must be a string or null`);
+      if (w.role === "tool" && (typeof w.tool_call_id !== "string" || typeof w.content !== "string"))
+        return new Error(`entry ${i}: tool entry needs tool_call_id and content strings`);
+      if (!["user", "assistant", "tool"].includes(w.role))
+        return new Error(`entry ${i}: unknown role "${w.role}"`);
+    }
+    wire = parsed;
+  } catch (e) {
+    return new Error("invalid JSON: " + (e as Error).message);
   }
   const system = original.find((m) => m.role === "system");
   const rebuilt: Message[] = system ? [system] : [];
-  for (const e of entries) {
-    if (e.role === "tool") {
-      rebuilt.push({
-        role: "tool",
-        parts: [{ type: "tool_result", callId: "edited", output: e.content, isError: false }],
-      });
-    } else if (e.role === "user" || e.role === "assistant") {
-      rebuilt.push(say(e.role as "user" | "assistant", e.content));
+  for (const w of wire) {
+    if (w.role === "user") {
+      rebuilt.push(say("user", w.content));
+    } else if (w.role === "assistant") {
+      const parts = reasoningParts(w as Parameters<typeof reasoningParts>[0]);
+      if (w.content) parts.push({ type: "text", text: w.content });
+      for (const call of w.tool_calls ?? []) {
+        parts.push({ type: "tool_call", id: call.id, name: call.function.name, args: parseArguments(call.function.arguments) });
+      }
+      rebuilt.push({ role: "assistant", parts });
+    } else if (w.role === "tool") {
+      rebuilt.push({ role: "tool", parts: [{ type: "tool_result", callId: w.tool_call_id, output: w.content, isError: false }] });
     }
   }
   return rebuilt;
+}
+
+// Wrap an adapter to strip the `timeout` parameter from the bash tool, used when the
+// framework fixes the timeout and the model should not know it can be changed.
+function withFixedBashTimeout(adapter: Adapter): Adapter {
+  return {
+    ...adapter,
+    toWire(messages, tools) {
+      const filtered = tools.map((t) => {
+        if (t.name !== "bash") return t;
+        const { timeout: _drop, ...props } = (t.parameters?.properties ?? {}) as Record<string, unknown>;
+        const req = ((t.parameters?.required as string[]) ?? []).filter((r) => r !== "timeout");
+        return { ...t, parameters: { ...t.parameters, properties: props, required: req } };
+      });
+      return adapter.toWire(messages, filtered);
+    },
+  };
 }
 
 type WireToolCall = { id?: string; type?: string; function: { name: string; arguments: unknown } };
@@ -228,29 +278,32 @@ export async function nativeLoop(
   let pending = run.restored?.pending;
   const startTime = Date.now();
   let lastTranscript: string | undefined;
+  // contextMessages is what the LLM sees; diverges from messages when the model edits the transcript.
+  // messages is the trace (original history). Both are identical until the first edit.
+  let contextMessages: Message[] = messages;
+  let ctxDiverged = false;
+  // commandTimeoutFixed: use a fixed bash timeout and don't expose the timeout param to the model.
+  const timeoutFixed = run.options.commandTimeoutFixed;
+  const effectiveAdapter = timeoutFixed !== undefined ? withFixedBashTimeout(adapter) : adapter;
+  // Per-request input token count (for meter "ctx" display).
+  let lastCtxTokens = 0;
+  // Write the transcript before the first LLM call so changes by bash are detectable on the first turn.
+  if (features.editable_transcript) {
+    try { lastTranscript = writeTranscript(contextMessages, TRANSCRIPT_PATH); } catch { /* non-fatal */ }
+  }
   for (let step = run.restored?.step ?? 0; step < maxSteps; step++) {
-    run.save({ messages, step, pending });
+    run.save({ messages: contextMessages, step, pending });
     run.check();
     if (rec) rec.step = step + 1;
-    // Editable transcript: apply any edits the model made since the last write.
-    if (features.editable_transcript && lastTranscript !== undefined) {
-      let current: string;
-      try { current = readFileSync(TRANSCRIPT_PATH, "utf8"); } catch { current = ""; }
-      if (current !== lastTranscript) {
-        const edited = applyTranscriptEdit(messages, TRANSCRIPT_PATH);
-        if (edited) {
-          messages.length = 0;
-          messages.push(...edited);
-        }
-        lastTranscript = current;
-      }
-    }
     let msg: Message;
+    const preCallInputTokens = usage.input_tokens ?? 0;
     try {
-      msg = await next(adapter, messages, usage);
+      msg = await next(effectiveAdapter, contextMessages, usage);
+      lastCtxTokens = (usage.input_tokens ?? 0) - preCallInputTokens;
       rejected.clear();
     } catch (error) {
       rejected.answer(error, messages);
+      if (ctxDiverged) rejected.answer(error, contextMessages);
       pending = undefined;
       continue;
     }
@@ -258,6 +311,7 @@ export async function nativeLoop(
     if (cutOff) {
       pending = undefined;
       messages.push(cutOff);
+      if (ctxDiverged) contextMessages.push(cutOff);
       continue;
     }
     const calls = toolCallsOf(msg.parts);
@@ -267,10 +321,10 @@ export async function nativeLoop(
       continue;
     }
     messages.push(msg);
+    if (ctxDiverged) contextMessages.push(msg);
     run.options.onMessage?.(msg);
     if (calls.length) {
       pending = undefined;
-      const timeoutCap = run.options.commandTimeoutCap;
       const parts = await run.batch(calls, messages, async (c) => {
         const extra = run.options.extra;
         if (
@@ -284,8 +338,8 @@ export async function nativeLoop(
         console.error(describeCall(c));
         const guard = run.options.guard;
         const bashArgs =
-          timeoutCap !== undefined
-            ? { ...(c.args as Record<string, unknown>), timeout: timeoutCap }
+          timeoutFixed !== undefined
+            ? { ...(c.args as Record<string, unknown>), timeout: timeoutFixed }
             : c.args;
         const result = await asyncShell(
           bashArgs,
@@ -295,23 +349,42 @@ export async function nativeLoop(
         const output = guard ? guard.explain(c, result.output) : result.output;
         return { type: "tool_result", callId: c.id, ...result, output };
       });
-      messages.push({ role: "tool", parts });
-      run.options.onMessage?.({ role: "tool", parts });
-      // Meter: append a status footer so the model can see turn, tokens, and elapsed time.
+      const toolMsg: Message = { role: "tool", parts };
+      messages.push(toolMsg);
+      if (ctxDiverged) contextMessages.push(toolMsg);
+      run.options.onMessage?.(toolMsg);
+      // Editable transcript: check for edits the model made via bash BEFORE overwriting.
+      // The check and write must both happen here, after tool execution.
+      if (features.editable_transcript) {
+        if (lastTranscript !== undefined) {
+          const editResult = readTranscriptEdit(TRANSCRIPT_PATH, lastTranscript, contextMessages);
+          if (editResult instanceof Error) {
+            const note = say("user", `[transcript edit was rejected: ${editResult.message}]`, true);
+            messages.push(note);
+            if (ctxDiverged) contextMessages.push(note);
+          } else if (editResult !== undefined) {
+            const note = say("user", "[transcript was edited by model]", true);
+            messages.push(note);
+            contextMessages = editResult;
+            ctxDiverged = true;
+          }
+        }
+        try { lastTranscript = writeTranscript(contextMessages, TRANSCRIPT_PATH); } catch { /* non-fatal */ }
+      }
+      // Meter: show the current context size (prompt tokens of the last request) and cumulative totals.
       if (features.turn_meter) {
         const elapsedS = Math.round((Date.now() - startTime) / 1000);
-        const totalTokens = (usage.input_tokens ?? 0) + (usage.output_tokens ?? 0);
-        const footer = `Turn ${step + 1} | ${totalTokens.toLocaleString()} ctx tokens | local | ${elapsedS}s elapsed`;
-        messages.push(say("user", footer, true));
-      }
-      // Editable transcript: write after tool results so the model sees the current state.
-      if (features.editable_transcript) {
-        try { lastTranscript = writeTranscript(messages, TRANSCRIPT_PATH); } catch { /* non-fatal */ }
+        const totalIn = (usage.input_tokens ?? 0).toLocaleString();
+        const totalOut = (usage.output_tokens ?? 0).toLocaleString();
+        const footer = `Turn ${step + 1} | ctx: ${lastCtxTokens.toLocaleString()} tok in | cumulative: ${totalIn} in + ${totalOut} out | local | ${elapsedS}s`;
+        const meterMsg = say("user", footer, true);
+        messages.push(meterMsg);
+        if (ctxDiverged) contextMessages.push(meterMsg);
       }
       try {
         run.observe(calls, parts, messages);
       } finally {
-        run.save({ messages, step: step + 1 });
+        run.save({ messages: contextMessages, step: step + 1 });
       }
       continue;
     }

@@ -74,10 +74,15 @@ function run(replies: Reply[], features: Features, native = true) {
 }
 
 describe("parseFeatures", () => {
-  test("turns everything on when nothing is set", () => {
+  test("turns everything on when nothing is set, except opt-in features", () => {
     assert.deepEqual(parseFeatures(), ALL);
     assert.deepEqual(parseFeatures(""), ALL);
-    assert.ok(Object.values(ALL).every(Boolean));
+    // turn_meter and editable_transcript are opt-in: explicitly off in ALL, not enabled by default.
+    assert.equal(ALL.turn_meter, false);
+    assert.equal(ALL.editable_transcript, false);
+    // All other features are on.
+    const { turn_meter: _tm, editable_transcript: _et, ...rest } = ALL;
+    assert.ok(Object.values(rest).every(Boolean));
   });
 
   test("switches single features off and on", () => {
@@ -104,10 +109,10 @@ describe("parseFeatures", () => {
   });
 
   test("describes what is off", () => {
-    assert.equal(describeFeatures(ALL), "features: all on");
+    assert.equal(describeFeatures(ALL), "features: all on except turn_meter, editable_transcript");
     assert.equal(
       describeFeatures(without("streaming", "cut_off_retry")),
-      "features: all on except streaming, cut_off_retry",
+      "features: all on except streaming, cut_off_retry, turn_meter, editable_transcript",
     );
   });
 

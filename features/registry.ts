@@ -73,5 +73,5 @@ export const registry = [
   { name: "system_prompt", path: "systemPrompt", default: "default", choices: systemPrompts },
   { name: "text_replies", path: "textReplies", default: "strict", choices: textReplies },
   { name: "resource_feedback", path: "resourceFeedback", default: false, choices: [false, true] },
-  { name: "command_timeout_cap", path: "commandTimeoutCap", default: null },
+  { name: "command_timeout_fixed", path: "commandTimeoutFixed", default: null },
 ];

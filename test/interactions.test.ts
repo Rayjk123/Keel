@@ -63,7 +63,7 @@ test("all feature configurations finish a deterministic exchange in the selected
     );
   }
   const names = Object.keys(FEATURES);
-  assert.equal(names.length, 12);
+  assert.equal(names.length, 14);
   for (let mask = 0; mask < 2 ** names.length; mask++) {
     const flags = Object.fromEntries(
       names.map((name, i) => [name, !!(mask & (1 << i))]),

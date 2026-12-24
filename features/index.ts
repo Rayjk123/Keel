@@ -25,17 +25,20 @@ export type Features = Record<Feature, boolean> & Partial<Record<CodingName, boo
 const NAMES = Object.keys(FEATURES) as Feature[];
 const every = (on: boolean) => Object.fromEntries(NAMES.map((n) => [n, on])) as Features;
 
-export const ALL: Features = every(true);
+export const ALL: Features = { ...every(true), turn_meter: false, editable_transcript: false };
+
+// Features that must be explicitly requested; "all" does not enable them.
+const OPT_IN: Feature[] = ["turn_meter", "editable_transcript"];
 
 export function parseFeatures(spec = ""): Features {
   const features = every(true);
-  // Opt-in only: these change the message format and must not activate by default.
-  features.turn_meter = false;
-  features.editable_transcript = false;
+  for (const f of OPT_IN) features[f] = false;
   for (const token of spec.split(/[\s,]+/).filter(Boolean)) {
     if (token === "all" || token === "none") {
       for (const k of codingNames) delete features[k];
       Object.assign(features, every(token === "all"));
+      // "all" does not enable opt-in features; only explicit name tokens do.
+      if (token === "all") for (const f of OPT_IN) features[f] = false;
       continue;
     }
     const name = token.replace(/^[+-]/, "");
