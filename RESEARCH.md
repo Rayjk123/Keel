@@ -84,3 +84,11 @@ Next priorities
 1. P0. Supply relevant TypeScript signatures automatically, then evaluate isolated compiler feedback against the same tasks. Two Sol retries involved types outside the visible source file.
 2. P0. Preserve separate CLI and Keel usage accounting for proxy runs. Keep guard stops distinct from patch quality.
 3. P1. Test a seeded proposal workspace with one visible path and a no-change check. Hold the transport and file access constant before comparing models.
+
+## 34-task harness comparison
+
+Three local models (Qwen3-Coder 30B, GPT-OSS 20B, Devstral 24B) ran 34 compare-split tasks under four setups: bare (native bash, no Keel), no-checks (Keel in observe mode), checks-only (visible checks stop the run on failure), and checks-and-repair (up to three repair loops). 952 runs total; Qwen and GPT-OSS ran 3 reps each, Devstral ran 1.
+
+Keel in observe mode made no detectable difference for Qwen (−1 pp, p=1.000) but significantly helped GPT-OSS (+18 pp, p=0.008). Both capable models were substantially hurt by check-stop mode (Qwen −59 pp; GPT-OSS −61 pp; both p<0.001 after Holm correction), mainly because visible checks rejected 75–89% of correct answers on the new 26 tasks. Checks-and-repair recovered only 7 pp (Qwen) and 4 pp (GPT-OSS) over checks-only while multiplying token use 3–9×. Devstral rarely passed any task regardless of setup and returned incomplete verdicts (1 rep only). Visible checks did reliably cut false finishes across all models, but at a heavy pass-rate cost for the two capable models.
+
+[Full results and exploratory check-accuracy analysis](eval/results/compare36/README.md).
