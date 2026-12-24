@@ -588,7 +588,7 @@ export class Session {
         }
         // Before-tool hooks run after the guard passes; a non-zero exit or crash blocks the call.
         if (!this.tape?.replay) {
-          const hookOutput = this.options.toolHooks?.before(call, this.signal);
+          const hookOutput = await this.options.toolHooks?.before(call, this.signal);
           if (hookOutput !== undefined) {
             ran = false;
             trace(this.usage)?.event("tool.hook_blocked", { name: call.name });
@@ -626,7 +626,7 @@ export class Session {
         this.control.tag(call, part);
         // After-tool hooks report a problem to the model; they cannot undo the tool call.
         if (!this.tape?.replay && ran && part.type === "tool_result") {
-          const problem = this.options.toolHooks?.after(
+          const problem = await this.options.toolHooks?.after(
             call,
             part.output,
             part.isError ?? false,

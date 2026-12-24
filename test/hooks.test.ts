@@ -87,7 +87,7 @@ function cleanup() {
 
 // --- Unit tests for HookRunner ---
 
-test("HookRunner.before: no hooks returns undefined", () => {
+test("HookRunner.before: no hooks returns undefined", async () => {
   const runner = new HookRunner([]);
   const call = {
     id: "c1",
@@ -95,10 +95,10 @@ test("HookRunner.before: no hooks returns undefined", () => {
     args: { path: "foo.ts" },
     type: "tool_call" as const,
   };
-  assert.equal(runner.before(call), undefined);
+  assert.equal(await runner.before(call), undefined);
 });
 
-test("HookRunner.before: hook that exits zero passes through", () => {
+test("HookRunner.before: hook that exits zero passes through", async () => {
   const defs: HookDef[] = [
     {
       event: "before_tool",
@@ -113,10 +113,10 @@ test("HookRunner.before: hook that exits zero passes through", () => {
     args: { path: "x.ts", content: "" },
     type: "tool_call" as const,
   };
-  assert.equal(runner.before(call), undefined);
+  assert.equal(await runner.before(call), undefined);
 });
 
-test("HookRunner.before: hook that exits non-zero blocks with stdout", () => {
+test("HookRunner.before: hook that exits non-zero blocks with stdout", async () => {
   const defs: HookDef[] = [
     {
       event: "before_tool",
@@ -125,11 +125,11 @@ test("HookRunner.before: hook that exits non-zero blocks with stdout", () => {
   ];
   const runner = new HookRunner(defs);
   const call = { id: "c1", name: "write_file", args: {}, type: "tool_call" as const };
-  const result = runner.before(call);
+  const result = await runner.before(call);
   assert.ok(result?.includes("no writes"), `expected block message, got: ${result}`);
 });
 
-test("HookRunner.before: tool filter — wrong tool skips hook", () => {
+test("HookRunner.before: tool filter — wrong tool skips hook", async () => {
   const defs: HookDef[] = [
     {
       event: "before_tool",
@@ -139,10 +139,10 @@ test("HookRunner.before: tool filter — wrong tool skips hook", () => {
   ];
   const runner = new HookRunner(defs);
   const call = { id: "c1", name: "read_file", args: {}, type: "tool_call" as const };
-  assert.equal(runner.before(call), undefined);
+  assert.equal(await runner.before(call), undefined);
 });
 
-test("HookRunner.before: wildcard tool matches any tool", () => {
+test("HookRunner.before: wildcard tool matches any tool", async () => {
   const defs: HookDef[] = [
     {
       event: "before_tool",
@@ -152,11 +152,11 @@ test("HookRunner.before: wildcard tool matches any tool", () => {
   ];
   const runner = new HookRunner(defs);
   const call = { id: "c1", name: "anything", args: {}, type: "tool_call" as const };
-  const result = runner.before(call);
+  const result = await runner.before(call);
   assert.ok(result?.includes("blocked"));
 });
 
-test("HookRunner.before: file filter — matching file is blocked", () => {
+test("HookRunner.before: file filter — matching file is blocked", async () => {
   const defs: HookDef[] = [
     {
       event: "before_tool",
@@ -171,10 +171,10 @@ test("HookRunner.before: file filter — matching file is blocked", () => {
     args: { path: "src/util/foo.ts" },
     type: "tool_call" as const,
   };
-  assert.ok(runner.before(call) !== undefined);
+  assert.ok((await runner.before(call)) !== undefined);
 });
 
-test("HookRunner.before: file filter — non-matching file is allowed", () => {
+test("HookRunner.before: file filter — non-matching file is allowed", async () => {
   const defs: HookDef[] = [
     {
       event: "before_tool",
@@ -189,10 +189,10 @@ test("HookRunner.before: file filter — non-matching file is allowed", () => {
     args: { path: "docs/readme.md" },
     type: "tool_call" as const,
   };
-  assert.equal(runner.before(call), undefined);
+  assert.equal(await runner.before(call), undefined);
 });
 
-test("HookRunner.before: missing command binary blocks with error message", () => {
+test("HookRunner.before: missing command binary blocks with error message", async () => {
   const defs: HookDef[] = [
     {
       event: "before_tool",
@@ -201,14 +201,14 @@ test("HookRunner.before: missing command binary blocks with error message", () =
   ];
   const runner = new HookRunner(defs);
   const call = { id: "c1", name: "read_file", args: {}, type: "tool_call" as const };
-  const result = runner.before(call);
+  const result = await runner.before(call);
   assert.ok(
     result?.includes("hook failed to start") || result?.includes("spawn"),
     `got: ${result}`,
   );
 });
 
-test("HookRunner.before: hook timeout blocks with timeout message", () => {
+test("HookRunner.before: hook timeout blocks with timeout message", async () => {
   const defs: HookDef[] = [
     {
       event: "before_tool",
@@ -218,25 +218,29 @@ test("HookRunner.before: hook timeout blocks with timeout message", () => {
   ];
   const runner = new HookRunner(defs);
   const call = { id: "c1", name: "read_file", args: {}, type: "tool_call" as const };
-  const result = runner.before(call);
+  const result = await runner.before(call);
   assert.ok(result?.includes("timed out"), `expected timeout message, got: ${result}`);
 });
 
-test("HookRunner.before: aborted signal skips hook", () => {
+test("HookRunner.before: aborted signal (Stop) ends a running hook and returns undefined", async () => {
   const defs: HookDef[] = [
     {
       event: "before_tool",
-      command: ["node", "-e", "process.exit(1)"],
+      command: ["node", "-e", "setTimeout(()=>{},60000)"],
+      timeout: 60,
     },
   ];
   const runner = new HookRunner(defs);
   const call = { id: "c1", name: "read_file", args: {}, type: "tool_call" as const };
   const ctrl = new AbortController();
-  ctrl.abort();
-  assert.equal(runner.before(call, ctrl.signal), undefined);
+  // Abort shortly after starting the long-running hook; command() rejects, before() catches it.
+  setTimeout(() => ctrl.abort(), 50);
+  // Should complete quickly once aborted, not hang for 60s.
+  const result = await runner.before(call, ctrl.signal);
+  assert.equal(result, undefined);
 });
 
-test("HookRunner.after: hook that exits non-zero reports problem", () => {
+test("HookRunner.after: hook that exits non-zero reports problem", async () => {
   const defs: HookDef[] = [
     {
       event: "after_tool",
@@ -245,11 +249,11 @@ test("HookRunner.after: hook that exits non-zero reports problem", () => {
   ];
   const runner = new HookRunner(defs);
   const call = { id: "c1", name: "write_file", args: {}, type: "tool_call" as const };
-  const result = runner.after(call, "output", false);
+  const result = await runner.after(call, "output", false);
   assert.ok(result?.includes("lint error"), `got: ${result}`);
 });
 
-test("HookRunner.after: hook that exits zero reports no problem", () => {
+test("HookRunner.after: hook that exits zero reports no problem", async () => {
   const defs: HookDef[] = [
     {
       event: "after_tool",
@@ -258,10 +262,10 @@ test("HookRunner.after: hook that exits zero reports no problem", () => {
   ];
   const runner = new HookRunner(defs);
   const call = { id: "c1", name: "write_file", args: {}, type: "tool_call" as const };
-  assert.equal(runner.after(call, "output", false), undefined);
+  assert.equal(await runner.after(call, "output", false), undefined);
 });
 
-test("HookRunner.after: receives tool output on stdin as JSON", () => {
+test("HookRunner.after: receives tool output on stdin as JSON", async () => {
   const defs: HookDef[] = [
     {
       event: "after_tool",
@@ -280,10 +284,10 @@ test("HookRunner.after: receives tool output on stdin as JSON", () => {
   ];
   const runner = new HookRunner(defs);
   const call = { id: "c1", name: "write_file", args: {}, type: "tool_call" as const };
-  assert.equal(runner.after(call, "hello", false), undefined);
+  assert.equal(await runner.after(call, "hello", false), undefined);
 });
 
-test("HookRunner.after: aborted signal skips hook", () => {
+test("HookRunner.after: aborted signal skips hook", async () => {
   const defs: HookDef[] = [
     {
       event: "after_tool",
@@ -294,10 +298,10 @@ test("HookRunner.after: aborted signal skips hook", () => {
   const call = { id: "c1", name: "read_file", args: {}, type: "tool_call" as const };
   const ctrl = new AbortController();
   ctrl.abort();
-  assert.equal(runner.after(call, "output", false, ctrl.signal), undefined);
+  assert.equal(await runner.after(call, "output", false, ctrl.signal), undefined);
 });
 
-test("HookRunner: before_tool hooks don't fire for after_tool events and vice versa", () => {
+test("HookRunner: before_tool hooks don't fire for after_tool events and vice versa", async () => {
   const defs: HookDef[] = [
     {
       event: "before_tool",
@@ -310,8 +314,8 @@ test("HookRunner: before_tool hooks don't fire for after_tool events and vice ve
   ];
   const runner = new HookRunner(defs);
   const call = { id: "c1", name: "read_file", args: {}, type: "tool_call" as const };
-  assert.equal(runner.before(call), undefined);
-  assert.equal(runner.after(call, "", false), undefined);
+  assert.equal(await runner.before(call), undefined);
+  assert.equal(await runner.after(call, "", false), undefined);
 });
 
 // --- Approval tests ---
@@ -485,12 +489,9 @@ test("integration: after-hook reports lint error after write_file", async () => 
 
 // --- Replay: hooks don't fire during replay ---
 
-test("replay: hooks do not fire during tape replay", async () => {
-  // The tape mechanism is tested indirectly: check that HookRunner.before returns undefined
-  // when the signal is aborted (which is how replay would signal "don't run").
-  // A full replay test would require a tape fixture, which is out of scope here.
-  // We verify the AbortSignal guard directly.
-  let hookRan = false;
+test("replay: hooks do not fire when signal is pre-aborted (simulating replay)", async () => {
+  // The !tape?.replay guard in reliability.ts prevents hook calls on replay.
+  // We also verify that an already-aborted signal causes before() to return undefined immediately.
   const defs: HookDef[] = [
     {
       event: "before_tool",
@@ -501,5 +502,5 @@ test("replay: hooks do not fire during tape replay", async () => {
   const call = { id: "c1", name: "read_file", args: {}, type: "tool_call" as const };
   const ctrl = new AbortController();
   ctrl.abort();
-  assert.equal(runner.before(call, ctrl.signal), undefined);
+  assert.equal(await runner.before(call, ctrl.signal), undefined);
 });

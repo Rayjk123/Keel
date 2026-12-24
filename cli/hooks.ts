@@ -4,16 +4,18 @@
 // Hooks run outside the sandbox (like commit hooks) because they are user-configured scripts
 // that may need full filesystem and network access, e.g. a formatter or a linter.
 // The model cannot approve its own hook changes: approval requires a user-run "keel setup --hooks".
-import { spawnSync } from "node:child_process";
+// Note: scripts referenced inside a hooks file (e.g. ["node", "scripts/check.js"]) are not part of
+// the approval hash. The model can edit those scripts. Document this and treat it as a known gap.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { ToolCallPart } from "../messages.ts";
 import { parseHookDefs, type HookDef, type ToolHookRunner } from "../config.ts";
 import { readJson } from "../config.ts";
+import { command } from "../subprocess.ts";
 import { writePrivate, type Store } from "./store.ts";
 
-export { type HookDef };
+export type { HookDef };
 
 export function hookConfigHash(hooks: HookDef[]): string {
   return createHash("sha256").update(JSON.stringify(hooks)).digest("hex");
@@ -67,17 +69,14 @@ function matchesDef(def: HookDef, call: ToolCallPart): boolean {
 
 type HookResult = { blocked: boolean; message: string };
 
-function runHook(def: HookDef, stdin: string): HookResult {
+// Uses the same async command() as bash/check tool calls: separate process group,
+// SIGKILL on timeout or Stop, non-blocking so other sessions keep running.
+async function runHook(def: HookDef, stdin: string, signal?: AbortSignal): Promise<HookResult> {
   const timeoutMs = (def.timeout ?? 10) * 1000;
-  const result = spawnSync(def.command[0], def.command.slice(1), {
-    input: stdin,
-    timeout: timeoutMs,
-    encoding: "utf8",
-    maxBuffer: 1024 * 1024,
-  });
+  const result = await command(def.command, timeoutMs, signal, stdin);
   if (result.error) {
     const msg =
-      (result.error as NodeJS.ErrnoException).code === "ETIMEDOUT"
+      result.error.code === "ETIMEDOUT"
         ? `hook timed out after ${def.timeout ?? 10}s`
         : `hook failed to start: ${result.error.message}`;
     return { blocked: true, message: msg };
@@ -95,29 +94,38 @@ export class HookRunner implements ToolHookRunner {
     this.hooks = hooks;
   }
 
-  before(call: ToolCallPart, signal?: AbortSignal): string | undefined {
+  async before(call: ToolCallPart, signal?: AbortSignal): Promise<string | undefined> {
     if (signal?.aborted) return undefined;
     for (const def of this.hooks) {
       if (def.event !== "before_tool" || !matchesDef(def, call)) continue;
       const stdin = JSON.stringify({ name: call.name, args: call.args ?? {} });
-      const { blocked, message } = runHook(def, stdin);
-      if (blocked) return message || "blocked by hook";
+      try {
+        const { blocked, message } = await runHook(def, stdin, signal);
+        if (blocked) return message || "blocked by hook";
+      } catch {
+        // signal was aborted (Stop) — the hook's process group was killed; treat as not blocked
+        return undefined;
+      }
     }
     return undefined;
   }
 
-  after(
+  async after(
     call: ToolCallPart,
     output: string,
     isError: boolean,
     signal?: AbortSignal,
-  ): string | undefined {
+  ): Promise<string | undefined> {
     if (signal?.aborted) return undefined;
     for (const def of this.hooks) {
       if (def.event !== "after_tool" || !matchesDef(def, call)) continue;
       const stdin = JSON.stringify({ name: call.name, args: call.args ?? {}, output, isError });
-      const { blocked: problem, message } = runHook(def, stdin);
-      if (problem) return message;
+      try {
+        const { blocked: problem, message } = await runHook(def, stdin, signal);
+        if (problem) return message;
+      } catch {
+        return undefined;
+      }
     }
     return undefined;
   }

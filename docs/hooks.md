@@ -107,6 +107,16 @@ Hooks run **outside the sandbox** because they are user-configured scripts that 
 
 **Project hooks** are a path string in `profile.json` → `hookDefs`. They need approval because the project repository (which the model can edit) holds the file.
 
+## Interaction with Keel's other systems
+
+**Guards (deny/ask) take priority over before hooks.** A before hook fires only after the tool call passes the guard. If the guard blocks or asks the user, the hook never runs. A before hook cannot turn a denied or ask-required call into an allow.
+
+**After-hook file edits are invisible to the undo stack and verification graph.** An after hook that runs a formatter edits files directly via its own process. Keel does not track those changes through `rec.write()`, so they will not appear in diff, undo, or the verification graph's file hashes. The model will see updated content next time it reads the file, but the edit is not attributable to a Keel tool call.
+
+**Script contents are not part of the approval hash.** The approval hash covers the hook definition itself — the `command` array, `event`, `tools`, `files`, and `timeout` fields. If your hook runs a script (`["node", "scripts/check.js"]`), edits to that script do not trigger a re-approval. Keep sensitive hook logic inline in `command`, or treat the hook script as trusted project code and audit it in code review.
+
+**Hooks do not run on tape replay.** When Keel replays a session from a tape, all hook calls are skipped. This keeps replays deterministic.
+
 ## Traces
 
 Every blocked call records a `tool.hook_blocked` event in the trace. Every after-tool problem records `tool.hook_reported`. Both include the tool name. Runs without hooks produce no extra trace events.

@@ -101,13 +101,13 @@ export type HookDef = {
 };
 // Runtime runner passed in Options. The CLI creates it; benchmarks that don't set it run without hooks.
 export interface ToolHookRunner {
-  before(call: ToolCallPart, signal?: AbortSignal): string | undefined;
+  before(call: ToolCallPart, signal?: AbortSignal): Promise<string | undefined>;
   after(
     call: ToolCallPart,
     output: string,
     isError: boolean,
     signal?: AbortSignal,
-  ): string | undefined;
+  ): Promise<string | undefined>;
 }
 // Decides what a tool call may do. Without one, tools run directly, as benchmarks expect.
 export interface Guard {
