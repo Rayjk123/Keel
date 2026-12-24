@@ -42,14 +42,14 @@ After-tool hooks also receive `"output"` and `"isError"` fields in that object.
 
 A hook definition has these fields:
 
-| Field         | Required | What it does                                                                                           |
-| ------------- | -------- | ------------------------------------------------------------------------------------------------------ |
-| `event`       | yes      | `"before_tool"` or `"after_tool"`                                                                      |
-| `tools`       | no       | Array of tool names to match, or `["*"]` for all tools. Omit to match all tools.                       |
+| Field         | Required | What it does                                                                                                                                                                                  |
+| ------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `event`       | yes      | `"before_tool"` or `"after_tool"`                                                                                                                                                             |
+| `tools`       | no       | Array of tool names to match, or `["*"]` for all tools. Omit to match all tools.                                                                                                              |
 | `files`       | no       | Glob pattern matched against the file the tool is editing (`*` = any non-`/` chars, `**` = any chars). Does not apply to `bash` — use a before-hook on the `bash` tool to block shell writes. |
-| `command`     | yes      | The command as an argv array — no shell. Use `{file}` as a placeholder for the edited file's path (see below). |
-| `timeout`     | no       | Seconds before the hook is killed. Default is 10. A timeout blocks the call.                           |
-| `unsandboxed` | no       | Set `true` to run outside the macOS sandbox (e.g. a hook that must write outside the project). Requires a separate `--allow-unsandboxed` flag when running `keel setup --hooks`. |
+| `command`     | yes      | The command as an argv array — no shell. Use `{file}` as a placeholder for the edited file's path (see below).                                                                                |
+| `timeout`     | no       | Seconds before the hook is killed. Default is 10. A timeout blocks the call.                                                                                                                  |
+| `unsandboxed` | no       | Set `true` to run outside the macOS sandbox (e.g. a hook that must write outside the project). Requires a separate `--allow-unsandboxed` flag when running `keel setup --hooks`.              |
 
 **Tool names** you can match: `write`, `edit`, `patch`, `bash`, `read`, and any MCP tool names active in your session.
 
@@ -58,7 +58,11 @@ A hook definition has these fields:
 Use `{file}` as one element of the `command` array to pass the edited file's absolute path to your hook:
 
 ```json
-{ "event": "after_tool", "tools": ["write", "edit"], "command": ["npx", "prettier", "--write", "{file}"] }
+{
+  "event": "after_tool",
+  "tools": ["write", "edit"],
+  "command": ["npx", "prettier", "--write", "{file}"]
+}
 ```
 
 Keel replaces `{file}` with the file's absolute path at runtime. Because it is always absolute, it cannot be misread as a flag by the subprocess. The placeholder expands to exactly one argument. Hooks that contain `{file}` are skipped for tool calls that have no file argument (such as `bash`).
@@ -92,7 +96,11 @@ Refuse any `bash` call that mentions your production cluster name:
   {
     "event": "before_tool",
     "tools": ["bash"],
-    "command": ["node", "-e", "const d=require('fs').readFileSync(0,'utf8'); const {args}=JSON.parse(d); if(/prod-cluster/.test(args.command)){process.stdout.write('blocked: do not touch prod-cluster directly');process.exit(1);}"]
+    "command": [
+      "node",
+      "-e",
+      "const d=require('fs').readFileSync(0,'utf8'); const {args}=JSON.parse(d); if(/prod-cluster/.test(args.command)){process.stdout.write('blocked: do not touch prod-cluster directly');process.exit(1);}"
+    ]
   }
 ]
 ```
