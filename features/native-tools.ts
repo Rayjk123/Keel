@@ -316,7 +316,7 @@ export async function nativeLoop(
     }
     const calls = toolCallsOf(msg.parts);
     // Keep malformed text on the tape, but do not prime the retry with it.
-    if (!calls.length && run.recoverInvalidCall(textOf(msg.parts), messages)) {
+    if (!calls.length && run.recoverInvalidCall(textOf(msg.parts), ctxDiverged ? contextMessages : messages)) {
       pending = undefined;
       continue;
     }
@@ -389,14 +389,16 @@ export async function nativeLoop(
       continue;
     }
     if (pending !== undefined || run.completion === "none") {
-      if (await run.coding.finish(messages, textOf(msg.parts) || pending))
+      if (await run.coding.finish(ctxDiverged ? contextMessages : messages, textOf(msg.parts) || pending))
         return textOf(msg.parts) || pending || "finished without a summary";
       pending = undefined;
       continue;
     }
     pending = textOf(msg.parts);
-    messages.push(say("user", run.coding.confirmation!, true));
+    const confirmMsg = say("user", run.coding.confirmation!, true);
+    messages.push(confirmMsg);
+    if (ctxDiverged) contextMessages.push(confirmMsg);
   }
-  run.save({ messages, step: maxSteps, pending });
+  run.save({ messages: contextMessages, step: maxSteps, pending });
   return stop(usage, "step_limit", "stopped: step limit reached");
 }
