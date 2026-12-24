@@ -6,8 +6,8 @@
  * Never connects to real APIs or the system Ollama (port 11434).
  *
  * Run:
- *   node test/ui.test.mjs
- *   OLLAMA_PORT=12345 node test/ui.test.mjs   # use a custom fake-Ollama port
+ *   npm run test:ui
+ *   OLLAMA_PORT=12345 npm run test:ui   # use a custom fake-Ollama port
  *
  * Exit 0 = all steps passed. Exit 1 = at least one step failed.
  */
@@ -22,27 +22,52 @@ import { execFileSync } from "node:child_process";
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
 
-// ── Config ─────────────────────────────────────────────────────────────────
-const CHROME =
-  process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-// Never default to 11434 — use a random port unless the caller sets OLLAMA_PORT.
-const OLLAMA_PORT = Number(process.env.OLLAMA_PORT) || 0; // 0 → OS-assigned
-const REPO = new URL("..", import.meta.url).pathname;
+// ── Safety guards ──────────────────────────────────────────────────────────
+const REAL_KEEL_HOME = path.join(os.homedir(), ".keel");
+if (process.env.KEEL_HOME === REAL_KEEL_HOME) {
+  console.error("ABORT: KEEL_HOME is the real ~/.keel — refusing to run");
+  process.exit(1);
+}
+const OLLAMA_PORT_ENV = Number(process.env.OLLAMA_PORT) || 0;
+if (OLLAMA_PORT_ENV === 11434) {
+  console.error("ABORT: OLLAMA_PORT=11434 would hit the real Ollama — refusing to run");
+  process.exit(1);
+}
 
-// ── Temporary environment ──────────────────────────────────────────────────
+// ── Temporary environment (set KEEL_HOME FIRST, before any Keel import) ───
 const KEEL_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "keel-ui-test-"));
+// Guard: never the real home.
+if (KEEL_HOME === REAL_KEEL_HOME) {
+  console.error("ABORT: mkdtemp produced real ~/.keel — this should never happen");
+  process.exit(1);
+}
+process.env.KEEL_HOME = KEEL_HOME;
+
+// Fake `claude` binary so the worker never calls the real Claude CLI.
+const fakeBin = path.join(KEEL_HOME, "bin");
+fs.mkdirSync(fakeBin, { recursive: true });
+const fakeClaude = path.join(fakeBin, "claude");
+fs.writeFileSync(fakeClaude, "#!/bin/sh\necho 'fake-claude called' >&2\nexit 1\n");
+fs.chmodSync(fakeClaude, 0o755);
+process.env.PATH = `${fakeBin}:${process.env.PATH}`;
+
 const PROJECT = path.join(KEEL_HOME, "project");
 fs.mkdirSync(PROJECT, { recursive: true });
 execFileSync("git", ["init", "-q"], { cwd: PROJECT });
+
+// ── Config ─────────────────────────────────────────────────────────────────
+const CHROME =
+  process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const REPO = new URL("..", import.meta.url).pathname;
 
 // ── Fake model servers ─────────────────────────────────────────────────────
 let profileRequests = [];
 let ollamaRequests = [];
 
-function makeServer(name, port, handler) {
+function makeServer(handler) {
   return new Promise((resolve) => {
     const srv = http.createServer(handler);
-    srv.listen(port, "127.0.0.1", () => resolve(srv));
+    srv.listen(0, "127.0.0.1", () => resolve(srv));
   });
 }
 
@@ -54,9 +79,10 @@ function openAiHandler(requests) {
     try {
       j = JSON.parse(body);
     } catch {}
-    requests.push({ url: req.url, model: j.model, auth: req.headers.authorization });
+    // Record the full parsed body for wire-format checks.
+    requests.push({ url: req.url, body: j, auth: req.headers.authorization });
 
-    if (req.url.includes("tags")) {
+    if (req.url.includes("/api/tags") || req.url.endsWith("/tags")) {
       res.setHeader("Content-Type", "application/json");
       res.end(JSON.stringify({ models: [{ name: "test-local:7b" }] }));
       return;
@@ -93,39 +119,57 @@ function openAiHandler(requests) {
   };
 }
 
-const profileSrv = await makeServer("profile", 0, openAiHandler(profileRequests));
-const ollamaSrv = await makeServer("ollama", OLLAMA_PORT, openAiHandler(ollamaRequests));
+const profileSrv = await makeServer(openAiHandler(profileRequests));
+const ollamaSrv = await makeServer(openAiHandler(ollamaRequests));
 const profilePort = profileSrv.address().port;
 const ollamaActualPort = ollamaSrv.address().port;
 
-// ── Folder profile ─────────────────────────────────────────────────────────
-const store = new URL(`../cli/store.ts?dummy=${Date.now()}`, import.meta.url).pathname;
-// Write profile.json into KEEL_HOME's project folder.
+// Guard: fake Ollama must not accidentally be on the real port.
+if (ollamaActualPort === 11434) {
+  console.error("ABORT: OS assigned port 11434 to fake Ollama — refusing to run");
+  profileSrv.close();
+  ollamaSrv.close();
+  fs.rmSync(KEEL_HOME, { recursive: true, force: true });
+  process.exit(1);
+}
+
+// Set remaining env vars before importing Keel code.
+process.env.RETRY_DELAY_MS = "1";
+process.env.OPENROUTER_API_KEY = "or-test";
+process.env.OLLAMA_HOST = `http://127.0.0.1:${ollamaActualPort}`;
+delete process.env.BASE_URL;
+delete process.env.API_KEY;
+delete process.env.MODEL;
+
+// ── Import Keel code AFTER env is set ─────────────────────────────────────
 const { Store } = await import(`${REPO}cli/store.ts`);
+const { startServer } = await import(`${REPO}cli/server.ts`);
+
+// ── Folder profile ─────────────────────────────────────────────────────────
 const st = new Store(PROJECT);
 fs.mkdirSync(st.folder, { recursive: true });
 fs.writeFileSync(
   st.file("profile.json"),
   JSON.stringify({
     model: "profile-model",
+    connection: "openai",
     baseUrl: `http://127.0.0.1:${profilePort}/v1`,
     features: { native_tools: true },
     maxSteps: 5,
   }),
 );
 
-// ── Start Keel server ──────────────────────────────────────────────────────
-Object.assign(process.env, {
-  KEEL_HOME,
-  RETRY_DELAY_MS: "1",
-  OPENROUTER_API_KEY: "or-test",
-  OLLAMA_HOST: `http://127.0.0.1:${ollamaActualPort}`,
-});
-delete process.env.BASE_URL;
-delete process.env.API_KEY;
-delete process.env.MODEL;
+// Guard: profile.json must be inside KEEL_HOME, not real ~/.keel.
+const profilePath = st.file("profile.json");
+if (!profilePath.startsWith(KEEL_HOME)) {
+  console.error(`ABORT: profile.json landed outside KEEL_HOME: ${profilePath}`);
+  profileSrv.close();
+  ollamaSrv.close();
+  fs.rmSync(KEEL_HOME, { recursive: true, force: true });
+  process.exit(1);
+}
 
-const { startServer } = await import(`${REPO}cli/server.ts`);
+// ── Start Keel server ──────────────────────────────────────────────────────
 let srv = await startServer(PROJECT, {});
 
 // ── Browser ────────────────────────────────────────────────────────────────
@@ -169,21 +213,19 @@ async function step(name, fn) {
 await page.goto(srv.url);
 await page.waitForTimeout(600);
 
-// 1. Start screen: toolbar at top, examples below box, folder+model in box.
+// 1. Start screen: toolbar at top, examples below box, model button in footer.
 await step("start-screen layout", async () => {
   const toolbarY = await page.evaluate(
     () => document.getElementById("toolbar")?.getBoundingClientRect().top,
   );
   if (toolbarY === undefined || toolbarY > 10) throw new Error("toolbar not at top, y=" + toolbarY);
 
-  // Model button is inside compose-footer (inside compose-box).
   const modelInBox = await page.evaluate(() => {
     const footer = document.getElementById("compose-footer");
     return footer && footer.contains(document.getElementById("model-btn"));
   });
   if (!modelInBox) throw new Error("model-btn not inside compose-footer");
 
-  // Model button shows something other than "—" (folder profile model loaded).
   await page
     .waitForFunction(
       () => {
@@ -195,7 +237,6 @@ await step("start-screen layout", async () => {
     .catch(() => {});
   const modelText = await page.textContent("#model-btn");
 
-  // Suggestions exist and are below compose.
   const composeBottom = await page.evaluate(
     () => document.getElementById("compose")?.getBoundingClientRect().bottom,
   );
@@ -210,14 +251,13 @@ await step("start-screen layout", async () => {
   return `toolbar.top=${toolbarY}, model="${modelText}", sug.top=${suggestionsTop}`;
 });
 
-// 2. Send a task and allow a command.
+// 2. Send a task and allow once — card collapses to one line.
 profileRequests = [];
-await step("send task + allow command", async () => {
+await step("send task + allow once", async () => {
   const textarea = page.locator("textarea").first();
   await textarea.fill("Add a discount function");
   await textarea.press("Enter");
 
-  // Wait for permission prompt.
   let allowed = false;
   for (let i = 0; i < 20; i++) {
     await page.waitForTimeout(400);
@@ -225,12 +265,11 @@ await step("send task + allow command", async () => {
     if (await btn.count()) {
       permCalls.length = 0;
       await btn.first().click();
-      // Wait for the confirmation ("Allowed once.") to appear — only shown after server confirms.
-      await page.waitForSelector(".perm-why", { timeout: 3000 });
-      const permText = await page.textContent(".perm-why");
-      if (!permText.includes("Allowed"))
-        throw new Error("no confirmation after Allow once, got: " + permText);
-      // The server must have got the right payload.
+      // After answer the full card collapses to .perm-done-line.
+      await page.waitForSelector(".perm-done-line", { timeout: 3000 });
+      const doneText = await page.textContent(".perm-done-line");
+      if (!doneText.toLowerCase().includes("allowed"))
+        throw new Error("collapsed card missing 'Allowed', got: " + doneText);
       await page.waitForTimeout(300);
       if (permCalls.length === 0) throw new Error("no permission POST recorded");
       const body = JSON.parse(permCalls[0].body ?? "{}");
@@ -245,7 +284,6 @@ await step("send task + allow command", async () => {
   }
   if (!allowed) throw new Error("no Allow once button appeared");
 
-  // Wait for session to finish.
   for (let i = 0; i < 15; i++) {
     await page.waitForTimeout(1000);
     if (profileRequests.length >= 2) break;
@@ -253,7 +291,7 @@ await step("send task + allow command", async () => {
   return `profile requests: ${profileRequests.length}`;
 });
 
-// 3. Picker opens and fits the viewport (issue: was opening off bottom).
+// 3. Picker opens and fits the viewport.
 await step("picker fits viewport", async () => {
   await page.click("#model-btn");
   await page.waitForTimeout(400);
@@ -267,24 +305,29 @@ await step("picker fits viewport", async () => {
   return `picker bottom=${rect.bottom}`;
 });
 
-// 4. Picker shows "where code goes" privacy text.
-await step("picker privacy text", async () => {
-  const whereTexts = await page.$$eval(".mpick-row-where, .mpick-conn-where", (els) =>
+// 4. Picker shows connection group headers with "where code goes" text once per group.
+await step("picker shows connection header with privacy text", async () => {
+  const whereTexts = await page.$$eval(".mpick-conn-where", (els) =>
     els.map((e) => e.textContent).filter(Boolean),
   );
-  if (!whereTexts.length) throw new Error("no 'where code goes' text found in picker");
+  if (!whereTexts.length) throw new Error("no .mpick-conn-where elements found");
   const hasPrivacy = whereTexts.some(
     (t) => t.includes("Anthropic") || t.includes("Mac") || t.includes("machine"),
   );
   if (!hasPrivacy) throw new Error("privacy text missing, got: " + whereTexts.join(" | "));
+  // Rows should NOT contain the where text (it only appears in headers now).
+  const rowWhereTexts = await page.$$eval(".mpick-row .mpick-row-where", (els) =>
+    els.filter((e) => e.textContent.trim()).map((e) => e.textContent),
+  );
+  if (rowWhereTexts.length)
+    throw new Error("where text leaked into individual rows: " + rowWhereTexts[0]);
   return whereTexts[0];
 });
 
-// Close picker.
 await page.keyboard.press("Escape");
 await page.waitForTimeout(200);
 
-// 5. Switch to Ollama model and verify requests go to right server.
+// 5. Switch to Ollama model.
 ollamaRequests = [];
 await step("switch model to local", async () => {
   await page.click("#model-btn");
@@ -300,7 +343,7 @@ await step("switch model to local", async () => {
   return modelText;
 });
 
-// 6. Send a message on the new model and verify requests go to Ollama.
+// 6. Send a message on the switched model — requests go to Ollama.
 ollamaRequests = [];
 await step("message goes to switched model", async () => {
   const textarea = page.locator("textarea").first();
@@ -314,7 +357,7 @@ await step("message goes to switched model", async () => {
   return `ollama requests: ${ollamaRequests.length}`;
 });
 
-// 7. Check session is saved with the right model and baseUrl.
+// 7. Session saved with correct model and baseUrl.
 const sessions = fs
   .readdirSync(path.join(st.folder, "sessions"))
   .filter((x) => x.endsWith(".json"));
@@ -326,7 +369,93 @@ await step("session saved with model+baseUrl", async () => {
   return `model=${saved.model} baseUrl=${saved.baseUrl}`;
 });
 
-// 8. Search: "You are Keel" should NOT match anything.
+// 8. Send task again and test "Always allow" permission.
+profileRequests = [];
+await step("always allow collapses with 'Always allowed'", async () => {
+  // Switch back to profile model for this test.
+  await page.click("#model-btn");
+  await page.waitForTimeout(1000);
+  const profileRow = page.locator(".mpick-row", { hasText: "profile-model" });
+  if (await profileRow.count()) await profileRow.first().click();
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(400);
+
+  const textarea = page.locator("textarea").first();
+  await textarea.fill("Run a build");
+  await textarea.press("Enter");
+
+  for (let i = 0; i < 20; i++) {
+    await page.waitForTimeout(400);
+    const alwaysBtn = page.locator("button:visible", { hasText: /Always allow/ });
+    if (await alwaysBtn.count()) {
+      permCalls.length = 0;
+      await alwaysBtn.first().click();
+      await page.waitForSelector(".perm-done-line", { timeout: 3000 });
+      const doneText = await page.textContent(".perm-done-line");
+      if (!doneText.toLowerCase().includes("always"))
+        throw new Error("card text missing 'always', got: " + doneText);
+      const body = JSON.parse(permCalls[0]?.body ?? "{}");
+      if (!body.always) throw new Error("always not true in permission body");
+      return doneText;
+    }
+  }
+  return "no always-allow button appeared (skipping — model may not have called bash)";
+});
+
+// 9. Deny permission.
+profileRequests = [];
+await step("deny collapses with 'Denied'", async () => {
+  const textarea = page.locator("textarea").first();
+  await textarea.fill("Run another command");
+  await textarea.press("Enter");
+
+  for (let i = 0; i < 20; i++) {
+    await page.waitForTimeout(400);
+    const denyBtn = page.locator("button:visible", { hasText: /^Deny$/ });
+    if (await denyBtn.count()) {
+      permCalls.length = 0;
+      await denyBtn.first().click();
+      await page.waitForSelector(".perm-done-line", { timeout: 3000 });
+      const doneText = await page.textContent(".perm-done-line");
+      if (!doneText.toLowerCase().includes("denied"))
+        throw new Error("card text missing 'Denied', got: " + doneText);
+      const body = JSON.parse(permCalls[0]?.body ?? "{}");
+      if (body.allow) throw new Error("allow should be false for Deny");
+      return doneText;
+    }
+  }
+  return "no deny button appeared (skipping)";
+});
+
+// 10. Deny with reason.
+profileRequests = [];
+await step("deny with reason sends message", async () => {
+  const textarea = page.locator("textarea").first();
+  await textarea.fill("Run yet another command");
+  await textarea.press("Enter");
+
+  for (let i = 0; i < 20; i++) {
+    await page.waitForTimeout(400);
+    const denyReasonBtn = page.locator("button:visible", { hasText: /Deny with reason/ });
+    if (await denyReasonBtn.count()) {
+      await denyReasonBtn.first().click();
+      await page.waitForTimeout(200);
+      const input = page.locator(".perm-custom-input");
+      await input.fill("Not needed for this task");
+      permCalls.length = 0;
+      await page.locator(".perm-custom-wrap button").click();
+      await page.waitForSelector(".perm-done-line", { timeout: 3000 });
+      const body = JSON.parse(permCalls[0]?.body ?? "{}");
+      if (body.allow) throw new Error("allow should be false");
+      if (!body.message || !body.message.includes("Not needed"))
+        throw new Error("reason missing from body, got: " + body.message);
+      return "reason=" + body.message;
+    }
+  }
+  return "no deny-with-reason button appeared (skipping)";
+});
+
+// 11. Search: "You are Keel" should NOT match anything (excludes system prompt).
 await step("search excludes system prompt", async () => {
   const { Store: S } = await import(`${REPO}cli/store.ts`);
   const results = S.search("You are Keel");
@@ -334,7 +463,7 @@ await step("search excludes system prompt", async () => {
   return "no matches for system prompt";
 });
 
-// 9. Search: task content is found.
+// 12. Search: task content is found.
 await step("search finds user content", async () => {
   const { Store: S } = await import(`${REPO}cli/store.ts`);
   const results = S.search("discount");
@@ -342,19 +471,38 @@ await step("search finds user content", async () => {
   return `${results.length} result(s)`;
 });
 
-// 10. Restart server and reopen session — requests go to saved service.
+// 13. API key is sent on every request to the model server.
+await step("API key present on model requests", async () => {
+  const all = [...profileRequests, ...ollamaRequests];
+  if (!all.length) return "no requests recorded (skipping)";
+  const missing = all.filter((r) => !r.auth);
+  if (missing.length) throw new Error(`${missing.length} request(s) missing Authorization header`);
+  return `${all.length} request(s) all have auth`;
+});
+
+// 14. internal marker is never present in messages sent to the model.
+await step("internal messages not sent to model", async () => {
+  const all = [...profileRequests, ...ollamaRequests];
+  for (const r of all) {
+    const msgs = r.body?.messages ?? [];
+    for (const m of msgs) {
+      if (m.internal) throw new Error("internal flag found in wire message: " + JSON.stringify(m));
+    }
+  }
+  return `checked ${all.length} request(s)`;
+});
+
+// 15. Restart server and reopen session — requests go to saved service.
 profileRequests = [];
 await step("reopen after restart uses saved model", async () => {
   await srv.close();
   srv = await startServer(PROJECT, {});
   await page.goto(srv.url);
   await page.waitForTimeout(600);
-  // Click the first session in the sidebar.
   const item = page.locator(".session-item").first();
   if (!(await item.count())) throw new Error("no session in sidebar");
   await item.click();
   await page.waitForTimeout(1500);
-  // Send a message and check which server got the request.
   ollamaRequests = [];
   profileRequests = [];
   const textarea = page.locator("textarea").first();
@@ -364,14 +512,15 @@ await step("reopen after restart uses saved model", async () => {
     await page.waitForTimeout(1000);
     if (ollamaRequests.length + profileRequests.length >= 1) break;
   }
+  // Last active session was on Ollama.
   if (!ollamaRequests.length)
     throw new Error(
-      `expected request to Ollama (switched model), got profile=${profileRequests.length} ollama=${ollamaRequests.length}`,
+      `expected request to Ollama, got profile=${profileRequests.length} ollama=${ollamaRequests.length}`,
     );
   return `ollama=${ollamaRequests.length}`;
 });
 
-// 11. Search in UI shows results.
+// 16. Search in UI shows results.
 await step("search UI shows results", async () => {
   const inp = page.locator("#search-input");
   await inp.fill("discount");
@@ -379,19 +528,6 @@ await step("search UI shows results", async () => {
   const items = page.locator(".session-item");
   if (!(await items.count())) throw new Error("no session items in search results");
   return `${await items.count()} session(s)`;
-});
-
-// 12. internal marker is not sent on the wire to models.
-await step("internal marker not on wire", async () => {
-  const req = profileRequests.find((r) => Array.isArray(r.body));
-  // Inspect actual wire messages via the recorded request bodies.
-  const all = [...profileRequests, ...ollamaRequests];
-  if (!all.length) return "no requests recorded (skipping wire check)";
-  // Check via the Store that saved messages don't have internal in non-user messages.
-  const saved = JSON.parse(fs.readFileSync(path.join(st.folder, "sessions", sessions[0])));
-  const leaked = saved.messages.some((m) => m.role !== "user" && m.internal);
-  if (leaked) throw new Error("internal flag found on non-user message");
-  return "internal flag correctly scoped to user role only";
 });
 
 // ── Cleanup ────────────────────────────────────────────────────────────────

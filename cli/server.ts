@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import { loadConfig, loadSettings } from "./config.ts";
 import { KEEL_ENV, type Question } from "./guard.ts";
 import { detectConnections, readFolderModel, saveFolderModel } from "./models.ts";
+import { defaults as keelDefaults } from "./setup.ts";
 import { Store } from "./store.ts";
 
 // A live session: one child process per open session.
@@ -462,11 +463,13 @@ export async function startServer(
         const sessStore = folder ? new Store(validateFolder(folder)) : store;
         const saved = sessStore.load(id);
         const liveModel = active.get(id)?.model;
-        const folderModel = readFolderModel(sessStore)?.model;
+        const folderProfile = readFolderModel(sessStore);
+        const folderModel = folderProfile?.model;
         return json(res, {
           title: saved.title,
           folder: saved.folder,
           model: liveModel ?? saved.model ?? folderModel,
+          connection: saved.connection ?? folderProfile?.connection,
           messages: saved.messages.map((m) => ({
             role: m.role,
             ...(m.internal ? { internal: true } : {}),
@@ -715,7 +718,9 @@ export async function startServer(
         detectConnections(process.env),
         Promise.resolve(readFolderModel(folderStore)),
       ]);
-      return json(res, { connections, current });
+      // defaultModel is the system fallback when no folder profile is set.
+      const defaultModel = keelDefaults().model;
+      return json(res, { connections, current, defaultModel });
     }
 
     // POST /api/sessions/:id/model — switch model for a live session.

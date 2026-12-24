@@ -47,9 +47,11 @@ async function checkClaudeCode(): Promise<boolean> {
   }
 }
 
-async function listOllamaModels(): Promise<ModelInfo[]> {
+async function listOllamaModels(env: NodeJS.ProcessEnv = process.env): Promise<ModelInfo[]> {
   try {
-    const url = "http://127.0.0.1:11434/api/tags";
+    // OLLAMA_HOST may be set by tests or the user to point at a non-system Ollama instance.
+    const base = (env.OLLAMA_HOST ?? "http://127.0.0.1:11434").replace(/\/$/, "");
+    const url = `${base}/api/tags`;
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 2000);
     const res = await fetch(url, { signal: ctrl.signal });
@@ -65,7 +67,7 @@ async function listOllamaModels(): Promise<ModelInfo[]> {
 export async function detectConnections(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<ConnectionInfo[]> {
-  const [claudeOk, ollamaModels] = await Promise.all([checkClaudeCode(), listOllamaModels()]);
+  const [claudeOk, ollamaModels] = await Promise.all([checkClaudeCode(), listOllamaModels(env)]);
 
   // Keys checked by name but NOT exposed to the picker or commands — the server
   // must route them to API_KEY by destination when the worker is set up.
