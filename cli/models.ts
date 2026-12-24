@@ -121,7 +121,13 @@ export function apiKeyForConnection(
   if (connection === "anthropic") return env.ANTHROPIC_API_KEY;
   if (connection === "openrouter") return env.OPENROUTER_API_KEY;
   // OpenRouter uses the "openai" wire with its own base URL; route key by address.
-  if (baseUrl?.includes("openrouter.ai")) return env.OPENROUTER_API_KEY;
+  // Compare the parsed hostname exactly to avoid matching attacker-controlled subdomains.
+  if (baseUrl) {
+    try {
+      const u = new URL(baseUrl);
+      if (u.protocol === "https:" && u.hostname === "openrouter.ai") return env.OPENROUTER_API_KEY;
+    } catch {}
+  }
   return undefined; // openai/Ollama uses no key; claude-code is handled by the CLI
 }
 

@@ -253,11 +253,13 @@ export class Store {
             const folderMissing = typeof raw.folder === "string" && !fs.existsSync(raw.folder);
             meta = { ...rest, folderMissing } as Listed;
 
-            // Build a flat corpus: title + all text, tool_call arguments and tool_result parts.
+            // Build a flat corpus: title + user/assistant/tool text only.
+            // Skip system messages (harness prompt) and internal messages (harness injections).
             let c = (raw.title ?? "") + " ";
             if (Array.isArray(raw.messages)) {
               for (const msg of raw.messages) {
                 if (!Array.isArray(msg?.parts)) continue;
+                if (msg.role === "system" || msg.internal) continue;
                 for (const p of msg.parts) {
                   if (p?.type === "text" && typeof p.text === "string") c += p.text + " ";
                   else if (p?.type === "tool_result" && typeof p.output === "string")
@@ -278,6 +280,12 @@ export class Store {
             corpus = c;
             Store._searchCache.set(filePath, { mtime, meta, corpus });
           }
+
+          // Recheck folderMissing regardless of cache — the folder can be deleted
+          // without changing the session file's mtime.
+          const currentlyMissing = typeof meta.folder === "string" && !fs.existsSync(meta.folder);
+          if (currentlyMissing !== !!meta.folderMissing)
+            meta = { ...meta, folderMissing: currentlyMissing };
 
           const lower = corpus.toLowerCase();
           if (!terms.every((t) => lower.includes(t))) continue;
