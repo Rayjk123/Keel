@@ -1055,3 +1055,36 @@ test("unknown route returns 404", async () => {
   const r = await get("/api/does/not/exist");
   assert.equal(r.status, 404);
 });
+
+// ── Static assets ─────────────────────────────────────────────────────────────
+
+test("GET / sends a Content-Security-Policy header with script nonce", async () => {
+  const r = await get("/");
+  const csp = r.headers.get("content-security-policy");
+  assert.ok(csp, "CSP header must be present");
+  assert.ok(csp!.includes("script-src 'nonce-"), "CSP must restrict scripts to a nonce");
+  // Confirm script-src uses a nonce and not unsafe-inline (style-src may use unsafe-inline).
+  const scriptSrc = csp!.split(";").find((d) => d.trim().startsWith("script-src"));
+  assert.ok(
+    scriptSrc && !scriptSrc.includes("unsafe-inline"),
+    "script-src must not use unsafe-inline",
+  );
+  assert.ok(csp!.includes("connect-src 'self'"), "CSP must allow same-origin connections");
+  assert.ok(csp!.includes("default-src 'none'"), "CSP must deny everything by default");
+});
+
+test("GET /markdown.js serves the renderer with Host check", async () => {
+  const r = await get("/markdown.js");
+  assert.equal(r.status, 200);
+  const ct = r.headers.get("content-type") ?? "";
+  assert.ok(ct.startsWith("text/javascript"), `expected text/javascript, got ${ct}`);
+  const src = await r.text();
+  assert.ok(src.includes("function renderMarkdown("), "must export renderMarkdown");
+  assert.ok(src.includes("function inlineMd("), "must export inlineMd");
+  assert.ok(!src.includes("export function"), "must not contain TypeScript exports");
+});
+
+test("GET /markdown.js is blocked without correct Host (DNS rebinding)", async () => {
+  const r = await rawGet("/markdown.js", { host: "evil.rebind.com" });
+  assert.equal(r.status, 403);
+});

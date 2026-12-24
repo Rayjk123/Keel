@@ -105,10 +105,13 @@ export async function startServer(
   process.on("exit", onExit);
   // Serve the bundled UI HTML.
   const uiPath = path.resolve(fileURLToPath(import.meta.url), "../../ui/index.html");
-  const uiHtml = () => {
+  const markdownPath = path.resolve(fileURLToPath(import.meta.url), "../../ui/markdown.ts");
+  const uiHtml = (): { html: string; nonce: string } => {
     const src = fs.readFileSync(uiPath, "utf8");
-    // Inject the token so the page can authenticate requests.
-    return src.replace("__KEEL_TOKEN__", token);
+    const nonce = randomBytes(16).toString("base64url");
+    // Inject token and per-request nonce so the CSP matches the script tags.
+    const html = src.replace("__KEEL_TOKEN__", token).replace(/__KEEL_NONCE__/g, nonce);
+    return { html, nonce };
   };
 
   // DNS-rebinding protection: reject requests with a Host that is not ours.
@@ -275,11 +278,26 @@ export async function startServer(
 
     // Serve UI.
     if (method === "GET" && parts.length === 0) {
+      const { html, nonce } = uiHtml();
       res.writeHead(200, {
         "Content-Type": "text/html; charset=utf-8",
         "Cache-Control": "no-cache",
+        "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'`,
       });
-      res.end(uiHtml());
+      res.end(html);
+      return;
+    }
+
+    // Serve the markdown renderer as a plain browser script (types stripped).
+    if (method === "GET" && url.pathname === "/markdown.js") {
+      const src = fs.readFileSync(markdownPath, "utf8");
+      // Strip TypeScript export keywords so it runs as a plain script.
+      const js = src.replace(/^export function /gm, "function ");
+      res.writeHead(200, {
+        "Content-Type": "text/javascript; charset=utf-8",
+        "Cache-Control": "no-cache",
+      });
+      res.end(js);
       return;
     }
 

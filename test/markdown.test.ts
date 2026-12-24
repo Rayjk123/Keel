@@ -104,3 +104,9 @@ test("inlineMd: nested special chars in bold are escaped", () => {
   assert.ok(!out.includes("<evil>"), "HTML inside bold must be escaped");
   assert.ok(out.includes("&lt;evil&gt;"), `got: ${out}`);
 });
+
+test("inlineMd: & in link URL is encoded once, not twice", () => {
+  const out = inlineMd("[page](https://example.com?a=1&b=2)");
+  assert.ok(out.includes('href="https://example.com?a=1&amp;b=2"'), `& encoded once; got: ${out}`);
+  assert.ok(!out.includes("&amp;amp;"), `& must not be double-encoded; got: ${out}`);
+});

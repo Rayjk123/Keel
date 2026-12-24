@@ -11,23 +11,25 @@ export function esc(s: unknown): string {
 }
 
 export function inlineMd(raw: string): string {
-  // Extract inline code spans before escaping.
   const codes: string[] = [];
+  const links: string[] = [];
+  // Extract inline code spans before escaping.
   raw = raw.replace(/`([^`\n]+)`/g, (_, c) => {
     codes.push(esc(c));
     return "\x02C" + (codes.length - 1) + "\x02";
+  });
+  // Extract links before HTML-escaping so & in URLs is never double-encoded.
+  raw = raw.replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s"<>]+)\)/g, (_, lbl, url) => {
+    links.push(`<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(lbl)}</a>`);
+    return "\x02L" + (links.length - 1) + "\x02";
   });
   let s = esc(raw);
   // Bold (**text** or __text__)
   s = s.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
   s = s.replace(/__([^_\n]+)__/g, "<strong>$1</strong>");
-  // Safe links: [label](https?://...)
-  s = s.replace(
-    /\[([^\]\n]+)\]\((https?:\/\/[^)\s"<>]+)\)/g,
-    (_, lbl, url) => `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${lbl}</a>`,
-  );
-  // Restore inline code
-  s = s.replace(/\x02C(\d+)\x02/g, (_, i) => `<code>${codes[i]}</code>`);
+  // Restore links and inline code
+  s = s.replace(/\x02L(\d+)\x02/g, (_, i) => links[+i]);
+  s = s.replace(/\x02C(\d+)\x02/g, (_, i) => `<code>${codes[+i]}</code>`);
   return s;
 }
 
@@ -53,7 +55,7 @@ export function renderMarkdown(raw: string): string {
       const { code } = blocks[+bm[1]];
       const safe = esc(code.replace(/\n$/, ""));
       out.push(
-        `<div class="code-block"><button type="button" class="copy-btn" data-code="${esc(code)}" onclick="this.textContent='Copied!';navigator.clipboard.writeText(this.dataset.code).then(()=>setTimeout(()=>this.textContent='Copy',1500))">Copy</button><pre>${safe}</pre></div>`,
+        `<div class="code-block"><button type="button" class="copy-btn" data-code="${esc(code)}">Copy</button><pre>${safe}</pre></div>`,
       );
       continue;
     }
