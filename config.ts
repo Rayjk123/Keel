@@ -91,6 +91,7 @@ export type Profile = Pick<
   loopRepeats?: number;
   staleSteps?: number;
   commandTimeoutFixed?: number; // fix bash command timeout to exactly this many seconds, overriding the model's choice; omit to let the model set up to 600 s
+  systemPromptSuffix?: string; // text appended to the generated system prompt (after any custom systemPrompt)
 };
 // A before-tool hook can block a call; an after-tool hook can report a problem to the model.
 export type HookDef = {
@@ -141,6 +142,7 @@ export type Options = Controls &
     changed?: () => Promise<boolean>; // whether files differ from when the task began or the checks last passed
     signal?: AbortSignal;
     commandTimeoutFixed?: number; // fix bash command timeout to exactly this many seconds; overrides the model's choice
+    systemPromptSuffix?: string; // text appended to the system prompt
   };
 
 function keys(value: unknown, allowed: string[], label: string) {
@@ -177,6 +179,7 @@ export function profile(value: unknown): Profile {
       "loopRepeats",
       "staleSteps",
       "commandTimeoutFixed",
+      "systemPromptSuffix",
     ],
     "profile",
   );
@@ -509,6 +512,7 @@ export function configure(
       loopRepeats: p.loopRepeats,
       staleSteps: p.staleSteps,
       commandTimeoutFixed: p.commandTimeoutFixed,
+      systemPromptSuffix: p.systemPromptSuffix,
     },
   };
 }

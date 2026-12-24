@@ -283,7 +283,14 @@ export async function nativeLoop(
   const run = session(usage) ?? new Session(usage, features, {}, task, "custom");
   const messages: Message[] =
     run.restored?.messages ??
-    run.open(say("system", systemPromptFor("native", run.options)), say("user", task));
+    run.open(
+      say(
+        "system",
+        systemPromptFor("native", run.options) +
+          (run.options.systemPromptSuffix ? "\n\n" + run.options.systemPromptSuffix : ""),
+      ),
+      say("user", task),
+    );
   const next = managedChat(features);
   const rec = trace(usage);
   const rejected = new RejectedCalls();
