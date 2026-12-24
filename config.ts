@@ -368,7 +368,10 @@ export function parseHookDefs(raw: unknown): HookDef[] {
   for (const [i, def] of raw.entries()) {
     if (!def || typeof def !== "object" || Array.isArray(def))
       throw Error(`hookDefs[${i}] must be an object`);
-    const { event, tools, files, command, timeout, unsandboxed, ...rest } = def as Record<string, unknown>;
+    const { event, tools, files, command, timeout, unsandboxed, ...rest } = def as Record<
+      string,
+      unknown
+    >;
     if (Object.keys(rest).length)
       throw Error(`hookDefs[${i}] has unknown key ${Object.keys(rest)[0]}`);
     if (event !== "before_tool" && event !== "after_tool")

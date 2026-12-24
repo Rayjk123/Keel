@@ -82,11 +82,8 @@ export function approveHooks(
 
 // Expand {file} placeholders in an argv array using the primary file from the tool call.
 // If no file arg is present and the command contains {file}, returns undefined (skip the hook).
-// A file arg that starts with "-" is prefixed with "./" so it isn't parsed as an option.
-export function expandPlaceholders(
-  argv: string[],
-  call: ToolCallPart,
-): string[] | undefined {
+// The file is always resolved to an absolute path so it can't be misread as a flag.
+export function expandPlaceholders(argv: string[], call: ToolCallPart): string[] | undefined {
   if (!argv.some((a) => a === "{file}")) return argv;
   const a = (call.args ?? {}) as Record<string, unknown>;
   let file: string | undefined;
@@ -130,7 +127,9 @@ export function fileArgs(call: ToolCallPart, root?: string): string[] {
   return raw.flatMap((p) => {
     const abs = path.isAbsolute(p) ? path.normalize(p) : path.resolve(root, p);
     let resolved = abs;
-    try { resolved = fs.realpathSync(abs); } catch {}
+    try {
+      resolved = fs.realpathSync(abs);
+    } catch {}
     const rel = path.relative(root, resolved);
     return rel.startsWith("..") || rel === "" ? [] : [rel];
   });
@@ -226,7 +225,11 @@ export class HookRunner implements ToolHookRunner {
   async before(call: ToolCallPart, signal?: AbortSignal): Promise<string | undefined> {
     if (signal?.aborted) return "call blocked: session was stopped";
     // Check project-hook approval before running any project hook that matches.
-    if (this.projectHooks.some((def) => def.event === "before_tool" && matchesDef(def, call, this.root))) {
+    if (
+      this.projectHooks.some(
+        (def) => def.event === "before_tool" && matchesDef(def, call, this.root),
+      )
+    ) {
       const err = this.checkApproval();
       if (err) return err;
     }
@@ -258,7 +261,11 @@ export class HookRunner implements ToolHookRunner {
   ): Promise<string | undefined> {
     if (signal?.aborted) return undefined;
     // Check project-hook approval before running any project hook that matches.
-    if (this.projectHooks.some((def) => def.event === "after_tool" && matchesDef(def, call, this.root))) {
+    if (
+      this.projectHooks.some(
+        (def) => def.event === "after_tool" && matchesDef(def, call, this.root),
+      )
+    ) {
       const err = this.checkApproval();
       if (err) return err;
     }
@@ -285,6 +292,23 @@ export class HookRunner implements ToolHookRunner {
     }
     return undefined;
   }
+}
+
+// Shared factory used by both cli/keel.ts (terminal) and cli/server.ts (web UI).
+// Avoids duplicating the construction logic so the two can't drift apart.
+// Returns undefined when there are no hooks to run.
+export function makeHookRunner(
+  globalHooks: HookDef[],
+  projectHooks: HookDef[],
+  opts: { root: string; approvalPath: string | undefined; scratch: string; sandboxed: boolean },
+): HookRunner | undefined {
+  if (!globalHooks.length && !projectHooks.length) return undefined;
+  return new HookRunner(globalHooks, projectHooks, {
+    root: opts.root,
+    approvalPath: opts.approvalPath,
+    scratch: opts.scratch,
+    sandboxed: opts.sandboxed,
+  });
 }
 
 // A human-readable summary of hook definitions for setup output.

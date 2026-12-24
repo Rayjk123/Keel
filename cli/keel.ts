@@ -11,7 +11,7 @@ import { Chat, type Turn } from "./chat.ts";
 import { commit, plan } from "./commit.ts";
 import { loadConfig, loadSettings } from "./config.ts";
 import { Guard, KEEL_ENV, readable, visible, type Answer, type Question } from "./guard.ts";
-import { HookRunner } from "./hooks.ts";
+import { makeHookRunner } from "./hooks.ts";
 import { Input } from "./input.ts";
 import { asArgv, findTests, setUp, show, summary } from "./setup.ts";
 import { Snapshots } from "./snapshots.ts";
@@ -33,6 +33,7 @@ const USAGE = `usage: keel [options] ["first message"]
       --test "COMMAND"  use this command to check changes
       --graph FILE      use this verification graph instead
       --hooks FILE      use this hooks file (run before/after tool calls)
+      --allow-unsandboxed  approve hooks that have unsandboxed: true
   keel sessions         list this project's saved sessions`;
 
 const HELP = `/diff        show what the last message changed (/diff all for the whole session)
@@ -51,6 +52,7 @@ type Args = {
   test?: string;
   graph?: string;
   hooks?: string;
+  allowUnsandboxed: boolean;
   print: boolean;
   latest: boolean;
   resume?: string;
@@ -59,7 +61,7 @@ type Args = {
   message: string;
 };
 export function parse(argv: string[]): Args | undefined {
-  const args: Args = { print: false, latest: false, message: "" };
+  const args: Args = { print: false, latest: false, allowUnsandboxed: false, message: "" };
   const words: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -81,6 +83,7 @@ export function parse(argv: string[]): Args | undefined {
     else if (arg === "--test") args.test = value();
     else if (arg === "--graph") args.graph = value();
     else if (arg === "--hooks") args.hooks = value();
+    else if (arg === "--allow-unsandboxed") args.allowUnsandboxed = true;
     else if (arg.startsWith("-")) throw Error("unknown option " + arg + "\n" + USAGE);
     else words.push(arg);
   }
@@ -230,6 +233,7 @@ async function main() {
           test: args.test ? asArgv(args.test) : undefined,
           graph: args.graph,
           hooks: args.hooks,
+          allowUnsandboxed: args.allowUnsandboxed,
         }),
       ),
     );
@@ -267,14 +271,13 @@ async function main() {
     args.print ? undefined : (q, signal) => approve(input!, q, signal),
   );
   config.options.guard = guard;
-  if (globalHooks.length || projectHooks.length) {
-    config.options.toolHooks = new HookRunner(globalHooks, projectHooks, {
-      root: store.root,
-      approvalPath: projectHooks.length ? store.file("approved-hooks") : undefined,
-      scratch,
-      sandboxed: guard.sandboxed,
-    });
-  }
+  const toolHooks = makeHookRunner(globalHooks, projectHooks, {
+    root: store.root,
+    approvalPath: projectHooks.length ? store.file("approved-hooks") : undefined,
+    scratch,
+    sandboxed: guard.sandboxed,
+  });
+  if (toolHooks) config.options.toolHooks = toolHooks;
   const toolbox = new Toolbox(guard);
   cleanUp = () => toolbox.close();
   if (settings.web) toolbox.addWeb(config.options.connection === "claude-code");

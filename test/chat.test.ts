@@ -345,7 +345,7 @@ test("a conversation refuses recordings and text mode", async () => {
 });
 
 test("arguments", () => {
-  assert.deepEqual(parse(["-c", "fix", "it"]), { print: false, latest: true, message: "fix it" });
+  assert.deepEqual(parse(["-c", "fix", "it"]), { print: false, latest: true, allowUnsandboxed: false, message: "fix it" });
   assert.equal(parse(["sessions"])!.command, "sessions");
   assert.equal(parse(["--", "--odd"])!.message, "--odd");
   assert.equal(parse(["--help"]), undefined);

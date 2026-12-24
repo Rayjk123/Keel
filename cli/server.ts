@@ -16,6 +16,7 @@ import { Guard, KEEL_ENV, readable, type Answer, type Question } from "./guard.t
 import { Snapshots } from "./snapshots.ts";
 import { Toolbox } from "./toolbox.ts";
 import { Store } from "./store.ts";
+import { makeHookRunner } from "./hooks.ts";
 import type { Message } from "../messages.ts";
 import type { Signal } from "../features/lifecycle.ts";
 
@@ -219,7 +220,20 @@ export async function startServer(
       );
 
       // Build per-session options so concurrent sessions don't share the mutable guard/toolbox.
-      const sessionOptions = { ...sessConfig.options, guard, extra: toolbox };
+      const globalHooks = sessSettings.hooks ?? [];
+      const projectHooks = sessConfig.options.hookDefs ?? [];
+      const toolHooks = makeHookRunner(globalHooks, projectHooks, {
+        root: sessStore.root,
+        approvalPath: projectHooks.length ? sessStore.file("approved-hooks") : undefined,
+        scratch,
+        sandboxed: guard.sandboxed,
+      });
+      const sessionOptions = {
+        ...sessConfig.options,
+        guard,
+        extra: toolbox,
+        ...(toolHooks ? { toolHooks } : {}),
+      };
       const sessionConfig = { ...sessConfig, options: sessionOptions };
 
       const snapshots = Snapshots.open(sessStore.root, sessStore.file("snapshots"));

@@ -634,15 +634,15 @@ export class Session {
             part.isError ?? false,
             this.signal,
           );
+          // Refresh fileState even when the hook reported a problem: the tool already ran
+          // and may have written the file (e.g. a formatter that exits non-zero on style
+          // issues), so keep Keel's cache consistent before the early return.
+          if (!part.isError) {
+            for (const p of fileArgs(call)) refreshFileAfterHook(p);
+          }
           if (problem !== undefined) {
             trace(this.usage)?.event("tool.hook_reported", { name: call.name });
             return { ...part, output: part.output + "\n[hook] " + problem };
-          }
-          // Refresh the fileState for file-writing calls so a formatter after-hook doesn't
-          // leave Keel thinking the file is in a state the formatter already changed.
-          // fileArgs returns all paths from write/edit/patch calls.
-          if (!part.isError) {
-            for (const p of fileArgs(call)) refreshFileAfterHook(p);
           }
         }
         return part;

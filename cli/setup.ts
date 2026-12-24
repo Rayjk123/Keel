@@ -113,7 +113,12 @@ export function steps(source: string | Graph) {
     )
     .join("");
 }
-export type Checks = { test?: string[]; graph?: string; hooks?: string; allowUnsandboxed?: boolean };
+export type Checks = {
+  test?: string[];
+  graph?: string;
+  hooks?: string;
+  allowUnsandboxed?: boolean;
+};
 // Keeps anything you changed by hand. Only the checks are looked up again.
 export function setUp(store: Store, checks: Checks = {}): Profile {
   const file = store.file("profile.json");

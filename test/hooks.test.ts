@@ -241,7 +241,10 @@ test("HookRunner.before: aborted signal (Stop) ends a running hook and blocks th
   setTimeout(() => ctrl.abort(), 50);
   // Should complete quickly once aborted and return a blocked result (not undefined).
   const result = await runner.before(call, ctrl.signal);
-  assert.ok(result !== undefined && result.includes("stopped"), `expected blocked message, got: ${result}`);
+  assert.ok(
+    result !== undefined && result.includes("stopped"),
+    `expected blocked message, got: ${result}`,
+  );
 });
 
 test("HookRunner.after: hook that exits non-zero reports problem", async () => {
@@ -484,9 +487,7 @@ test("hookSummary: formats hook with tools and files using full command", () => 
 });
 
 test("hookSummary: flags unsandboxed hooks", () => {
-  const defs: HookDef[] = [
-    { event: "after_tool", command: ["my-global-tool"], unsandboxed: true },
-  ];
+  const defs: HookDef[] = [{ event: "after_tool", command: ["my-global-tool"], unsandboxed: true }];
   const s = hookSummary(defs);
   assert.ok(s.includes("UNSANDBOXED"), `expected UNSANDBOXED marker, got: ${s}`);
 });
@@ -672,7 +673,11 @@ test("replay: pre-aborted signal blocks without running the hook process", async
   const defs: HookDef[] = [
     {
       event: "before_tool",
-      command: ["node", "-e", `require('fs').writeFileSync(process.env.MARKER_FILE!,'ran');process.exit(0)`],
+      command: [
+        "node",
+        "-e",
+        `require('fs').writeFileSync(process.env.MARKER_FILE!,'ran');process.exit(0)`,
+      ],
     },
   ];
   const runner = new HookRunner(defs, []);
@@ -695,7 +700,12 @@ test("fileArgs: resolves ./prod/x to prod/x relative to root", () => {
 });
 
 test("fileArgs: resolves src/../prod/x to prod/x relative to root", () => {
-  const call = { id: "c1", name: "write", args: { path: "src/../prod/x" }, type: "tool_call" as const };
+  const call = {
+    id: "c1",
+    name: "write",
+    args: { path: "src/../prod/x" },
+    type: "tool_call" as const,
+  };
   const result = fileArgs(call, root);
   assert.deepEqual(result, ["prod/x"]);
   cleanup();
@@ -710,7 +720,12 @@ test("fileArgs: resolves absolute path inside root to relative path", () => {
 });
 
 test("fileArgs: filters out paths outside the project root", () => {
-  const call = { id: "c1", name: "write", args: { path: "/etc/passwd" }, type: "tool_call" as const };
+  const call = {
+    id: "c1",
+    name: "write",
+    args: { path: "/etc/passwd" },
+    type: "tool_call" as const,
+  };
   const result = fileArgs(call, root);
   assert.deepEqual(result, []);
   cleanup();
@@ -756,7 +771,12 @@ test("files filter: ./prod/x matches prod/** pattern", async () => {
     },
   ];
   const runner = new HookRunner(defs, [], { root, sandboxed: false });
-  const call = { id: "c1", name: "write", args: { path: "./prod/deploy.sh" }, type: "tool_call" as const };
+  const call = {
+    id: "c1",
+    name: "write",
+    args: { path: "./prod/deploy.sh" },
+    type: "tool_call" as const,
+  };
   const result = await runner.before(call);
   assert.ok(result?.includes("blocked"), `expected blocked, got: ${result}`);
   cleanup();
@@ -771,7 +791,12 @@ test("files filter: src/../prod/x matches prod/** pattern", async () => {
     },
   ];
   const runner = new HookRunner(defs, [], { root, sandboxed: false });
-  const call = { id: "c1", name: "write", args: { path: "src/../prod/x.ts" }, type: "tool_call" as const };
+  const call = {
+    id: "c1",
+    name: "write",
+    args: { path: "src/../prod/x.ts" },
+    type: "tool_call" as const,
+  };
   const result = await runner.before(call);
   assert.ok(result?.includes("blocked"), `expected blocked, got: ${result}`);
   cleanup();
@@ -821,7 +846,12 @@ test("files filter: second file in a patch matches prod/** pattern", async () =>
 // --- {file} placeholder ---
 
 test("expandPlaceholders: replaces {file} with absolute path from args.path", () => {
-  const call = { id: "c1", name: "write", args: { path: "src/main.ts" }, type: "tool_call" as const };
+  const call = {
+    id: "c1",
+    name: "write",
+    args: { path: "src/main.ts" },
+    type: "tool_call" as const,
+  };
   const argv = ["npx", "prettier", "--write", "{file}"];
   const result = expandPlaceholders(argv, call);
   assert.ok(result !== undefined);
@@ -836,7 +866,10 @@ test("expandPlaceholders: resolves path starting with - to absolute (no dash-fla
   const result = expandPlaceholders(argv, call);
   // Resolved to an absolute path, so it can't be misread as a flag by the subprocess
   assert.ok(path.isAbsolute(result![1]), `expected absolute path, got: ${result![1]}`);
-  assert.ok(!result![1].startsWith("-"), `resolved path should not start with -, got: ${result![1]}`);
+  assert.ok(
+    !result![1].startsWith("-"),
+    `resolved path should not start with -, got: ${result![1]}`,
+  );
 });
 
 test("expandPlaceholders: returns undefined when no file arg and {file} in command", () => {
@@ -871,20 +904,13 @@ test("HookRunner.before: {file} hook is skipped for bash (no file arg)", async (
 // --- approveHooks: unsandboxed requires explicit opt-in ---
 
 test("approveHooks: throws when unsandboxed hook is present without allowUnsandboxed flag", () => {
-  const defs: HookDef[] = [
-    { event: "before_tool", command: ["echo"], unsandboxed: true },
-  ];
-  assert.throws(
-    () => approveHooks(store, defs, root),
-    /allow-unsandboxed/,
-  );
+  const defs: HookDef[] = [{ event: "before_tool", command: ["echo"], unsandboxed: true }];
+  assert.throws(() => approveHooks(store, defs, root), /allow-unsandboxed/);
   cleanup();
 });
 
 test("approveHooks: succeeds with allowUnsandboxed: true", () => {
-  const defs: HookDef[] = [
-    { event: "before_tool", command: ["echo"], unsandboxed: true },
-  ];
+  const defs: HookDef[] = [{ event: "before_tool", command: ["echo"], unsandboxed: true }];
   assert.doesNotThrow(() => approveHooks(store, defs, root, { allowUnsandboxed: true }));
   assert.equal(approvedHooks(store, defs, root), true);
   cleanup();
@@ -898,7 +924,10 @@ test("parseHookDefs: warns about unknown tool names (write_file is not a Keel to
   console.warn = (...args: unknown[]) => warnings.push(String(args[0]));
   try {
     parseHookDefs([{ event: "before_tool", command: ["echo"], tools: ["write_file"] }]);
-    assert.ok(warnings.some((w) => w.includes("write_file")), `expected warning, got: ${JSON.stringify(warnings)}`);
+    assert.ok(
+      warnings.some((w) => w.includes("write_file")),
+      `expected warning, got: ${JSON.stringify(warnings)}`,
+    );
   } finally {
     console.warn = orig;
   }
@@ -913,9 +942,6 @@ test("docs: every JSON code block in docs/hooks.md is valid JSON", async () => {
   const blocks = [...md.matchAll(/```json\n([\s\S]*?)```/g)];
   assert.ok(blocks.length > 0, "expected at least one JSON block in docs/hooks.md");
   for (const [, body] of blocks) {
-    assert.doesNotThrow(
-      () => JSON.parse(body),
-      `docs/hooks.md JSON block is invalid:\n${body}`,
-    );
+    assert.doesNotThrow(() => JSON.parse(body), `docs/hooks.md JSON block is invalid:\n${body}`);
   }
 });
