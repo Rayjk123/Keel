@@ -91,6 +91,18 @@ function readTranscriptEdit(path: string, lastTranscript: string, original: Mess
   } catch (e) {
     return new Error("invalid JSON: " + (e as Error).message);
   }
+  // Validate tool_call / tool_result pairing: every tool_result needs a tool_call with matching id,
+  // and every tool_call in an assistant message needs a tool_result.
+  const calledIds = new Set(wire.flatMap((w) => (w.role === "assistant" ? (w.tool_calls ?? []).map((c) => c.id) : [])));
+  const resultIds = wire.filter((w) => w.role === "tool").map((w) => (w as { tool_call_id: string }).tool_call_id);
+  for (const rid of resultIds) {
+    if (!calledIds.has(rid))
+      return new Error(`tool result for call_id "${rid}" has no matching tool_call — remove both or neither`);
+  }
+  for (const cid of calledIds) {
+    if (!resultIds.includes(cid))
+      return new Error(`tool_call id "${cid}" has no tool result — remove both or neither`);
+  }
   const system = original.find((m) => m.role === "system");
   const rebuilt: Message[] = system ? [system] : [];
   for (const w of wire) {
@@ -382,7 +394,7 @@ export async function nativeLoop(
         if (ctxDiverged) contextMessages.push(meterMsg);
       }
       try {
-        run.observe(calls, parts, messages);
+        run.observe(calls, parts, ctxDiverged ? contextMessages : messages);
       } finally {
         run.save({ messages: contextMessages, step: step + 1 });
       }

@@ -275,4 +275,102 @@ describe("editable_transcript", () => {
     await run([tools(call("bash", { command: "true" })), finish("done"), finish("done")]);
     assert.ok(!fs.existsSync(TRANSCRIPT), "transcript not created when feature is off");
   });
+
+  test("removing a tool_call and its result pair is accepted", async () => {
+    const features = { ...ALL, editable_transcript: true };
+    // Turn 1: run bash (creates call_c0 + result).
+    // Then model writes a transcript that removes the bash call+result pair entirely.
+    // Turn 2: finish — LLM context should NOT contain the bash call or result.
+    let callId = "";
+    let capturedForRemoval = false;
+    const editScript: Reply[] = [
+      tools(call("bash", { command: "echo hello" })),
+      {
+        // Model's second reply: read transcript, strip the bash call+result, write it back.
+        content: null,
+        tool_calls: [call("bash", { command: `python3 -c "
+import json, sys
+t = json.load(open('${TRANSCRIPT}'))
+# keep only user and assistant-without-tool-calls entries
+clean = [e for e in t if not (e.get('tool_calls') or e.get('role') == 'tool')]
+json.dump(clean, open('${TRANSCRIPT}', 'w'))
+"` })],
+      },
+      finish("done"),
+      finish("done"),
+    ];
+    await run(editScript, {}, features);
+    // The last request should not have any tool or tool_call messages
+    const lastReq = requests[requests.length - 1];
+    const hasToolMessages = lastReq.messages.some((m) => m.role === "tool" || m.tool_calls?.length);
+    assert.ok(!hasToolMessages, "tool call+result pair was removed from context");
+  });
+
+  test("removing only the tool_call (keeping the result) is rejected", async () => {
+    const features = { ...ALL, editable_transcript: true };
+    // Turn 1: run bash (creates call + result).
+    // Model writes a transcript that keeps the tool result but drops the assistant tool_call.
+    await run(
+      [
+        tools(call("bash", { command: "echo hi" })),
+        {
+          content: null,
+          tool_calls: [call("bash", { command: `python3 -c "
+import json
+t = json.load(open('${TRANSCRIPT}'))
+# Remove tool_calls from assistant messages but keep tool results
+for e in t:
+    if e.get('role') == 'assistant' and e.get('tool_calls'):
+        e['tool_calls'] = []
+json.dump(t, open('${TRANSCRIPT}', 'w'))
+"` })],
+        },
+        finish("done"),
+        finish("done"),
+      ],
+      {},
+      features,
+    );
+    const allUserMessages = requests
+      .flatMap((r) => r.messages)
+      .filter((m) => m.role === "user")
+      .map((m) => m.content ?? "");
+    assert.ok(
+      allUserMessages.some((c) => c.includes("transcript edit was rejected")),
+      `orphaned result rejection expected; messages: ${JSON.stringify(allUserMessages)}`,
+    );
+  });
+
+  test("removing only the tool_result (keeping the call) is rejected", async () => {
+    const features = { ...ALL, editable_transcript: true };
+    // Turn 1: run bash (creates call + result).
+    // Model writes a transcript keeping the tool_call but removing the tool result.
+    await run(
+      [
+        tools(call("bash", { command: "echo hi" })),
+        {
+          content: null,
+          tool_calls: [call("bash", { command: `python3 -c "
+import json
+t = json.load(open('${TRANSCRIPT}'))
+# Remove tool (result) messages but keep the assistant tool_calls
+clean = [e for e in t if e.get('role') != 'tool']
+json.dump(clean, open('${TRANSCRIPT}', 'w'))
+"` })],
+        },
+        finish("done"),
+        finish("done"),
+      ],
+      {},
+      features,
+    );
+    const allUserMessages = requests
+      .flatMap((r) => r.messages)
+      .filter((m) => m.role === "user")
+      .map((m) => m.content ?? "");
+    assert.ok(
+      allUserMessages.some((c) => c.includes("transcript edit was rejected")),
+      `unfulfilled call rejection expected; messages: ${JSON.stringify(allUserMessages)}`,
+    );
+  });
 });
