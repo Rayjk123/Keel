@@ -14,6 +14,8 @@ import type { Usage } from "./model.ts";
 import type { Message, Part, ToolCallPart } from "./messages.ts";
 import { graphHash, parseGraph } from "./features/verification-graph.ts";
 import { completionPolicies, profile, type CompletionPolicy, type Options } from "./config.ts";
+import { refreshFileAfterHook } from "./tools.ts";
+import { fileArgs } from "./cli/hooks.ts";
 
 const sessions = new WeakMap<Usage, Session>();
 export const session = (u: Usage) => sessions.get(u);
@@ -582,10 +584,25 @@ export class Session {
       let ran = true;
       const refused = async (): Promise<Part | undefined> => {
         const output = hidden ? undefined : await this.options.guard?.check(call, this.signal);
-        ran = output === undefined;
-        return output === undefined
-          ? undefined
-          : { type: "tool_result", callId: call.id, output, isError: true };
+        if (output !== undefined) {
+          ran = false;
+          return { type: "tool_result", callId: call.id, output, isError: true };
+        }
+        // Before-tool hooks run after the guard passes; a non-zero exit or crash blocks the call.
+        if (!this.tape?.replay) {
+          const hookOutput = await this.options.toolHooks?.before(call, this.signal);
+          if (hookOutput !== undefined) {
+            ran = false;
+            trace(this.usage)?.event("tool.hook_blocked", { name: call.name });
+            return {
+              type: "tool_result",
+              callId: call.id,
+              output: "Hook blocked this call: " + hookOutput,
+              isError: true,
+            };
+          }
+        }
+        return undefined;
       };
       const dispatch = async () =>
         hidden
@@ -609,6 +626,25 @@ export class Session {
         }
         if (this.coding.enabled) this.coding.observe(call, part, ran);
         this.control.tag(call, part);
+        // After-tool hooks report a problem to the model; they cannot undo the tool call.
+        if (!this.tape?.replay && ran && part.type === "tool_result") {
+          const problem = await this.options.toolHooks?.after(
+            call,
+            part.output,
+            part.isError ?? false,
+            this.signal,
+          );
+          if (problem !== undefined) {
+            trace(this.usage)?.event("tool.hook_reported", { name: call.name });
+            return { ...part, output: part.output + "\n[hook] " + problem };
+          }
+          // Refresh the fileState for file-writing calls so a formatter after-hook doesn't
+          // leave Keel thinking the file is in a state the formatter already changed.
+          // fileArgs returns all paths from write/edit/patch calls.
+          if (!part.isError) {
+            for (const p of fileArgs(call)) refreshFileAfterHook(p);
+          }
+        }
         return part;
       };
       const rec = trace(this.usage);

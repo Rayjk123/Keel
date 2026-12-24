@@ -87,9 +87,29 @@ export type Profile = Pick<
   limits?: Limits;
   verify?: string[];
   verificationGraph?: string | Graph;
+  hookDefs?: string | HookDef[]; // path to a project hooks file, or an inline array
   loopRepeats?: number;
   staleSteps?: number;
 };
+// A before-tool hook can block a call; an after-tool hook can report a problem to the model.
+export type HookDef = {
+  event: "before_tool" | "after_tool";
+  tools?: string[]; // tool names to match; omit to match all
+  files?: string; // glob pattern on the file argument of write/edit/read/patch
+  command: string[]; // fixed argv, no shell
+  timeout?: number; // seconds; default 10
+  unsandboxed?: boolean; // set true to opt out of the macOS sandbox (e.g. a hook that writes outside the project)
+};
+// Runtime runner passed in Options. The CLI creates it; benchmarks that don't set it run without hooks.
+export interface ToolHookRunner {
+  before(call: ToolCallPart, signal?: AbortSignal): Promise<string | undefined>;
+  after(
+    call: ToolCallPart,
+    output: string,
+    isError: boolean,
+    signal?: AbortSignal,
+  ): Promise<string | undefined>;
+}
 // Decides what a tool call may do. Without one, tools run directly, as benchmarks expect.
 export interface Guard {
   describe(tools: ToolDef[]): ToolDef[];
@@ -115,6 +135,8 @@ export type Options = Controls &
     onMessage?: (message: Message) => void;
     guard?: Guard;
     extra?: ExtraTools;
+    toolHooks?: ToolHookRunner;
+    hookDefs?: HookDef[]; // resolved hook definitions; set by configure() from Profile.hookDefs
     changed?: () => Promise<boolean>; // whether files differ from when the task began or the checks last passed
     signal?: AbortSignal;
   };
@@ -149,6 +171,7 @@ export function profile(value: unknown): Profile {
       "verify",
       "testCommand",
       "verificationGraph",
+      "hookDefs",
       "loopRepeats",
       "staleSteps",
     ],
@@ -232,6 +255,13 @@ export function profile(value: unknown): Profile {
   if ("verificationGraph" in p) {
     if (typeof p.verificationGraph !== "string") parseGraph(p.verificationGraph);
     else if (!p.verificationGraph.trim()) throw Error("verificationGraph needs a file or a graph");
+  }
+  if ("hookDefs" in p) {
+    if (typeof p.hookDefs === "string") {
+      if (!p.hookDefs.trim()) throw Error("hookDefs needs a file path or an array");
+    } else {
+      parseHookDefs(p.hookDefs);
+    }
   }
   if ("resourceFeedback" in p && typeof p.resourceFeedback !== "boolean")
     throw Error("invalid resourceFeedback");
@@ -330,6 +360,61 @@ function loadGraph(source: string | Graph, folder: string) {
   }
   return parseGraph(parseJson(text, source));
 }
+
+const KEEL_NATIVE_TOOL_NAMES = new Set(["bash", "read", "write", "edit", "patch", "*"]);
+
+export function parseHookDefs(raw: unknown): HookDef[] {
+  if (!Array.isArray(raw)) throw Error("hookDefs must be a JSON array");
+  for (const [i, def] of raw.entries()) {
+    if (!def || typeof def !== "object" || Array.isArray(def))
+      throw Error(`hookDefs[${i}] must be an object`);
+    const { event, tools, files, command, timeout, unsandboxed, ...rest } = def as Record<string, unknown>;
+    if (Object.keys(rest).length)
+      throw Error(`hookDefs[${i}] has unknown key ${Object.keys(rest)[0]}`);
+    if (event !== "before_tool" && event !== "after_tool")
+      throw Error(`hookDefs[${i}].event must be "before_tool" or "after_tool"`);
+    if (
+      tools !== undefined &&
+      (!Array.isArray(tools) || tools.some((t) => typeof t !== "string" || !t))
+    )
+      throw Error(`hookDefs[${i}].tools must be an array of strings`);
+    if (Array.isArray(tools)) {
+      for (const t of tools) {
+        if (!KEEL_NATIVE_TOOL_NAMES.has(t) && !t.includes(":") && !t.includes("__")) {
+          console.warn(
+            `hookDefs[${i}].tools: "${t}" is not a known Keel tool name ` +
+              `(known: ${[...KEEL_NATIVE_TOOL_NAMES].filter((n) => n !== "*").join(", ")}). ` +
+              `A misspelled blocking hook will silently never run.`,
+          );
+        }
+      }
+    }
+    if (files !== undefined && (typeof files !== "string" || !files))
+      throw Error(`hookDefs[${i}].files must be a non-empty string`);
+    if (!Array.isArray(command) || !command[0] || command.some((c) => typeof c !== "string"))
+      throw Error(`hookDefs[${i}].command must be a non-empty argv array`);
+    if (timeout !== undefined && (!Number.isFinite(timeout) || (timeout as number) <= 0))
+      throw Error(`hookDefs[${i}].timeout must be a positive number`);
+    if (unsandboxed !== undefined && typeof unsandboxed !== "boolean")
+      throw Error(`hookDefs[${i}].unsandboxed must be a boolean`);
+  }
+  return raw as HookDef[];
+}
+
+function loadHookDefs(source: string | HookDef[], folder: string): HookDef[] {
+  if (typeof source !== "string") return parseHookDefs(source);
+  source = resolve(folder, source);
+  let text: string;
+  try {
+    text = readFileSync(source, "utf8");
+  } catch (e) {
+    throw Error(
+      "hook defs: cannot read " + source + " (" + (e as NodeJS.ErrnoException).code + ")",
+    );
+  }
+  return parseHookDefs(parseJson(text, source));
+}
+
 export function configure(
   argv: string[],
   env: NodeJS.ProcessEnv = process.env,
@@ -412,6 +497,8 @@ export function configure(
       resourceFeedback: p.resourceFeedback,
       limits: p.limits,
       verify: p.verify,
+      hookDefs:
+        p.hookDefs !== undefined ? loadHookDefs(p.hookDefs, file ? dirname(file) : ".") : undefined,
       loopRepeats: p.loopRepeats,
       staleSteps: p.staleSteps,
     },
