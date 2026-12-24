@@ -977,8 +977,14 @@ test("SSE events endpoint returns a helpful error message when the project folde
     }),
   );
 
-  const events = await collectSSE(goneId, (evts) => evts.some((e) => (e as { type: string }).type === "error"), 5000);
-  const err = events.find((e) => (e as { type: string }).type === "error") as { type: string; message: string } | undefined;
+  const events = await collectSSE(
+    goneId,
+    (evts) => evts.some((e) => (e as { type: string }).type === "error"),
+    5000,
+  );
+  const err = events.find((e) => (e as { type: string }).type === "error") as
+    | { type: string; message: string }
+    | undefined;
   assert.ok(err, "SSE must emit an error event for a gone-folder session");
   assert.ok(
     err?.message?.includes("no longer exists"),
