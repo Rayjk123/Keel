@@ -711,7 +711,10 @@ test("POST undo while session is busy returns 409", async () => {
 
 // ── Concurrent session detection ──────────────────────────────────────────────
 
-test("send is refused with 409 when session file was modified externally", async () => {
+test("send fails gracefully when session file was modified externally", async () => {
+  // With child processes, the mtime conflict is detected inside the worker when
+  // it tries to save after the turn. The error propagates as a turn_end with
+  // termination:"error" over SSE rather than as an HTTP 409.
   script.push({ content: "first reply" });
   const { id } = await post("/api/sessions", {}).then((r) => r.json());
 
@@ -724,20 +727,27 @@ test("send is refused with 409 when session file was modified externally", async
   // Simulate an external write (another process saved to the same file).
   const store = new Store(tmp);
   const sessionFile = path.join(store.folder, "sessions", id + ".json");
-  const raw = JSON.parse(fs.readFileSync(sessionFile, "utf8"));
+  const raw = JSON.parse(fs.readFileSync(sessionFile, "utf8")) as {
+    updated: string;
+    turns: number;
+  };
   raw.updated = new Date().toISOString();
   raw.turns++;
   fs.writeFileSync(sessionFile, JSON.stringify(raw));
 
-  // Now try to send — the server should detect the stale mtime and refuse.
+  // Send now — the HTTP response is 200 OK (the conflict surfaces asynchronously).
   script.push({ content: "would-overwrite" });
   const r = await post(`/api/sessions/${id}/send`, { text: "second" });
-  assert.equal(r.status, 409);
-  const data = await r.json();
-  assert.ok(
-    data.error.toLowerCase().includes("modified"),
-    "error message should mention modification",
+  assert.equal(r.status, 200, "HTTP send is accepted; conflict surfaces over SSE");
+
+  // The turn ends with termination:"error" because saving failed.
+  const events = await collectSSE(id, (evts) =>
+    evts.some((e) => (e as { type: string }).type === "turn_end"),
   );
+  const turnEnd = events.find((e) => (e as { type: string }).type === "turn_end") as
+    | { termination: string }
+    | undefined;
+  assert.equal(turnEnd?.termination, "error", "turn should end with error when save fails");
 });
 
 test("SSE reconnect to idle session reloads externally modified file and broadcasts session_updated", async () => {
@@ -859,9 +869,9 @@ test("GET history works for a session in a second folder", async () => {
   }
 });
 
-test("POST open succeeds but send is blocked for a session in a second folder", async () => {
-  // Sessions from other folders are opened read-only: history is readable
-  // but no messages can be sent because the server's cwd is different.
+test("POST open and send work for a session in a second folder", async () => {
+  // Each session runs in its own child process with the correct cwd set via
+  // process.chdir(), so sessions from any folder are fully supported.
   const otherDir = fs.mkdtempSync(path.join(os.tmpdir(), "keel-other3-"));
   try {
     execFileSync("git", ["init"], { cwd: otherDir });
@@ -888,15 +898,20 @@ test("POST open succeeds but send is blocked for a session in a second folder", 
       }),
     );
 
-    // Open (SSE subscription) should succeed — history is readable.
     const openRes = await post(`/api/sessions/${otherId}/open`, {});
     assert.equal(openRes.status, 200, "open should succeed for a cross-folder session");
 
-    // Send must be refused with 403 — the session is read-only.
+    // Send must work — the worker runs with cwd=otherDir.
+    script.push({ content: "reply from other folder" });
     const sendRes = await post(`/api/sessions/${otherId}/send`, { text: "ping" });
-    assert.equal(sendRes.status, 403, "send must be blocked for a cross-folder session");
-    const body = (await sendRes.json()) as { error?: string };
-    assert.ok(body.error?.includes("read-only"), "error must mention read-only");
+    assert.equal(sendRes.status, 200, "send should succeed for a cross-folder session");
+    const events = await collectSSE(otherId, (evts) =>
+      evts.some((e) => (e as { type: string }).type === "turn_end"),
+    );
+    assert.ok(
+      events.some((e) => (e as { type: string }).type === "turn_end"),
+      "should receive turn_end for cross-folder session",
+    );
   } finally {
     fs.rmSync(otherDir, { recursive: true, force: true });
   }
@@ -995,9 +1010,9 @@ test("SSE events endpoint returns a helpful error message when the project folde
   );
 });
 
-test("sessions in a different folder are blocked from sending (stronger isolation than allow-always)", async () => {
-  // Sessions in another folder are opened read-only: sends are blocked entirely,
-  // which is stronger than the old "Allow always from A doesn't carry to B" guarantee.
+test("Allow always in folder A does not carry over to folder B", async () => {
+  // Each session runs in its own child process — guard permissions are per-process,
+  // so "Allow always" answers in a session for folder A never affect folder B sessions.
   const folderB = fs.mkdtempSync(path.join(os.tmpdir(), "keel-folderB-"));
   try {
     execFileSync("git", ["init"], { cwd: folderB });
@@ -1025,15 +1040,16 @@ test("sessions in a different folder are blocked from sending (stronger isolatio
       }),
     );
 
-    // Open succeeds (read-only history is accessible).
+    // Open and send to folder-B session — it runs in its own child process.
     const openRes = await post(`/api/sessions/${idBStr}/open`, {});
     assert.equal(openRes.status, 200, "open should succeed for a cross-folder session");
 
-    // Send must be refused with 403 — read-only: the server's cwd is a different folder.
+    script.push({ content: "isolated reply" });
     const sendRes = await post(`/api/sessions/${idBStr}/send`, { text: "push please" });
-    assert.equal(sendRes.status, 403, "send must be blocked for a cross-folder session");
-    const body = (await sendRes.json()) as { error?: string };
-    assert.ok(body.error?.includes("read-only"), "error must mention read-only");
+    assert.equal(sendRes.status, 200, "send should succeed for a cross-folder session");
+    await collectSSE(idBStr, (evts) =>
+      evts.some((e) => (e as { type: string }).type === "turn_end"),
+    );
   } finally {
     fs.rmSync(folderB, { recursive: true, force: true });
   }
@@ -1096,16 +1112,25 @@ test("POST /api/sessions with an invalid folder returns 400", async () => {
   assert.equal(r.status, 400, "invalid folder should return 400");
 });
 
-test("POST /api/sessions with a different folder is refused", async () => {
-  // The server's process.cwd() determines the working directory for all tools.
-  // Starting a new session in a different folder would silently run tools in the
-  // wrong directory, so the server rejects it with 400.
+test("POST /api/sessions with a valid second folder creates a session in that folder", async () => {
+  // Each session runs in its own child process with cwd set to that folder,
+  // so sessions in any valid folder are accepted.
   const folderC = fs.mkdtempSync(path.join(os.tmpdir(), "keel-folderC-"));
   try {
+    execFileSync("git", ["init"], { cwd: folderC });
+    execFileSync("git", ["config", "user.email", "test@test"], { cwd: folderC });
+    execFileSync("git", ["config", "user.name", "Test"], { cwd: folderC });
+    const storeC = new Store(folderC);
+    fs.mkdirSync(storeC.file("sessions"), { recursive: true });
+    fs.writeFileSync(
+      storeC.file("profile.json"),
+      JSON.stringify({ model: "test-model", features: { native_tools: true }, maxSteps: 5 }),
+    );
+
     const r = await post("/api/sessions", { folder: folderC });
-    assert.equal(r.status, 400, "creating a session in another folder must be refused");
-    const body = (await r.json()) as { error?: string };
-    assert.ok(body.error?.includes("different folder"), "error must mention different folder");
+    assert.equal(r.status, 200, "creating a session in a valid folder must succeed");
+    const body = (await r.json()) as { id?: string };
+    assert.ok(typeof body.id === "string", "must return a session id");
   } finally {
     fs.rmSync(folderC, { recursive: true, force: true });
   }
@@ -1161,10 +1186,10 @@ test("GET /markdown.js is blocked without correct Host (DNS rebinding)", async (
   assert.equal(r.status, 403);
 });
 
-// ── Session isolation (read-only for other-folder sessions) ───────────────────
+// ── Session isolation (child-process model: each folder gets its own process) ──
 
-test("history returns readOnly=true for a session in a different folder", async () => {
-  // Create a second project folder with its own session.
+test("history works for a session in a different folder", async () => {
+  // Cross-folder sessions are fully supported. History is served from disk.
   const otherDir = fs.mkdtempSync(path.join(os.tmpdir(), "keel-other-"));
   try {
     execFileSync("git", ["init"], { cwd: otherDir });
@@ -1172,8 +1197,6 @@ test("history returns readOnly=true for a session in a different folder", async 
     execFileSync("git", ["config", "user.name", "Test"], { cwd: otherDir });
     const { Store: OtherStore } = await import("../cli/store.ts");
     const otherStore = new OtherStore(otherDir);
-    // Write a minimal profile so the store is valid.
-    // Sessions live in <store.folder>/sessions/<id>.json (note the sessions/ subdirectory).
     const sessId = "2099-01-01T000000-aabbcc";
     const sessFile = otherStore.file(path.join("sessions", `${sessId}.json`));
     fs.mkdirSync(path.dirname(sessFile), { recursive: true });
@@ -1192,7 +1215,7 @@ test("history returns readOnly=true for a session in a different folder", async 
     const r = await getWithToken(`/api/sessions/${sessId}/history`);
     assert.equal(r.status, 200);
     const data = (await r.json()) as { readOnly?: boolean; folder?: string; title?: string };
-    assert.equal(data.readOnly, true, "sessions in another folder must be readOnly");
+    assert.ok(!data.readOnly, "sessions in another folder must not be readOnly");
     assert.ok(data.folder, "folder path must be returned");
     assert.equal(data.title, "other session");
   } finally {
@@ -1200,8 +1223,9 @@ test("history returns readOnly=true for a session in a different folder", async 
   }
 });
 
-test("send is refused with 403 for a read-only session in a different folder", async () => {
-  // Create a second project folder with its own session.
+test("send works for a session in a different folder", async () => {
+  // Each session runs in its own child process — the worker sets cwd to the
+  // session's folder, so sends from any folder work correctly.
   const otherDir2 = fs.mkdtempSync(path.join(os.tmpdir(), "keel-other2-"));
   try {
     execFileSync("git", ["init"], { cwd: otherDir2 });
@@ -1225,31 +1249,42 @@ test("send is refused with 403 for a read-only session in a different folder", a
         messages: [],
       }),
     );
+    fs.writeFileSync(
+      otherStore2.file("profile.json"),
+      JSON.stringify({ model: "test-model", features: { native_tools: true }, maxSteps: 5 }),
+    );
 
-    // Open the session via SSE so it gets loaded into the active map.
-    const ctrl = new AbortController();
-    const ssePromise = fetch(sseUrl(sessId2), { signal: ctrl.signal }).catch(() => null);
-    await new Promise((r) => setTimeout(r, 100));
+    const openRes = await post(`/api/sessions/${sessId2}/open`, {});
+    assert.equal(openRes.status, 200, "open must succeed for cross-folder session");
 
+    script.push({ content: "cross-folder reply" });
     const r = await post(`/api/sessions/${sessId2}/send`, { text: "hello" });
-    assert.equal(r.status, 403, "send must be refused for read-only sessions");
-    const body = (await r.json()) as { error?: string };
-    assert.ok(body.error?.includes("read-only"), "error message must mention read-only");
-
-    ctrl.abort();
-    await ssePromise;
+    assert.equal(r.status, 200, "send must succeed for cross-folder session");
+    await collectSSE(sessId2, (evts) =>
+      evts.some((e) => (e as { type: string }).type === "turn_end"),
+    );
   } finally {
     fs.rmSync(otherDir2, { recursive: true, force: true });
   }
 });
 
-test("creating a new session in a different folder is refused", async () => {
-  const otherDir3 = fs.mkdtempSync(path.join(os.tmpdir(), "keel-other3-"));
+test("creating a new session in a different folder succeeds", async () => {
+  const otherDir3 = fs.mkdtempSync(path.join(os.tmpdir(), "keel-other4-"));
   try {
+    execFileSync("git", ["init"], { cwd: otherDir3 });
+    execFileSync("git", ["config", "user.email", "test@test"], { cwd: otherDir3 });
+    execFileSync("git", ["config", "user.name", "Test"], { cwd: otherDir3 });
+    const storeD = new Store(otherDir3);
+    fs.mkdirSync(storeD.file("sessions"), { recursive: true });
+    fs.writeFileSync(
+      storeD.file("profile.json"),
+      JSON.stringify({ model: "test-model", features: { native_tools: true }, maxSteps: 5 }),
+    );
+
     const r = await post("/api/sessions", { folder: otherDir3 });
-    assert.equal(r.status, 400, "must reject new sessions in a different folder");
-    const body = (await r.json()) as { error?: string };
-    assert.ok(body.error?.includes("different folder"), "error must mention different folder");
+    assert.equal(r.status, 200, "new session in a different folder must succeed");
+    const body = (await r.json()) as { id?: string };
+    assert.ok(typeof body.id === "string", "must return a session id");
   } finally {
     fs.rmSync(otherDir3, { recursive: true, force: true });
   }

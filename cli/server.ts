@@ -3,38 +3,41 @@
 // CSRF protection: random token required on all state-changing requests,
 // and the Origin header must match the server's own origin.
 // DNS rebinding protection: Host header must be 127.0.0.1:<port>.
+// Each session runs in its own child process (session-worker.ts) so that
+// process.cwd() is correct for every tool call regardless of which project
+// folder the session belongs to.
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { randomBytes } from "node:crypto";
+import { fork } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import os from "node:os";
 import type net from "node:net";
 import { fileURLToPath } from "node:url";
-import { Chat } from "./chat.ts";
 import { loadConfig, loadSettings } from "./config.ts";
-import { Guard, KEEL_ENV, readable, type Answer, type Question } from "./guard.ts";
-import { Snapshots } from "./snapshots.ts";
-import { Toolbox } from "./toolbox.ts";
+import { KEEL_ENV, type Question } from "./guard.ts";
 import { Store } from "./store.ts";
-import type { Message } from "../messages.ts";
-import type { Signal } from "../features/lifecycle.ts";
 
+// A live session: one child process per open session.
 export type ServerSession = {
-  chat: Chat;
-  snapshots: Snapshots | undefined;
-  guard: Guard;
-  toolbox: Toolbox;
-  scratch: string;
+  // Child process running session-worker.ts.
+  child: import("node:child_process").ChildProcess;
+  // The session ID (assigned by the worker on "ready").
+  id: string;
+  // Session folder (may differ from the server's cwd).
+  folder: string;
+  // HTTP SSE clients subscribed to this session.
   clients: Set<ServerResponse>;
-  // Stores both the question and the resolver so pending prompts can be
-  // re-sent to a client that reconnects after the browser was refreshed.
-  pendingPermissions: Map<string, { question: Question; resolve: (answer: Answer) => void }>;
-  undone: import("./store.ts").Change[];
-  // True when the session's folder is different from the server's root.
-  // These sessions are opened in read-only mode: the history can be read
-  // but no messages can be sent, because tools.ts resolves paths from
-  // process.cwd() (the server's folder), not the session's own folder.
-  readOnly?: boolean;
+  // Permission prompts the worker is waiting on.
+  // Stored here so a reconnecting client gets a replay.
+  pendingPermissions: Map<string, { question: Question }>;
+  // Whether the agent is currently running.
+  busy: boolean;
+  // Pending one-shot IPC replies: resolve/reject keyed by request type.
+  pending: {
+    undo?: { resolve: (r: { ok: boolean; files?: string[]; error?: string }) => void };
+    redo?: { resolve: (r: { ok: boolean; files?: string[]; error?: string }) => void };
+    diff?: { resolve: (diff: string) => void };
+  };
 };
 
 function sse(res: ServerResponse, event: object) {
@@ -109,11 +112,11 @@ export async function startServer(
   const token = randomBytes(16).toString("hex");
   const active = new Map<string, ServerSession>();
 
-  // Clean up all scratch directories on exit (one handler per server instance).
+  // Kill all worker processes on exit.
   const onExit = () => {
     for (const sess of active.values()) {
       try {
-        fs.rmSync(sess.scratch, { recursive: true, force: true });
+        sess.child.kill();
       } catch {}
     }
   };
@@ -157,8 +160,11 @@ export async function startServer(
   }
 
   // Tracks in-flight openSession calls so concurrent requests for the same ID
-  // share one result instead of creating duplicate Chat/Guard/Toolbox instances.
+  // share one result instead of spawning duplicate workers.
   const opening = new Map<string, Promise<ServerSession>>();
+
+  // Absolute path to the session worker script.
+  const workerPath = path.resolve(fileURLToPath(import.meta.url), "../session-worker.ts");
 
   async function openSession(
     sessionId: string | undefined,
@@ -171,109 +177,143 @@ export async function startServer(
       if (inFlight) return inFlight;
     }
 
-    // For sessions from other project folders, load their own Store/config/settings.
-    let sessStore = store;
-    let sessSettings = settings;
-    const sessEnv = env;
-    let sessConfig = config;
-
-    // Whether this session will be opened in read-only mode.
-    let readOnly = false;
-
+    // Determine which folder this session lives in.
+    let sessFolder: string;
     if (sessionId) {
       const folder = Store.findFolder(sessionId);
       if (!folder) throw new Error("session not found: " + sessionId);
-      const realFolder = validateFolder(folder);
-      if (realFolder !== store.root) {
-        // Session belongs to a different project folder. Open read-only: tools.ts
-        // resolves paths from process.cwd() (the server's root), so running agents
-        // for another folder would silently touch the wrong files.
-        readOnly = true;
-        sessStore = new Store(realFolder);
-        sessSettings = settings; // use server's settings for read-only display
-        sessConfig = config;
-      }
+      sessFolder = validateFolder(folder);
     } else if (newFolder) {
-      // New session in a caller-specified folder.
-      const realFolder = validateFolder(newFolder);
-      if (realFolder !== store.root) {
-        throw new Error(
-          "Cannot start a session in a different folder from the server. " +
-            "Run `keel serve` from " +
-            realFolder +
-            " to work in that folder.",
-        );
-      }
+      sessFolder = validateFolder(newFolder);
+    } else {
+      sessFolder = store.root;
     }
 
     const work = (async () => {
-      const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "keel-ui-"));
-
       const clients = new Set<ServerResponse>();
-      const pendingPermissions = new Map<
-        string,
-        { question: Question; resolve: (answer: Answer) => void }
-      >();
+      const pendingPermissions = new Map<string, { question: Question }>();
 
-      const ask = (q: Question, signal?: AbortSignal): Promise<Answer> => {
-        const id = randomBytes(4).toString("hex");
-        broadcast(clients, { type: "permission", id, question: q });
-        return new Promise<Answer>((resolve, reject) => {
-          pendingPermissions.set(id, { question: q, resolve });
-          signal?.addEventListener("abort", () => {
-            pendingPermissions.delete(id);
-            reject(signal.reason);
-          });
-        });
-      };
+      // Spawn a worker process for this session. It will process.chdir(sessFolder)
+      // so all tool calls (workspace.ts, verifier.ts, tools.ts) use the right cwd.
+      const child = fork(workerPath, [], { stdio: ["pipe", "pipe", "pipe", "ipc"] });
 
-      const guard = new Guard(sessStore.root, sessSettings.permissions, sessEnv, scratch, ask);
-      const toolbox = new Toolbox(guard);
-      if (sessSettings.web) toolbox.addWeb(sessConfig.options.connection === "claude-code");
-      await toolbox.connect(
-        sessSettings.mcpServers,
-        sessEnv,
-        (msg) => console.error("[mcp]", msg),
-        process.env,
-      );
+      // Forward worker stderr to our stderr for visibility.
+      child.stderr?.on("data", (d: Buffer) => process.stderr.write(d));
 
-      // Build per-session options so concurrent sessions don't share the mutable guard/toolbox.
-      const sessionOptions = { ...sessConfig.options, guard, extra: toolbox };
-      const sessionConfig = { ...sessConfig, options: sessionOptions };
-
-      const snapshots = Snapshots.open(sessStore.root, sessStore.file("snapshots"));
-      const saved = sessionId ? sessStore.load(sessionId) : undefined;
-
-      const listeners = {
-        onMessage: (m: Message) => {
-          broadcast(clients, {
-            type: "message",
-            role: m.role,
-            parts: m.parts.filter((p) => p.type !== "reasoning"),
-          });
-        },
-        hooks: [
-          (sig: Signal) => {
-            if (sig.phase === "before_model") broadcast(clients, { type: "thinking", value: true });
-            else if (sig.phase === "after_model" || sig.phase === "finish")
-              broadcast(clients, { type: "thinking", value: false });
-          },
-        ],
-      };
-
-      const chat = new Chat(sessionConfig, sessStore, listeners, saved, snapshots);
       const sess: ServerSession = {
-        chat,
-        snapshots,
-        guard,
-        toolbox,
-        scratch,
+        child,
+        id: "",
+        folder: sessFolder,
         clients,
         pendingPermissions,
-        undone: [],
-        readOnly,
+        busy: false,
+        pending: {},
       };
-      active.set(chat.saved.id, sess);
+
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(
+          () => reject(new Error("session worker did not respond in time")),
+          30_000,
+        );
+        child.on("message", (raw: unknown) => {
+          const msg = raw as { type: string; [k: string]: unknown };
+
+          if (msg.type === "ready") {
+            clearTimeout(timer);
+            const id = msg.id as string;
+            sess.id = id;
+            active.set(id, sess);
+            resolve();
+            return;
+          }
+
+          if (msg.type === "error" && !sess.id) {
+            clearTimeout(timer);
+            reject(new Error(msg.message as string));
+            return;
+          }
+
+          // Forward all subsequent events to SSE clients.
+          if (msg.type === "message" || msg.type === "thinking") {
+            broadcast(clients, msg);
+            return;
+          }
+
+          if (msg.type === "turn_end") {
+            sess.busy = false;
+            broadcast(clients, msg);
+            return;
+          }
+
+          if (msg.type === "busy") {
+            sess.busy = msg.value as boolean;
+            return;
+          }
+
+          if (msg.type === "permission_request") {
+            const id = msg.id as string;
+            pendingPermissions.set(id, { question: msg.question as Question });
+            broadcast(clients, { type: "permission", id, question: msg.question });
+            return;
+          }
+
+          if (msg.type === "session_updated") {
+            broadcast(clients, { type: "session_updated" });
+            return;
+          }
+
+          if (msg.type === "error") {
+            broadcast(clients, { type: "error", message: msg.message });
+            return;
+          }
+
+          if (msg.type === "undo_result") {
+            sess.pending.undo?.resolve(
+              msg as unknown as { ok: boolean; files?: string[]; error?: string },
+            );
+            delete sess.pending.undo;
+            return;
+          }
+
+          if (msg.type === "redo_result") {
+            sess.pending.redo?.resolve(
+              msg as unknown as { ok: boolean; files?: string[]; error?: string },
+            );
+            delete sess.pending.redo;
+            return;
+          }
+
+          if (msg.type === "diff_result") {
+            sess.pending.diff?.resolve(msg.diff as string);
+            delete sess.pending.diff;
+            return;
+          }
+        });
+
+        child.on("error", (e) => {
+          clearTimeout(timer);
+          reject(e);
+        });
+
+        child.on("exit", (code) => {
+          if (sess.id) active.delete(sess.id);
+          opening.delete(sess.id || (sessionId ?? ""));
+          if (code !== 0 && !sess.id) {
+            clearTimeout(timer);
+            reject(new Error("session worker exited with code " + code));
+          }
+        });
+
+        // Send init message to worker.
+        child.send({
+          type: "init",
+          folder: sessFolder,
+          sessionId,
+          keelHome: process.env.KEEL_HOME ?? "",
+          env: { ...process.env },
+        });
+      });
+
       return sess;
     })();
 
@@ -356,28 +396,14 @@ export async function startServer(
     ) {
       if (!tokenOkGet(url)) return forbidden(res);
       const id = parts[2];
-      // Check the active map first (a new session may not be on disk yet).
-      const live = active.get(id);
-      if (live) {
-        return json(res, {
-          title: live.chat.saved.title,
-          readOnly: live.readOnly,
-          folder: live.readOnly ? live.chat.saved.folder : undefined,
-          messages: live.chat.saved.messages.map((m) => ({
-            role: m.role,
-            parts: m.parts.filter((p) => p.type !== "reasoning"),
-          })),
-        });
-      }
+      // History is always read from disk — the worker saves to the store after every turn.
       try {
         const folder = Store.findFolder(id);
-        const isOtherFolder = folder && folder !== store.root;
-        const sessStore = isOtherFolder ? new Store(validateFolder(folder!)) : store;
+        const sessStore = folder ? new Store(validateFolder(folder)) : store;
         const saved = sessStore.load(id);
         return json(res, {
           title: saved.title,
-          readOnly: isOtherFolder ? true : undefined,
-          folder: isOtherFolder ? saved.folder : undefined,
+          folder: saved.folder,
           messages: saved.messages.map((m) => ({
             role: m.role,
             parts: m.parts.filter((p) => p.type !== "reasoning"),
@@ -423,7 +449,7 @@ export async function startServer(
 
       let sess = active.get(id);
       if (!sess) {
-        // Open the existing session.
+        // Open the existing session in a new worker.
         try {
           sess = await openSession(id);
         } catch (e) {
@@ -437,25 +463,15 @@ export async function startServer(
         }
       }
       sess.clients.add(res);
-      sse(res, { type: "connected", busy: sess.chat.busy });
+      sse(res, { type: "connected", busy: sess.busy });
       // Re-send any permission prompts the agent is waiting on, so a reconnecting
       // client does not leave the agent stuck with no one to ask.
       for (const [permId, { question }] of sess.pendingPermissions) {
         sse(res, { type: "permission", id: permId, question });
       }
-      // Idle session: check if it was modified externally (e.g. by terminal).
-      // Do this after adding the client so the new client gets the notification too.
-      if (!sess.chat.busy) {
-        const currentMtime = sess.chat.store.mtime(sess.chat.saved.id);
-        if (currentMtime !== undefined && currentMtime !== sess.chat.knownMtime) {
-          try {
-            const newSaved = sess.chat.store.load(sess.chat.saved.id);
-            sess.chat.reloadFrom(newSaved);
-            sess.undone = []; // stale redo snapshots are no longer meaningful
-            broadcast(sess.clients, { type: "session_updated" });
-          } catch {}
-        }
-      }
+      // Ask the worker to check for external disk edits (e.g. the terminal wrote
+      // to this session). The worker broadcasts session_updated if the file changed.
+      if (!sess.busy) sess.child.send({ type: "check_reload" });
       req.on("close", () => sess!.clients.delete(res));
       return;
     }
@@ -470,9 +486,7 @@ export async function startServer(
       const folder = typeof body.folder === "string" ? body.folder : undefined;
       try {
         const sess = await openSession(undefined, folder);
-        // Persist immediately so the session is discoverable by listAll.
-        sess.chat.save();
-        return json(res, { id: sess.chat.saved.id });
+        return json(res, { id: sess.id });
       } catch (e) {
         return json(res, { error: (e as Error).message }, 400);
       }
@@ -490,7 +504,7 @@ export async function startServer(
       const id = parts[2];
       try {
         const sess = await openSession(id);
-        return json(res, { id: sess.chat.saved.id });
+        return json(res, { id: sess.id });
       } catch {
         return notFound(res);
       }
@@ -508,35 +522,7 @@ export async function startServer(
       const id = parts[2];
       const sess = getSession(id);
       if (!sess) return notFound(res);
-      if (sess.readOnly) {
-        return json(
-          res,
-          {
-            error:
-              "This session is in a different folder from the server and is read-only. " +
-              "Run `keel serve` from " +
-              sess.chat.saved.folder +
-              " to send messages.",
-          },
-          403,
-        );
-      }
-      if (sess.chat.busy) return json(res, { error: "busy" }, 409);
-      // Refuse to overwrite if another instance saved this session since we loaded it.
-      const currentMtime = sess.chat.store.mtime(sess.chat.saved.id);
-      if (
-        sess.chat.knownMtime !== undefined &&
-        currentMtime !== undefined &&
-        currentMtime !== sess.chat.knownMtime
-      ) {
-        return json(
-          res,
-          {
-            error: "Session was modified by another instance of Keel. Reload the page to continue.",
-          },
-          409,
-        );
-      }
+      if (sess.busy) return json(res, { error: "busy" }, 409);
       let body: { text?: string } = {};
       try {
         body = JSON.parse(await readBody(req));
@@ -547,38 +533,10 @@ export async function startServer(
       // Echo the user message over SSE immediately so the UI shows it at once.
       broadcast(sess.clients, { type: "message", role: "user", parts: [{ type: "text", text }] });
 
-      // Run asynchronously; the client follows via SSE.
-      json(res, { ok: true });
-      (async () => {
-        try {
-          sess.undone = [];
-          const turn = await sess.chat.send(text);
-          const diff =
-            turn.change && sess.snapshots
-              ? await sess.snapshots
-                  .diff(turn.change.before, turn.change.after, true)
-                  .catch(() => "")
-              : "";
-          broadcast(sess.clients, {
-            type: "turn_end",
-            termination: turn.termination,
-            verification: turn.verification,
-            diff: diff ? readable(diff.trimEnd()) : undefined,
-            skipped: sess.snapshots?.skipped ?? [],
-            nested: turn.nested ?? [],
-            sessions: Store.listAll(),
-          });
-        } catch (e) {
-          broadcast(sess.clients, { type: "error", message: (e as Error).message });
-          // Broadcast turn_end so the UI exits busy state even when save failed.
-          broadcast(sess.clients, {
-            type: "turn_end",
-            termination: "error",
-            sessions: Store.listAll(),
-          });
-        }
-      })();
-      return;
+      // Forward to worker; response arrives as turn_end over SSE.
+      sess.busy = true;
+      sess.child.send({ type: "send", text });
+      return json(res, { ok: true });
     }
 
     // POST /api/sessions/:id/interrupt — stop.
@@ -593,7 +551,7 @@ export async function startServer(
       const id = parts[2];
       const sess = getSession(id);
       if (!sess) return notFound(res);
-      sess.chat.interrupt();
+      sess.child.send({ type: "interrupt" });
       return json(res, { ok: true });
     }
 
@@ -613,13 +571,16 @@ export async function startServer(
       try {
         body = JSON.parse(await readBody(req));
       } catch {}
-      const entry = body.promptId ? sess.pendingPermissions.get(body.promptId) : undefined;
-      if (!entry) return json(res, { error: "unknown prompt" }, 404);
-      sess.pendingPermissions.delete(body.promptId!);
-      const answer: Answer = body.allow
-        ? { allow: true, always: body.always }
-        : { allow: false, message: body.message };
-      entry.resolve(answer);
+      if (!body.promptId || !sess.pendingPermissions.has(body.promptId))
+        return json(res, { error: "unknown prompt" }, 404);
+      sess.pendingPermissions.delete(body.promptId);
+      sess.child.send({
+        type: "permission",
+        promptId: body.promptId,
+        allow: !!body.allow,
+        always: body.always,
+        message: body.message,
+      });
       return json(res, { ok: true });
     }
 
@@ -635,29 +596,17 @@ export async function startServer(
       const id = parts[2];
       const sess = getSession(id);
       if (!sess) return notFound(res);
-      if (sess.chat.busy) return json(res, { error: "session is busy" }, 409);
       const name = parts[3] as "undo" | "redo";
-      if (!sess.snapshots) return json(res, { error: "no git repository" }, 400);
-      const list = name === "undo" ? sess.chat.changes : sess.undone;
-      const change = list.at(-1);
-      if (!change) return json(res, { error: "nothing to " + name }, 400);
-      try {
-        const { files, edited } =
-          name === "undo"
-            ? await sess.snapshots.restore(change.before, change.after)
-            : await sess.snapshots.restore(change.after, change.before);
-        if (edited.length)
-          return json(res, { error: "files changed since: " + edited.join(", ") }, 409);
-        list.pop();
-        (name === "undo" ? sess.undone : sess.chat.changes).push(change);
-        sess.chat.save();
-        sess.chat.tell(
-          `The developer ${name === "undo" ? "undid" : "brought back"} the file changes made for: ${JSON.stringify(change.request)}`,
-        );
-        return json(res, { ok: true, files });
-      } catch (e) {
-        return json(res, { error: (e as Error).message }, 500);
-      }
+      const result = await new Promise<{ ok: boolean; files?: string[]; error?: string }>(
+        (resolve) => {
+          if (name === "undo") sess.pending.undo = { resolve };
+          else sess.pending.redo = { resolve };
+          sess.child.send({ type: name });
+        },
+      );
+      if (!result.ok)
+        return json(res, { error: result.error }, result.error?.includes("busy") ? 409 : 400);
+      return json(res, { ok: true, files: result.files });
     }
 
     // POST /api/sessions/:id/diff
@@ -671,16 +620,16 @@ export async function startServer(
       if (!tokenOk(req)) return forbidden(res);
       const id = parts[2];
       const sess = getSession(id);
-      if (!sess || !sess.snapshots) return json(res, { diff: "" });
+      if (!sess) return json(res, { diff: "" });
       let body: { all?: boolean } = {};
       try {
         body = JSON.parse(await readBody(req));
       } catch {}
-      const change = body.all ? sess.chat.changes[0] : sess.chat.changes.at(-1);
-      const last = sess.chat.changes.at(-1);
-      if (!change || !last) return json(res, { diff: "" });
-      const diff = await sess.snapshots.diff(change.before, last.after).catch(() => "");
-      return json(res, { diff: readable(diff) });
+      const diff = await new Promise<string>((resolve) => {
+        sess.pending.diff = { resolve };
+        sess.child.send({ type: "diff", all: body.all });
+      });
+      return json(res, { diff });
     }
 
     notFound(res);
@@ -701,7 +650,11 @@ export async function startServer(
   const close = () =>
     new Promise<void>((resolve) => {
       process.removeListener("exit", onExit);
-      for (const sess of active.values()) sess.toolbox.close();
+      for (const sess of active.values()) {
+        try {
+          sess.child.kill();
+        } catch {}
+      }
       server.closeAllConnections?.();
       server.close(() => resolve());
     });
