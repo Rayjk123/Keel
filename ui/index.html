@@ -110,6 +110,7 @@ a{color:var(--accent)}
 .session-title{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:450}
 .session-meta{font-size:12px;color:var(--muted);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .missing-badge{background:rgba(220,38,38,.15);color:var(--danger);border-radius:4px;padding:1px 5px;font-size:10px;font-weight:600}
+.session-snippet{font-size:11px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-style:italic;opacity:.85}
 
 /* ── Main ─────────────────────────────────────────────────────────────────── */
 #main{flex:1;display:flex;flex-direction:column;overflow:hidden;min-width:0}
@@ -572,6 +573,8 @@ let historyOffset = 0;
 let currentDiff = null;
 let allDiffs = [];
 let searchQuery = "";
+let searchResults = null; // null = normal mode; array = server search results (with .snippet)
+let searchDebounce = null;
 let currentModel = null; // model string for the current session
 
 // ── Helpers ────────────────────────────────────────────────────────────────
@@ -659,33 +662,35 @@ async function loadStatus() {
 }
 
 function renderSessions(sessions) {
-  const list = $("session-list");
-  // Apply search filter.
-  const q = searchQuery.trim().toLowerCase();
-  const filtered = q
-    ? sessions.filter((s) => (s.title || "").toLowerCase().includes(q))
-    : sessions;
+  // In search mode, use server results (which carry snippets) instead of the
+  // cached session list. Guard: if the query changed between the fetch and
+  // the render, skip rendering stale results.
+  const displayList = searchResults !== null ? searchResults : sessions;
+  const inSearch = searchResults !== null;
+  const q = searchQuery.trim();
 
-  if (!filtered.length) {
-    list.innerHTML = `<div style="padding:20px 14px;text-align:center;font-size:13px;color:var(--muted)">${esc(q ? "No matching sessions" : "No sessions yet")}</div>`;
+  const list = $("session-list");
+  if (!displayList.length) {
+    list.innerHTML = `<div style="padding:20px 14px;text-align:center;font-size:13px;color:var(--muted)">${esc(inSearch ? `No sessions matching "${q}"` : "No sessions yet")}</div>`;
     return;
   }
 
-  const groups = groupSessionsByDate(filtered);
+  const groups = groupSessionsByDate(displayList);
   list.innerHTML = groups.map((g) => `
     <div class="session-group">
       <div class="session-group-label">${esc(g.label)}</div>
       ${g.items.map((s) => {
         const isActive = s.id === currentId;
-        // Show folder name only when it isn't the current session (avoids redundancy).
         const proj = (!isActive && s.folder) ? s.folder.split("/").filter(Boolean).pop() || "" : "";
         const missing = s.folderMissing ? ` · <span class="missing-badge">folder gone</span>` : "";
+        const snippet = s.snippet ? `<div class="session-snippet">${esc(s.snippet)}</div>` : "";
         return `
         <div class="session-item${isActive ? " active" : ""}${s.folderMissing ? " folder-missing" : ""}"
              role="listitem" tabindex="0"
              data-id="${esc(s.id)}" title="${esc(s.title || "(new session)")}">
           <div class="session-title">${esc(s.title || "(new session)")}</div>
           <div class="session-meta">${esc(localTime(s.updated))}${proj ? ` · ${esc(proj)}` : ""}${missing}</div>
+          ${snippet}
         </div>`;
       }).join("")}
     </div>
@@ -1553,7 +1558,23 @@ document.addEventListener("click", (e) => {
 // ── Search ─────────────────────────────────────────────────────────────────
 $("search-input").addEventListener("input", (e) => {
   searchQuery = e.target.value;
-  refreshSidebar();
+  clearTimeout(searchDebounce);
+  if (!searchQuery.trim()) {
+    searchResults = null;
+    refreshSidebar();
+    return;
+  }
+  // Debounce 220 ms, then hit the server for full-text results.
+  searchDebounce = setTimeout(async () => {
+    const q = searchQuery.trim();
+    if (!q) return;
+    try {
+      const data = await getWithToken(`/api/sessions/search?q=${encodeURIComponent(q)}`).then((r) => r.json());
+      if (searchQuery.trim() !== q) return; // stale
+      searchResults = data.results ?? [];
+      renderSessions([]);
+    } catch {}
+  }, 220);
 });
 
 // ── Keyboard shortcuts ─────────────────────────────────────────────────────

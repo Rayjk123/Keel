@@ -920,6 +920,81 @@ test("status returns sessions from all project folders", async () => {
   fs.rmSync(otherDir, { recursive: true, force: true });
 });
 
+test("GET /api/sessions/search finds sessions by title and message content", async () => {
+  const searchDir = fs.mkdtempSync(path.join(os.tmpdir(), "keel-search-"));
+  execFileSync("git", ["init"], { cwd: searchDir });
+  execFileSync("git", ["config", "user.email", "test@test"], { cwd: searchDir });
+  execFileSync("git", ["config", "user.name", "Test"], { cwd: searchDir });
+  const searchStore = new Store(searchDir);
+  fs.mkdirSync(searchStore.file("sessions"), { recursive: true });
+
+  // Write a session with a unique title and message text.
+  const sessId = `search-test-${Date.now()}`;
+  const session = {
+    version: 1,
+    id: sessId,
+    folder: searchDir,
+    title: "UniqueXyzTitle session for search test",
+    created: new Date().toISOString(),
+    updated: new Date().toISOString(),
+    turns: 1,
+    messages: [
+      { role: "user", parts: [{ type: "text", text: "PandaUniqueMsgContent please help" }] },
+      { role: "assistant", parts: [{ type: "text", text: "Sure, I can help with that." }] },
+    ],
+  };
+  fs.writeFileSync(
+    path.join(searchStore.file("sessions"), sessId + ".json"),
+    JSON.stringify(session),
+  );
+
+  try {
+    // Search by title word.
+    const byTitle = await getWithToken("/api/sessions/search?q=UniqueXyzTitle").then((r) =>
+      r.json(),
+    );
+    assert.ok(
+      byTitle.results.some((s: { id: string }) => s.id === sessId),
+      "search should find session by unique title word",
+    );
+    // The result should carry a snippet.
+    const hit = byTitle.results.find((s: { id: string }) => s.id === sessId);
+    assert.ok(
+      typeof hit?.snippet === "string" && hit.snippet.length > 0,
+      "result must have a snippet",
+    );
+
+    // Search by message content (not in title).
+    const byContent = await getWithToken("/api/sessions/search?q=PandaUniqueMsgContent").then((r) =>
+      r.json(),
+    );
+    assert.ok(
+      byContent.results.some((s: { id: string }) => s.id === sessId),
+      "search should find session by unique message content",
+    );
+
+    // Multi-word AND search: both words must match.
+    const andSearch = await getWithToken(
+      `/api/sessions/search?q=${encodeURIComponent("UniqueXyzTitle PandaUniqueMsgContent")}`,
+    ).then((r) => r.json());
+    assert.ok(
+      andSearch.results.some((s: { id: string }) => s.id === sessId),
+      "AND search across title+content should match",
+    );
+
+    // A query that doesn't match returns nothing (or at least not this session).
+    const noMatch = await getWithToken("/api/sessions/search?q=ZzZzNoMatchAtAll99").then((r) =>
+      r.json(),
+    );
+    assert.ok(
+      !noMatch.results.some((s: { id: string }) => s.id === sessId),
+      "non-matching query should not return this session",
+    );
+  } finally {
+    fs.rmSync(searchDir, { recursive: true, force: true });
+  }
+});
+
 // ── Cross-folder sessions ─────────────────────────────────────────────────────
 
 test("GET history works for a session in a second folder", async () => {

@@ -418,6 +418,19 @@ export async function startServer(
     // All /api/* requests require matching Origin.
     if (!originOk(req)) return forbidden(res);
 
+    // GET /api/sessions/search?q=<query> — keyword search across all saved sessions.
+    if (
+      method === "GET" &&
+      parts[0] === "api" &&
+      parts[1] === "sessions" &&
+      parts[2] === "search" &&
+      parts.length === 3
+    ) {
+      if (!tokenOkGet(url)) return forbidden(res);
+      const q = url.searchParams.get("q") ?? "";
+      return json(res, { results: Store.search(q) });
+    }
+
     // GET /api/status — project name, model, session list (all projects), known folders.
     if (method === "GET" && parts[0] === "api" && parts[1] === "status" && parts.length === 2) {
       if (!tokenOkGet(url)) return forbidden(res);

@@ -209,4 +209,64 @@ export class Store {
     }
     return undefined;
   }
+
+  // Keyword search across all saved sessions. Returns sessions where every term
+  // in `query` (split on whitespace, case-insensitive) appears somewhere in the
+  // session title or message text. Each result includes a short snippet showing
+  // the context of the first matching term.
+  static search(query: string): Array<Listed & { snippet: string }> {
+    const terms = query
+      .toLowerCase()
+      .split(/\s+/)
+      .filter((t) => t.length > 0);
+    if (terms.length === 0) return [];
+
+    const projectsDir = path.join(home(), "projects");
+    if (!fs.existsSync(projectsDir)) return [];
+
+    const results: Array<Listed & { snippet: string }> = [];
+
+    for (const proj of fs.readdirSync(projectsDir)) {
+      const sessDir = path.join(projectsDir, proj, "sessions");
+      if (!fs.existsSync(sessDir)) continue;
+      for (const name of fs.readdirSync(sessDir)) {
+        if (!name.endsWith(".json")) continue;
+        try {
+          const raw = JSON.parse(fs.readFileSync(path.join(sessDir, name), "utf8"));
+          if (raw?.version !== 1 || typeof raw.id !== "string") continue;
+          const { messages: _m, changes: _c, coding: _co, ...meta } = raw;
+
+          // Build a flat corpus: title + all text/tool_result parts.
+          let corpus = (raw.title ?? "") + " ";
+          if (Array.isArray(raw.messages)) {
+            for (const msg of raw.messages) {
+              if (!Array.isArray(msg?.parts)) continue;
+              for (const p of msg.parts) {
+                if (p?.type === "text" && typeof p.text === "string") corpus += p.text + " ";
+                else if (p?.type === "tool_result" && typeof p.output === "string")
+                  corpus += p.output + " ";
+              }
+            }
+          }
+
+          const lower = corpus.toLowerCase();
+          if (!terms.every((t) => lower.includes(t))) continue;
+
+          // Build snippet: 80 chars around the first term match.
+          const idx = lower.indexOf(terms[0]);
+          const start = Math.max(0, idx - 20);
+          const end = Math.min(corpus.length, idx + 60);
+          const snippet =
+            (start > 0 ? "…" : "") +
+            corpus.slice(start, end).trim() +
+            (end < corpus.length ? "…" : "");
+
+          const folderMissing = typeof raw.folder === "string" && !fs.existsSync(raw.folder);
+          results.push({ ...(meta as Listed), folderMissing, snippet });
+        } catch {}
+      }
+    }
+
+    return results.sort((a, b) => b.updated.localeCompare(a.updated));
+  }
 }
