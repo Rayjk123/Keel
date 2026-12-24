@@ -1082,6 +1082,8 @@ test("GET /markdown.js serves the renderer with Host check", async () => {
   assert.ok(src.includes("function renderMarkdown("), "must export renderMarkdown");
   assert.ok(src.includes("function inlineMd("), "must export inlineMd");
   assert.ok(!src.includes("export function"), "must not contain TypeScript exports");
+  assert.ok(!src.includes(": string"), "must not contain TypeScript type annotations");
+  assert.ok(!src.includes(": unknown"), "must not contain TypeScript type annotations");
 });
 
 test("GET /markdown.js is blocked without correct Host (DNS rebinding)", async () => {

@@ -291,8 +291,15 @@ export async function startServer(
     // Serve the markdown renderer as a plain browser script (types stripped).
     if (method === "GET" && url.pathname === "/markdown.js") {
       const src = fs.readFileSync(markdownPath, "utf8");
-      // Strip TypeScript export keywords so it runs as a plain script.
-      const js = src.replace(/^export function /gm, "function ");
+      // Strip TypeScript syntax so the file runs as a plain browser script.
+      // This handles the specific annotations in markdown.ts; keep in sync if types change.
+      const js = src
+        .replace(/^export function /gm, "function ")
+        .replace(/\(s: unknown\)/g, "(s)")
+        .replace(/\(raw: string\)/g, "(raw)")
+        .replace(/: string(\s*)\{/g, "$1{")
+        .replace(/const (codes|links|out): string\[\]/g, "const $1")
+        .replace(/const blocks: \{ lang: string; code: string \}\[\]/g, "const blocks");
       res.writeHead(200, {
         "Content-Type": "text/javascript; charset=utf-8",
         "Cache-Control": "no-cache",
