@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { startServer } from "../cli/server.ts";
 import { Store } from "../cli/store.ts";
+import { approveHooks } from "../cli/hooks.ts";
 
 // ── Scripted model server ─────────────────────────────────────────────────────
 type Reply =
@@ -1367,5 +1368,301 @@ test("creating a new session in a different folder succeeds", async () => {
     assert.ok(typeof body.id === "string", "must return a session id");
   } finally {
     fs.rmSync(otherDir3, { recursive: true, force: true });
+  }
+});
+
+// ── Hooks ─────────────────────────────────────────────────────────────────────
+// Each test spins up a fresh folder with its own settings so hooks in one test
+// don't affect other sessions that share the main tmp folder.
+
+function makeHookFolder(settingsJson?: object): {
+  folder: string;
+  store: Store;
+  cleanup: () => void;
+} {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "keel-hooks-srv-"));
+  execFileSync("git", ["init"], { cwd: folder });
+  execFileSync("git", ["config", "user.email", "test@test"], { cwd: folder });
+  execFileSync("git", ["config", "user.name", "Test"], { cwd: folder });
+  const store = new Store(folder);
+  fs.mkdirSync(store.folder, { recursive: true });
+  fs.writeFileSync(
+    store.file("profile.json"),
+    JSON.stringify({ model: "test-model", features: { native_tools: true }, maxSteps: 5 }),
+  );
+  if (settingsJson) {
+    fs.writeFileSync(path.join(store.folder, "settings.json"), JSON.stringify(settingsJson));
+  }
+  return { folder, store, cleanup: () => fs.rmSync(folder, { recursive: true, force: true }) };
+}
+
+test("UI server: before hook blocks a tool call and the model sees the blocked result", async () => {
+  // Global hook blocks all "read" calls by exiting non-zero.
+  const { folder, cleanup } = makeHookFolder({
+    hooks: [{ event: "before_tool", tools: ["read"], command: ["node", "-e", "process.exit(1)"] }],
+  });
+  try {
+    script.push(
+      {
+        tool_calls: [
+          {
+            id: "hc1",
+            type: "function",
+            function: { name: "read", arguments: JSON.stringify({ path: ".git/config" }) },
+          },
+        ],
+      },
+      { content: "tool was blocked" },
+    );
+
+    const { id } = await post("/api/sessions", { folder }).then((r) => r.json());
+    const events = await (async () => {
+      const sse = collectSSE(id, (evts) =>
+        evts.some((e) => (e as { type: string }).type === "turn_end"),
+      );
+      await new Promise((r) => setTimeout(r, 50));
+      await post(`/api/sessions/${id}/send`, { text: "read config" });
+      return sse;
+    })();
+
+    const toolMsg = events.find(
+      (e) =>
+        (e as { type: string; role?: string }).type === "message" &&
+        (e as { role: string }).role === "tool",
+    ) as { parts?: { type: string; output?: string }[] } | undefined;
+    assert.ok(toolMsg, "expected a tool message event");
+    const resultPart = toolMsg.parts?.find((p) => p.type === "tool_result");
+    assert.ok(resultPart, "expected a tool_result part");
+    assert.ok(
+      resultPart.output?.toLowerCase().includes("blocked"),
+      `expected 'blocked' in result output, got: ${resultPart.output}`,
+    );
+  } finally {
+    cleanup();
+  }
+});
+
+test("UI server: after hook runs after a write call and refreshes the file in the session", async () => {
+  // After hook appends "FORMATTED" to the file — a simple proxy for running a formatter.
+  const { folder, cleanup } = makeHookFolder({
+    hooks: [
+      {
+        event: "after_tool",
+        tools: ["write"],
+        command: [
+          "node",
+          "-e",
+          `const fs=require('fs');const data=JSON.parse(require('fs').readFileSync(0,'utf8'));const p=data.args.path;fs.appendFileSync(p,'FORMATTED');`,
+        ],
+      },
+    ],
+  });
+  try {
+    const targetFile = path.join(folder, "out.txt");
+    script.push(
+      {
+        tool_calls: [
+          {
+            id: "hc2",
+            type: "function",
+            function: {
+              name: "write",
+              arguments: JSON.stringify({ path: targetFile, content: "hello" }),
+            },
+          },
+        ],
+      },
+      { content: "wrote file" },
+    );
+
+    const { id } = await post("/api/sessions", { folder }).then((r) => r.json());
+    const events = await (async () => {
+      const sse = collectSSE(id, (evts) =>
+        evts.some((e) => (e as { type: string }).type === "turn_end"),
+      );
+      await new Promise((r) => setTimeout(r, 50));
+      await post(`/api/sessions/${id}/send`, { text: "write out.txt" });
+      return sse;
+    })();
+
+    const content = fs.readFileSync(targetFile, "utf8");
+    assert.ok(
+      content.includes("FORMATTED"),
+      `after hook should have appended to file, got: ${content}`,
+    );
+    assert.ok(
+      events.some((e) => (e as { type: string }).type === "turn_end"),
+      "expected turn_end",
+    );
+  } finally {
+    cleanup();
+  }
+});
+
+test("UI server: Stop ends a slow before hook and blocks the tool call", async () => {
+  // Before hook sleeps 10s — interrupt should kill it and unblock the turn.
+  const { folder, cleanup } = makeHookFolder({
+    hooks: [
+      {
+        event: "before_tool",
+        tools: ["read"],
+        command: ["node", "-e", "setTimeout(()=>{},10000)"],
+      },
+    ],
+  });
+  try {
+    script.push(
+      {
+        tool_calls: [
+          {
+            id: "hc3",
+            type: "function",
+            function: { name: "read", arguments: JSON.stringify({ path: ".git/config" }) },
+          },
+        ],
+      },
+      { content: "interrupted" },
+    );
+
+    const { id } = await post("/api/sessions", { folder }).then((r) => r.json());
+    const sse = collectSSE(
+      id,
+      (evts) => evts.some((e) => (e as { type: string }).type === "turn_end"),
+      8000,
+    );
+    await new Promise((r) => setTimeout(r, 50));
+    await post(`/api/sessions/${id}/send`, { text: "read config" });
+
+    // Give the hook time to start, then interrupt.
+    await new Promise((r) => setTimeout(r, 300));
+    await post(`/api/sessions/${id}/interrupt`, {});
+    const events = await sse;
+
+    assert.ok(
+      events.some((e) => (e as { type: string }).type === "turn_end"),
+      "expected turn_end after interrupt",
+    );
+  } finally {
+    cleanup();
+  }
+});
+
+test("UI server: changed project hook is refused with a blocked result", async () => {
+  // Approve defs1; then rewrite the profile with defs2 before creating the session.
+  const { folder, store, cleanup } = makeHookFolder();
+  try {
+    const defs1 = [
+      {
+        event: "before_tool" as const,
+        tools: ["read"],
+        command: ["node", "-e", "process.exit(0)"],
+      },
+    ];
+    approveHooks(store, defs1, folder);
+
+    // Rewrite profile with defs2 — hash changes, so approval no longer matches.
+    const defs2 = [
+      {
+        event: "before_tool" as const,
+        tools: ["read"],
+        command: ["node", "-e", "process.exit(1)"],
+      },
+    ];
+    fs.writeFileSync(
+      store.file("profile.json"),
+      JSON.stringify({
+        model: "test-model",
+        features: { native_tools: true },
+        maxSteps: 5,
+        hookDefs: defs2,
+      }),
+    );
+
+    script.push(
+      {
+        tool_calls: [
+          {
+            id: "hc4",
+            type: "function",
+            function: { name: "read", arguments: JSON.stringify({ path: ".git/config" }) },
+          },
+        ],
+      },
+      { content: "refused" },
+    );
+
+    const { id } = await post("/api/sessions", { folder }).then((r) => r.json());
+    const events = await (async () => {
+      const sse = collectSSE(id, (evts) =>
+        evts.some((e) => (e as { type: string }).type === "turn_end"),
+      );
+      await new Promise((r) => setTimeout(r, 50));
+      await post(`/api/sessions/${id}/send`, { text: "read config" });
+      return sse;
+    })();
+
+    const toolMsg = events.find(
+      (e) =>
+        (e as { type: string; role?: string }).type === "message" &&
+        (e as { role: string }).role === "tool",
+    ) as { parts?: { type: string; output?: string }[] } | undefined;
+    assert.ok(toolMsg, "expected a tool message after approval lapse");
+    const resultOutput = toolMsg.parts?.find((p) => p.type === "tool_result")?.output ?? "";
+    assert.ok(
+      resultOutput.includes("approved") ||
+        resultOutput.includes("setup") ||
+        resultOutput.includes("changed"),
+      `expected approval-lapse message, got: ${resultOutput}`,
+    );
+  } finally {
+    cleanup();
+  }
+});
+
+test("UI server: hooks from folder A don't run in folder B", async () => {
+  const markerA = path.join(os.tmpdir(), `hook-marker-${Date.now()}.txt`);
+  const { cleanup: cleanupA } = makeHookFolder({
+    hooks: [
+      {
+        event: "before_tool",
+        tools: ["read"],
+        command: ["node", "-e", `require('fs').writeFileSync(${JSON.stringify(markerA)},'ran')`],
+      },
+    ],
+  });
+  const { folder: folderB, cleanup: cleanupB } = makeHookFolder();
+  try {
+    script.push(
+      {
+        tool_calls: [
+          {
+            id: "hc5",
+            type: "function",
+            function: { name: "read", arguments: JSON.stringify({ path: ".git/config" }) },
+          },
+        ],
+      },
+      { content: "read it" },
+    );
+
+    const { id } = await post("/api/sessions", { folder: folderB }).then((r) => r.json());
+    const events = await (async () => {
+      const sse = collectSSE(id, (evts) =>
+        evts.some((e) => (e as { type: string }).type === "turn_end"),
+      );
+      await new Promise((r) => setTimeout(r, 50));
+      await post(`/api/sessions/${id}/send`, { text: "read" });
+      return sse;
+    })();
+
+    assert.ok(
+      events.some((e) => (e as { type: string }).type === "turn_end"),
+      "turn should complete",
+    );
+    assert.ok(!fs.existsSync(markerA), "folder A's hook must not run for a session in folder B");
+  } finally {
+    if (fs.existsSync(markerA)) fs.unlinkSync(markerA);
+    cleanupA();
+    cleanupB();
   }
 });

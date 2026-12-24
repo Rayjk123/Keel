@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { sourceFiles } from "../eval/targeted/sandbox.ts";
 import { redact } from "../observability.ts";
 import { registry } from "../features/registry.ts";
 import { rejectedReply, rejection } from "../text-mode.ts";
@@ -633,4 +634,20 @@ test("a task folder with a missing part is refused", (t) => {
     JSON.stringify({ kind: "shell", split: "compare", prompt: "p", mayChange: ["a.txt"] }),
   );
   assert.throws(() => loadTask("x", root), /hidden\/check/);
+});
+
+test("container source files do not import from cli/", () => {
+  // The targeted-eval Docker container bundles only the files sourceFiles() lists.
+  // Any import from cli/ would crash on startup. This test catches that at CI time.
+  const CLI = /from\s+["'][^"']*\/cli\//;
+  const violations: string[] = [];
+  for (const rel of sourceFiles()) {
+    const src = readFileSync(resolve(rel), "utf8");
+    if (CLI.test(src)) violations.push(rel);
+  }
+  assert.deepEqual(
+    violations,
+    [],
+    `These files import from cli/ but are bundled in the eval container: ${violations.join(", ")}`,
+  );
 });
