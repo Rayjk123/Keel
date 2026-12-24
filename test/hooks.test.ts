@@ -743,6 +743,29 @@ test("fileArgs: follows symlinks inside root", () => {
   cleanup();
 });
 
+test("fileArgs: resolves symlink to a dir even when target file doesn't exist yet", () => {
+  // prod/ is a real dir; link/ is a symlink to prod/
+  const prodDir = path.join(root, "prod");
+  const linkDir = path.join(root, "link");
+  fs.mkdirSync(prodDir);
+  fs.symlinkSync(prodDir, linkDir);
+  // Write to link/new.txt (file doesn't exist yet)
+  const call = {
+    id: "c1",
+    name: "write",
+    args: { path: path.join(linkDir, "new.txt") },
+    type: "tool_call" as const,
+  };
+  const result = fileArgs(call, root);
+  // Should resolve through the symlink dir to prod/new.txt
+  assert.deepEqual(
+    result,
+    ["prod/new.txt"],
+    `expected prod/new.txt, got: ${JSON.stringify(result)}`,
+  );
+  cleanup();
+});
+
 test("fileArgs: extracts all files from a patch call", () => {
   const patch = [
     "*** Begin Patch",
@@ -840,6 +863,44 @@ test("files filter: second file in a patch matches prod/** pattern", async () =>
   const call = { id: "c1", name: "patch", args: { patch }, type: "tool_call" as const };
   const result = await runner.before(call);
   assert.ok(result?.includes("blocked"), `expected blocked for second-file bypass, got: ${result}`);
+  cleanup();
+});
+
+test("files filter: PROD/new.txt matches prod/** pattern (case-insensitive on macOS)", async () => {
+  if (process.platform !== "darwin") return; // only relevant on case-insensitive FS
+  const defs: HookDef[] = [
+    {
+      event: "before_tool",
+      files: "prod/**",
+      command: ["node", "-e", "process.stdout.write('blocked');process.exit(1)"],
+    },
+  ];
+  const runner = new HookRunner(defs, [], { root, sandboxed: false });
+  const call = {
+    id: "c1",
+    name: "write",
+    args: { path: "PROD/new.txt" },
+    type: "tool_call" as const,
+  };
+  const result = await runner.before(call);
+  assert.ok(result?.includes("blocked"), `expected blocked for upper-case path, got: ${result}`);
+  cleanup();
+});
+
+test("files filter: write outside project root still fires the hook (no silent skip)", async () => {
+  const defs: HookDef[] = [
+    {
+      event: "before_tool",
+      files: "prod/**",
+      command: ["node", "-e", "process.stdout.write('blocked');process.exit(1)"],
+    },
+  ];
+  const runner = new HookRunner(defs, [], { root, sandboxed: false });
+  // Write to an absolute path outside root; fileArgs(call, root) would return []
+  const outside = path.join(path.dirname(root), "outside.txt");
+  const call = { id: "c1", name: "write", args: { path: outside }, type: "tool_call" as const };
+  const result = await runner.before(call);
+  assert.ok(result?.includes("blocked"), `expected blocked for outside-root write, got: ${result}`);
   cleanup();
 });
 
