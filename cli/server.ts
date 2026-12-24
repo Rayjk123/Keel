@@ -340,6 +340,7 @@ export async function startServer(
       const live = active.get(id);
       if (live) {
         return json(res, {
+          title: live.chat.saved.title,
           messages: live.chat.saved.messages.map((m) => ({
             role: m.role,
             parts: m.parts.filter((p) => p.type !== "reasoning"),
@@ -352,6 +353,7 @@ export async function startServer(
           folder && folder !== store.root ? new Store(validateFolder(folder)) : store;
         const saved = sessStore.load(id);
         return json(res, {
+          title: saved.title,
           messages: saved.messages.map((m) => ({
             role: m.role,
             parts: m.parts.filter((p) => p.type !== "reasoning"),

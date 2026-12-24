@@ -226,6 +226,24 @@ test("GET /api/sessions/:id/history returns empty list for new session", async (
   assert.equal(data.messages.length, 0);
 });
 
+test("GET /api/sessions/:id/history includes title so the toolbar never stays at Loading…", async () => {
+  script.push({ content: "Title reply." });
+  const { id } = await post("/api/sessions", {}).then((r) => r.json());
+  // Run a turn so the session gets a real title.
+  await collectSSE(id, (evts) => evts.some((e) => (e as { type: string }).type === "turn_end"));
+  await new Promise((r) => setTimeout(r, 50));
+  await post(`/api/sessions/${id}/send`, { text: "set title" });
+  await collectSSE(id, (evts) => evts.some((e) => (e as { type: string }).type === "turn_end"));
+  await new Promise((r) => setTimeout(r, 200)); // let save finish
+
+  // History loaded from disk (not from active map) must include the title.
+  const data = await getWithToken(`/api/sessions/${id}/history`).then((r) => r.json());
+  assert.ok(
+    typeof data.title === "string" && data.title.length > 0,
+    `history must include a non-empty title; got: ${JSON.stringify(data.title)}`,
+  );
+});
+
 test("GET /api/sessions/:id/history without token returns 403", async () => {
   const { id } = await post("/api/sessions", {}).then((r) => r.json());
   const r = await get(`/api/sessions/${id}/history`);
@@ -317,15 +335,15 @@ test("POST /api/sessions/:id/send sends a message and model replies", async () =
 });
 
 test("SSE emits tool message event after tool call completes", async () => {
-  // The scripted model returns a bash tool call, then a text reply after the result.
+  // The scripted model returns a read tool call, then a text reply after the result.
   // The SSE stream must emit: assistant (tool_call), tool (tool_result), assistant (text).
-  // This shape was previously unverified — the scripted tests only checked text replies.
+  // Uses "read" (not "bash") so the guard never asks for permission on any platform.
   script.push({
     tool_calls: [
       {
         id: "call-1",
         type: "function",
-        function: { name: "bash", arguments: JSON.stringify({ command: "echo hello" }) },
+        function: { name: "read", arguments: JSON.stringify({ path: ".git/config" }) },
       },
     ],
   });
@@ -333,6 +351,11 @@ test("SSE emits tool message event after tool call completes", async () => {
 
   const { id } = await post("/api/sessions", {}).then((r) => r.json());
   const ctrl = new AbortController();
+  // 10 s hard limit — if the stream stalls the test fails with a clear message.
+  const timer = setTimeout(
+    () => ctrl.abort(new Error("SSE tool message test timed out after 10 s")),
+    10_000,
+  );
   const received: unknown[] = [];
   const fetchDone = (async () => {
     const res = await fetch(sseUrl(id), { signal: ctrl.signal, headers: { host } });
@@ -354,8 +377,9 @@ test("SSE emits tool message event after tool call completes", async () => {
   })();
 
   await new Promise((r) => setTimeout(r, 100));
-  await post(`/api/sessions/${id}/send`, { text: "run echo" });
+  await post(`/api/sessions/${id}/send`, { text: "read the config" });
   await fetchDone;
+  clearTimeout(timer);
 
   const msgs = received.filter((e) => (e as { type: string }).type === "message");
   const asstWithCall = msgs.find(
@@ -590,29 +614,37 @@ test("POST interrupt ends a pending permission prompt", async () => {
 
   const { id } = await post("/api/sessions", {}).then((r) => r.json());
 
-  const _events = await collectSSE(id, (evts) => {
-    const hasPermission = evts.some((e) => (e as { type: string }).type === "permission");
-    const hasEnd = evts.some((e) => (e as { type: string }).type === "turn_end");
-    return hasPermission && hasEnd;
-  });
+  // Start collecting BEFORE sending so we cannot miss the permission event by
+  // connecting late. The server also replays pending permissions on reconnect
+  // (server.ts lines 397-399) as a safety net. Use a tighter timeout so a hang
+  // fails with a useful message rather than the default 8 s.
+  const permPromise = collectSSE(
+    id,
+    (evts) => evts.some((e) => (e as { type: string }).type === "permission"),
+    5000,
+  );
 
-  await new Promise((r) => setTimeout(r, 80));
+  // Yield once so the fetch inside collectSSE can start before we post the message.
+  await new Promise((r) => setTimeout(r, 0));
+
   await post(`/api/sessions/${id}/send`, { text: "push please" });
 
-  // Wait for the permission event, then interrupt.
-  const waitForPerm = collectSSE(id, (evts) =>
-    evts.some((e) => (e as { type: string }).type === "permission"),
+  // Wait for the permission event (the replay handles the rare case where it
+  // arrived before our SSE connection was fully established).
+  const pEvents = await permPromise;
+  assert.ok(
+    pEvents.some((e) => (e as { type: string }).type === "permission"),
+    "expected permission event before interrupt",
   );
-  const pEvents = await waitForPerm;
-  const hasPermission = pEvents.some((e) => (e as { type: string }).type === "permission");
-  assert.ok(hasPermission, "expected permission event before interrupt");
 
   // Interrupt the session.
   await post(`/api/sessions/${id}/interrupt`, {});
 
   // Turn should end (with cancellation).
-  const afterInterrupt = await collectSSE(id, (evts) =>
-    evts.some((e) => (e as { type: string }).type === "turn_end"),
+  const afterInterrupt = await collectSSE(
+    id,
+    (evts) => evts.some((e) => (e as { type: string }).type === "turn_end"),
+    5000,
   );
   const turnEnd = afterInterrupt.find((e) => (e as { type: string }).type === "turn_end") as
     | { termination?: string }
