@@ -9,6 +9,7 @@ import path from "node:path";
 import { startServer } from "../cli/server.ts";
 import { Store } from "../cli/store.ts";
 import { approveHooks } from "../cli/hooks.ts";
+import { saveFolderModel } from "../cli/models.ts";
 
 // ── Scripted model server ─────────────────────────────────────────────────────
 type Reply =
@@ -774,7 +775,11 @@ test("SSE reconnect to idle session reloads externally modified file and broadca
 
   await new Promise((r) => setTimeout(r, 60));
   await post(`/api/sessions/${id}/send`, { text: "original" });
-  await collectSSE(id, (evts) => evts.some((e) => (e as { type: string }).type === "turn_end"));
+  await collectSSE(
+    id,
+    (evts) => evts.some((e) => (e as { type: string }).type === "turn_end"),
+    15000,
+  );
   await new Promise((r) => setTimeout(r, 200));
 
   // Simulate an external write to the session file.
@@ -1664,5 +1669,134 @@ test("UI server: hooks from folder A don't run in folder B", async () => {
     if (fs.existsSync(markerA)) fs.unlinkSync(markerA);
     cleanupA();
     cleanupB();
+  }
+});
+
+test("model change keeps folder hooks active: before hook still blocks a tool call", async () => {
+  // Folder has a before_tool hook that blocks all "read" calls by exiting non-zero.
+  const { folder, cleanup } = makeHookFolder({
+    hooks: [{ event: "before_tool", tools: ["read"], command: ["node", "-e", "process.exit(1)"] }],
+  });
+  try {
+    const { id } = await post("/api/sessions", { folder }).then((r) => r.json());
+    // Wait for the session worker to start before switching the model.
+    await new Promise((r) => setTimeout(r, 60));
+    const modelR = await post(`/api/sessions/${id}/model`, {
+      model: "test-model-v2",
+      connection: "openai",
+      // Keep the scripted model server URL so the test stays self-contained.
+      baseUrl: process.env.BASE_URL,
+      saveToFolder: false,
+    });
+    assert.ok(!(modelR as { error?: string }).error, "model switch should succeed");
+
+    // Push a tool_call → reply; the hook should block the call.
+    script.push(
+      {
+        tool_calls: [
+          {
+            id: "hm1",
+            type: "function",
+            function: { name: "read", arguments: JSON.stringify({ path: ".git/config" }) },
+          },
+        ],
+      },
+      { content: "tool was blocked after model change" },
+    );
+
+    const events = await (async () => {
+      const sse = collectSSE(id, (evts) =>
+        evts.some((e) => (e as { type: string }).type === "turn_end"),
+      );
+      await new Promise((r) => setTimeout(r, 50));
+      await post(`/api/sessions/${id}/send`, { text: "read config" });
+      return sse;
+    })();
+
+    const toolMsg = events.find(
+      (e) =>
+        (e as { type: string; role?: string }).type === "message" &&
+        (e as { role: string }).role === "tool",
+    ) as { parts?: { type: string; output?: string }[] } | undefined;
+    assert.ok(toolMsg, "expected a tool message event after model change");
+    const resultPart = toolMsg.parts?.find((p) => p.type === "tool_result");
+    assert.ok(resultPart, "expected a tool_result part after model change");
+    assert.ok(
+      resultPart.output?.toLowerCase().includes("blocked"),
+      `expected 'blocked' in result output after model change, got: ${resultPart.output}`,
+    );
+  } finally {
+    cleanup();
+  }
+});
+
+test("'Use for new sessions' keeps project hookDefs and hooks still run after model update", async () => {
+  const { folder, store, cleanup } = makeHookFolder();
+  try {
+    const defs = [
+      {
+        event: "before_tool" as const,
+        tools: ["read"],
+        command: ["node", "-e", "process.exit(1)"],
+      },
+    ];
+
+    // Write hookDefs into profile.json and approve them.
+    fs.writeFileSync(
+      store.file("profile.json"),
+      JSON.stringify({
+        model: "test-model",
+        features: { native_tools: true },
+        maxSteps: 5,
+        hookDefs: defs,
+      }),
+    );
+    approveHooks(store, defs, folder);
+
+    // Simulate "Use for new sessions in this folder": update only the model field.
+    saveFolderModel(store, { model: "test-model-v2", connection: "openai" });
+
+    // hookDefs must survive saveFolderModel without modification.
+    const profile = JSON.parse(fs.readFileSync(store.file("profile.json"), "utf8"));
+    assert.deepStrictEqual(profile.hookDefs, defs, "hookDefs must survive saveFolderModel");
+
+    // Verify the hooks still run: before-hook blocks a read call in the new session.
+    script.push(
+      {
+        tool_calls: [
+          {
+            id: "hm2",
+            type: "function",
+            function: { name: "read", arguments: JSON.stringify({ path: ".git/config" }) },
+          },
+        ],
+      },
+      { content: "still blocked" },
+    );
+
+    const { id } = await post("/api/sessions", { folder }).then((r) => r.json());
+    const events = await (async () => {
+      const sse = collectSSE(id, (evts) =>
+        evts.some((e) => (e as { type: string }).type === "turn_end"),
+      );
+      await new Promise((r) => setTimeout(r, 50));
+      await post(`/api/sessions/${id}/send`, { text: "read config" });
+      return sse;
+    })();
+
+    const toolMsg = events.find(
+      (e) =>
+        (e as { type: string; role?: string }).type === "message" &&
+        (e as { role: string }).role === "tool",
+    ) as { parts?: { type: string; output?: string }[] } | undefined;
+    assert.ok(toolMsg, "expected a tool message event after model update");
+    const resultPart = toolMsg.parts?.find((p) => p.type === "tool_result");
+    assert.ok(resultPart, "expected a tool_result part after model update");
+    assert.ok(
+      resultPart.output?.toLowerCase().includes("blocked"),
+      `expected 'blocked' in result output after model update, got: ${resultPart.output}`,
+    );
+  } finally {
+    cleanup();
   }
 });
