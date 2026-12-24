@@ -112,7 +112,7 @@ export async function startServer(
   const token = randomBytes(16).toString("hex");
   const active = new Map<string, ServerSession>();
 
-  // Kill all worker processes on exit.
+  // Kill all worker processes when the server exits (including Ctrl-C / SIGTERM).
   const onExit = () => {
     for (const sess of active.values()) {
       try {
@@ -121,6 +121,14 @@ export async function startServer(
     }
   };
   process.on("exit", onExit);
+  process.once("SIGINT", () => {
+    onExit();
+    process.exit(0);
+  });
+  process.once("SIGTERM", () => {
+    onExit();
+    process.exit(0);
+  });
   // Serve the bundled UI HTML.
   const uiPath = path.resolve(fileURLToPath(import.meta.url), "../../ui/index.html");
   const markdownPath = path.resolve(fileURLToPath(import.meta.url), "../../ui/markdown.ts");
@@ -295,12 +303,25 @@ export async function startServer(
           reject(e);
         });
 
-        child.on("exit", (code) => {
+        child.on("exit", (code, signal) => {
+          const wasOpen = !!sess.id;
           if (sess.id) active.delete(sess.id);
           opening.delete(sess.id || (sessionId ?? ""));
-          if (code !== 0 && !sess.id) {
+          if (!wasOpen) {
+            // Worker crashed before sending "ready" — fail the openSession() promise.
             clearTimeout(timer);
-            reject(new Error("session worker exited with code " + code));
+            reject(new Error("session worker exited with code " + (code ?? signal)));
+            return;
+          }
+          if (code !== 0 && code !== null) {
+            // Worker crashed while session was open — notify any connected clients so
+            // they can show an error and let the user reopen.
+            sess.busy = false;
+            broadcast(sess.clients, {
+              type: "error",
+              message:
+                "Session stopped unexpectedly (exit " + code + "). Reopen the session to continue.",
+            });
           }
         });
 
@@ -650,6 +671,8 @@ export async function startServer(
   const close = () =>
     new Promise<void>((resolve) => {
       process.removeListener("exit", onExit);
+      process.removeListener("SIGINT", onExit);
+      process.removeListener("SIGTERM", onExit);
       for (const sess of active.values()) {
         try {
           sess.child.kill();

@@ -72,7 +72,8 @@ export function renderMarkdown(raw: string): string {
       inList = false;
     }
     if (line.trim() === "") {
-      out.push("<br>");
+      // Blank lines are paragraph separators, not line breaks.
+      // Adjacent <p> elements already have margin; nothing extra needed.
       continue;
     }
     out.push("<p>" + inlineMd(line) + "</p>");
