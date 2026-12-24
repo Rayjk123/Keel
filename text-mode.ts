@@ -242,13 +242,13 @@ export async function textLoop(
           "no_command",
           `stopped: no command in ${noCommandStreak} consecutive replies`,
         );
-      messages.push(say("user", NO_COMMAND));
+      messages.push(say("user", NO_COMMAND, true));
     } catch (e) {
       if (!(e instanceof Submitted)) throw e;
       const answer = e.summary || textOf(messages[messages.length - 1].parts);
       if (run.completion !== "none" && pending === undefined) {
         pending = answer;
-        messages.push(say("user", run.coding.confirmation! + " Submit again when done."));
+        messages.push(say("user", run.coding.confirmation! + " Submit again when done.", true));
         continue;
       }
       if (await run.coding.finish(messages, answer)) return answer;

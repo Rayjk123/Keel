@@ -18,9 +18,15 @@ export type Saved = {
   messages: Message[];
   changes?: Change[];
   coding?: Conversation["coding"];
+  // The model, connection and baseUrl the user chose for this session (overrides the folder profile).
+  model?: string;
+  connection?: string;
+  baseUrl?: string;
 };
 
-export type Listed = Omit<Saved, "messages" | "changes" | "coding">;
+export type Listed = Omit<Saved, "messages" | "changes" | "coding"> & {
+  folderMissing?: boolean;
+};
 export const home = () => path.resolve(process.env.KEEL_HOME || path.join(os.homedir(), ".keel"));
 
 // Replace a file in one step, so a crash never leaves half of it.
@@ -55,6 +61,13 @@ export class Store {
   private session(id: string) {
     if (!/^[\w-]{1,64}$/.test(id)) throw Error("invalid session id " + JSON.stringify(id));
     return this.file(path.join("sessions", id + ".json"));
+  }
+  mtime(id: string): number | undefined {
+    try {
+      return fs.statSync(this.session(id)).mtimeMs;
+    } catch {
+      return undefined;
+    }
   }
   save(saved: Saved) {
     writePrivate(this.session(saved.id), JSON.stringify(saved));
@@ -111,5 +124,186 @@ export class Store {
       } catch {}
     }
     return found.sort((a, b) => b.updated.localeCompare(a.updated));
+  }
+
+  // All sessions from all project folders in ~/.keel/projects/, newest first.
+  // Uses raw JSON reads to avoid constructing a Store for every project.
+  static listAll(): Listed[] {
+    const projectsDir = path.join(home(), "projects");
+    if (!fs.existsSync(projectsDir)) return [];
+    const all: Listed[] = [];
+    for (const proj of fs.readdirSync(projectsDir)) {
+      const sessDir = path.join(projectsDir, proj, "sessions");
+      if (!fs.existsSync(sessDir)) continue;
+      for (const name of fs.readdirSync(sessDir)) {
+        if (!name.endsWith(".json")) continue;
+        try {
+          const raw = JSON.parse(fs.readFileSync(path.join(sessDir, name), "utf8"));
+          if (
+            raw?.version === 1 &&
+            typeof raw.id === "string" &&
+            typeof raw.folder === "string" &&
+            typeof raw.title === "string" &&
+            typeof raw.updated === "string" &&
+            typeof raw.turns === "number"
+          ) {
+            const { messages: _m, changes: _c, coding: _co, ...rest } = raw;
+            const folderMissing = !fs.existsSync(raw.folder);
+            all.push({ ...rest, folderMissing } as Listed);
+          }
+        } catch {}
+      }
+    }
+    return all.sort((a, b) => b.updated.localeCompare(a.updated));
+  }
+
+  // Find which on-disk project folder a session id lives in.
+  static mtimeById(id: string): number | undefined {
+    if (!/^[\w-]{1,64}$/.test(id)) return undefined;
+    const projectsDir = path.join(home(), "projects");
+    if (!fs.existsSync(projectsDir)) return undefined;
+    for (const proj of fs.readdirSync(projectsDir)) {
+      const f = path.join(projectsDir, proj, "sessions", id + ".json");
+      try {
+        return fs.statSync(f).mtimeMs;
+      } catch {}
+    }
+    return undefined;
+  }
+
+  static findFolder(id: string): string | undefined {
+    if (!/^[\w-]{1,64}$/.test(id)) return undefined;
+    const projectsDir = path.join(home(), "projects");
+    if (!fs.existsSync(projectsDir)) return undefined;
+    for (const proj of fs.readdirSync(projectsDir)) {
+      const f = path.join(projectsDir, proj, "sessions", id + ".json");
+      if (fs.existsSync(f)) {
+        try {
+          const raw = JSON.parse(fs.readFileSync(f, "utf8"));
+          if (typeof raw?.folder === "string") return raw.folder;
+        } catch {}
+      }
+    }
+    return undefined;
+  }
+
+  // Load a session's full data from KEEL_HOME without requiring the original
+  // project folder to exist. Used when a folder has been deleted.
+  static loadRaw(id: string): Saved | undefined {
+    if (!/^[\w-]{1,64}$/.test(id)) return undefined;
+    const projectsDir = path.join(home(), "projects");
+    if (!fs.existsSync(projectsDir)) return undefined;
+    for (const proj of fs.readdirSync(projectsDir)) {
+      const f = path.join(projectsDir, proj, "sessions", id + ".json");
+      if (!fs.existsSync(f)) continue;
+      try {
+        const raw = JSON.parse(fs.readFileSync(f, "utf8")) as Saved;
+        if (
+          raw?.version !== 1 ||
+          raw.id !== id ||
+          ![raw.title, raw.created, raw.updated].every((v) => typeof v === "string") ||
+          !Number.isSafeInteger(raw.turns) ||
+          !Array.isArray(raw.messages) ||
+          !raw.messages.every((m) => m && typeof m.role === "string" && Array.isArray(m.parts))
+        )
+          continue;
+        settle(raw.messages);
+        return raw;
+      } catch {}
+    }
+    return undefined;
+  }
+
+  // Keyword search across all saved sessions. Results are cached by file mtime
+  // to avoid re-parsing unchanged sessions on every keystroke.
+  private static _searchCache = new Map<string, { mtime: number; meta: Listed; corpus: string }>();
+
+  static search(query: string): Array<Listed & { snippet: string }> {
+    const terms = query
+      .toLowerCase()
+      .split(/\s+/)
+      .filter((t) => t.length > 0);
+    if (terms.length === 0) return [];
+
+    const projectsDir = path.join(home(), "projects");
+    if (!fs.existsSync(projectsDir)) return [];
+
+    const results: Array<Listed & { snippet: string }> = [];
+
+    for (const proj of fs.readdirSync(projectsDir)) {
+      const sessDir = path.join(projectsDir, proj, "sessions");
+      if (!fs.existsSync(sessDir)) continue;
+      for (const name of fs.readdirSync(sessDir)) {
+        if (!name.endsWith(".json")) continue;
+        const filePath = path.join(sessDir, name);
+        try {
+          const mtime = fs.statSync(filePath).mtimeMs;
+          const cached = Store._searchCache.get(filePath);
+
+          let meta: Listed;
+          let corpus: string;
+
+          if (cached && cached.mtime === mtime) {
+            meta = cached.meta;
+            corpus = cached.corpus;
+          } else {
+            const raw = JSON.parse(fs.readFileSync(filePath, "utf8"));
+            if (raw?.version !== 1 || typeof raw.id !== "string") continue;
+            const { messages: _m, changes: _c, coding: _co, ...rest } = raw;
+            const folderMissing = typeof raw.folder === "string" && !fs.existsSync(raw.folder);
+            meta = { ...rest, folderMissing } as Listed;
+
+            // Build a flat corpus: title + user/assistant/tool text only.
+            // Skip system messages (harness prompt) and internal messages (harness injections).
+            let c = (raw.title ?? "") + " ";
+            if (Array.isArray(raw.messages)) {
+              for (const msg of raw.messages) {
+                if (!Array.isArray(msg?.parts)) continue;
+                if (msg.role === "system" || msg.internal) continue;
+                for (const p of msg.parts) {
+                  if (p?.type === "text" && typeof p.text === "string") c += p.text + " ";
+                  else if (p?.type === "tool_result" && typeof p.output === "string")
+                    c += p.output + " ";
+                  else if (p?.type === "tool_call") {
+                    // Include the tool name and all string argument values so
+                    // commands and file paths are found by search.
+                    if (typeof p.name === "string") c += p.name + " ";
+                    if (p.args && typeof p.args === "object") {
+                      for (const v of Object.values(p.args)) {
+                        if (typeof v === "string") c += v + " ";
+                      }
+                    }
+                  }
+                }
+              }
+            }
+            corpus = c;
+            Store._searchCache.set(filePath, { mtime, meta, corpus });
+          }
+
+          // Recheck folderMissing regardless of cache — the folder can be deleted
+          // without changing the session file's mtime.
+          const currentlyMissing = typeof meta.folder === "string" && !fs.existsSync(meta.folder);
+          if (currentlyMissing !== !!meta.folderMissing)
+            meta = { ...meta, folderMissing: currentlyMissing };
+
+          const lower = corpus.toLowerCase();
+          if (!terms.every((t) => lower.includes(t))) continue;
+
+          // Build snippet: 80 chars around the first term match.
+          const idx = lower.indexOf(terms[0]);
+          const start = Math.max(0, idx - 20);
+          const end = Math.min(corpus.length, idx + 60);
+          const snippet =
+            (start > 0 ? "…" : "") +
+            corpus.slice(start, end).trim() +
+            (end < corpus.length ? "…" : "");
+
+          results.push({ ...meta, snippet });
+        } catch {}
+      }
+    }
+
+    return results.sort((a, b) => b.updated.localeCompare(a.updated));
   }
 }

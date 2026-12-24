@@ -4,5 +4,7 @@ import { CUT_OFF } from "../prompts.ts";
 import type { Features } from "./index.ts";
 
 export function cutOffNote(reply: Message, features: Features): Message | undefined {
-  return features.cut_off_retry && reply.finish === "length" ? say("user", CUT_OFF) : undefined;
+  return features.cut_off_retry && reply.finish === "length"
+    ? say("user", CUT_OFF, true)
+    : undefined;
 }

@@ -221,6 +221,7 @@ export async function nativeLoop(
         return { type: "tool_result", callId: c.id, ...result, output };
       });
       messages.push({ role: "tool", parts });
+      run.options.onMessage?.({ role: "tool", parts });
       try {
         run.observe(calls, parts, messages);
       } finally {
@@ -235,7 +236,7 @@ export async function nativeLoop(
       continue;
     }
     pending = textOf(msg.parts);
-    messages.push(say("user", run.coding.confirmation!));
+    messages.push(say("user", run.coding.confirmation!, true));
   }
   run.save({ messages, step: maxSteps, pending });
   return stop(usage, "step_limit", "stopped: step limit reached");

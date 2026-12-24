@@ -24,6 +24,9 @@ export type Message = {
   provider?: string;
   raw?: unknown;
   finish?: string;
+  // Set on user messages that Keel injects itself (nudges, verification prompts, etc.).
+  // The UI hides these so the user only sees their own messages.
+  internal?: true;
 };
 
 export type Loop = (
@@ -90,7 +93,8 @@ export function settle(messages: Message[], done: Part[] = []) {
   });
 }
 
-export const say = (role: "system" | "user", text: string): Message => ({
+export const say = (role: "system" | "user", text: string, internal?: true): Message => ({
   role,
   parts: [{ type: "text", text }],
+  ...(internal ? { internal } : {}),
 });

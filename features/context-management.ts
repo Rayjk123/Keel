@@ -164,7 +164,7 @@ async function compact(
   const kept = structuredClone(tail);
   const candidate = [
     ...messages.slice(0, 2),
-    say("user", resumeFrom(summary) + data),
+    say("user", resumeFrom(summary) + data, true),
     ...current,
     ...kept,
   ];
