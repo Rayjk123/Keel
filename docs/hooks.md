@@ -99,7 +99,13 @@ The model sees `Hook blocked this call: blocked: do not touch prod-cluster direc
 
 ## Security
 
-Hooks run **outside the sandbox** because they are user-configured scripts that need their own access — a formatter needs to write files, a linter may need network access.
+Hooks run **inside the macOS sandbox** by default. The sandbox allows reading toolchain caches (`.npm`, `.cargo`, etc.) and writing inside the project root and scratch directory, but blocks writes everywhere else. This prevents a hook that loads project config — such as `npx prettier` loading `prettier.config.js` — from escaping the project even if the model edits that config file.
+
+To opt a specific hook out of the sandbox (for example, a hook that must write to a system-wide cache), set `"unsandboxed": true` in the hook definition:
+
+```json
+{ "event": "after_tool", "command": ["my-global-tool"], "unsandboxed": true }
+```
 
 **The model cannot approve its own hook changes.** It can edit a hooks file in your project, but those changes take effect only after you run `keel setup --hooks` again, which reads the file and stores your explicit approval. This keeps the model from loosening its own constraints.
 
@@ -118,6 +124,8 @@ Hooks run **outside the sandbox** because they are user-configured scripts that 
 **Script contents are part of the approval hash.** The approval hash covers the `command` array, `event`, `tools`, `files`, and `timeout` fields, plus the full contents of any project file referenced in the command (e.g. `["node", "scripts/check.js"]`). Editing that script invalidates the stored approval and triggers a re-approval prompt on the next run.
 
 **Hooks do not run on tape replay.** When Keel replays a session from a tape, all hook calls are skipped. This keeps replays deterministic.
+
+**Approval hash covers command arguments, not transitive imports.** If your hook script does `require('./helpers.js')`, editing `helpers.js` after approval does not trigger re-approval (only `helpers.js` being outside the approval hash). The sandbox mitigates this: even if the model edits a dependency of your hook script, the hook runs inside the sandbox and cannot write outside the project.
 
 ## Traces
 

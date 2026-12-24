@@ -98,6 +98,7 @@ export type HookDef = {
   files?: string; // glob pattern on the file argument of write/edit/read/patch
   command: string[]; // fixed argv, no shell
   timeout?: number; // seconds; default 10
+  unsandboxed?: boolean; // set true to opt out of the macOS sandbox (e.g. a hook that writes outside the project)
 };
 // Runtime runner passed in Options. The CLI creates it; benchmarks that don't set it run without hooks.
 export interface ToolHookRunner {
@@ -365,7 +366,7 @@ export function parseHookDefs(raw: unknown): HookDef[] {
   for (const [i, def] of raw.entries()) {
     if (!def || typeof def !== "object" || Array.isArray(def))
       throw Error(`hookDefs[${i}] must be an object`);
-    const { event, tools, files, command, timeout, ...rest } = def as Record<string, unknown>;
+    const { event, tools, files, command, timeout, unsandboxed, ...rest } = def as Record<string, unknown>;
     if (Object.keys(rest).length)
       throw Error(`hookDefs[${i}] has unknown key ${Object.keys(rest)[0]}`);
     if (event !== "before_tool" && event !== "after_tool")
@@ -381,6 +382,8 @@ export function parseHookDefs(raw: unknown): HookDef[] {
       throw Error(`hookDefs[${i}].command must be a non-empty argv array`);
     if (timeout !== undefined && (!Number.isFinite(timeout) || (timeout as number) <= 0))
       throw Error(`hookDefs[${i}].timeout must be a positive number`);
+    if (unsandboxed !== undefined && typeof unsandboxed !== "boolean")
+      throw Error(`hookDefs[${i}].unsandboxed must be a boolean`);
   }
   return raw as HookDef[];
 }

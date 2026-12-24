@@ -163,18 +163,13 @@ export class HookRunner implements ToolHookRunner {
     return undefined;
   }
 
-  // Returns the argv to use when running a hook, wrapping in sandbox-exec for project-level hooks.
-  private launchArgs(def: HookDef, isProject: boolean): string[] {
+  // Returns the argv to use when running a hook, wrapping in sandbox-exec unless the def opts out.
+  // All hooks run in the sandbox by default so a hook loading project code (e.g. prettier.config.js)
+  // cannot write outside the project root even if the model edits that config file.
+  private launchArgs(def: HookDef, _isProject: boolean): string[] {
     const root = this.root;
-    const needsSandboxing =
-      isProject || (root !== undefined && projectFilesInCommand(def.command, root).length > 0);
-    if (this.useSandbox && needsSandboxing && root) {
-      return [
-        "/usr/bin/sandbox-exec",
-        "-p",
-        sandboxProfile(root, this.scratch),
-        ...def.command,
-      ];
+    if (this.useSandbox && root && !def.unsandboxed) {
+      return ["/usr/bin/sandbox-exec", "-p", sandboxProfile(root, this.scratch), ...def.command];
     }
     return def.command;
   }
@@ -194,12 +189,7 @@ export class HookRunner implements ToolHookRunner {
       const stdin = JSON.stringify({ name: call.name, args: call.args ?? {} });
       const argv = this.launchArgs(def, isProject);
       try {
-        const { blocked, message } = await runHook(
-          argv,
-          (def.timeout ?? 10) * 1000,
-          stdin,
-          signal,
-        );
+        const { blocked, message } = await runHook(argv, (def.timeout ?? 10) * 1000, stdin, signal);
         if (blocked) return message || "blocked by hook";
       } catch {
         // signal was aborted (Stop) — the hook's process group was killed; treat as not blocked

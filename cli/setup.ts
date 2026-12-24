@@ -139,7 +139,7 @@ export function setUp(store: Store, checks: Checks = {}): Profile {
     approveHooks(store, defs, store.root);
     if (!canSandbox()) {
       console.warn(
-        "Note: macOS sandbox is not available on this system. Project hooks will run outside the sandbox.",
+        "Note: macOS sandbox is not available on this system. Hooks will run outside the sandbox.",
       );
     }
   } else if (typeof mine.hookDefs === "string" && fs.existsSync(mine.hookDefs)) {

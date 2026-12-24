@@ -66,11 +66,12 @@ beforeEach(() => {
   execFileSync("git", ["init"], { cwd: root });
   execFileSync("git", ["config", "user.email", "t@t"], { cwd: root });
   execFileSync("git", ["config", "user.name", "T"], { cwd: root });
-  store = new Store(root);
   script = [];
   requests = [];
   restore();
+  // KEEL_HOME must be set before Store() so its folder points to the temp dir, not ~/.keel.
   process.env.KEEL_HOME = path.join(dir, "home");
+  store = new Store(root);
   const { port } = server.address() as AddressInfo;
   process.env.BASE_URL = `http://127.0.0.1:${port}/v1`;
   process.env.API_KEY = "test";
@@ -372,7 +373,11 @@ test("HookRunner: before-hook blocks when approved project file is edited after 
     sandboxed: false,
   });
   const call = { id: "c1", name: "write_file", args: {}, type: "tool_call" as const };
-  assert.equal(await runner.before(call), undefined, "unrelated file edit should not revoke approval");
+  assert.equal(
+    await runner.before(call),
+    undefined,
+    "unrelated file edit should not revoke approval",
+  );
   cleanup();
 });
 
@@ -390,7 +395,10 @@ test("HookRunner: before-hook blocks when the approved script itself is edited",
   });
   const call = { id: "c1", name: "write_file", args: {}, type: "tool_call" as const };
   const result = await runner.before(call);
-  assert.ok(result?.includes("changed since you approved"), `expected approval lapse, got: ${result}`);
+  assert.ok(
+    result?.includes("changed since you approved"),
+    `expected approval lapse, got: ${result}`,
+  );
   cleanup();
 });
 
@@ -409,6 +417,22 @@ test("loadProjectHookDefs: throws on invalid hooks file", () => {
   const hooksFile = path.join(dir, "hooks.json");
   fs.writeFileSync(hooksFile, JSON.stringify({ not: "an array" }));
   assert.throws(() => loadProjectHookDefs(hooksFile), /hookDefs must be a JSON array/);
+  cleanup();
+});
+
+test("loadProjectHookDefs: accepts unsandboxed: true and rejects non-boolean", () => {
+  const hooksFile = path.join(dir, "hooks.json");
+  fs.writeFileSync(
+    hooksFile,
+    JSON.stringify([{ event: "before_tool", command: ["echo"], unsandboxed: true }]),
+  );
+  const loaded = loadProjectHookDefs(hooksFile);
+  assert.equal(loaded[0].unsandboxed, true);
+  fs.writeFileSync(
+    hooksFile,
+    JSON.stringify([{ event: "before_tool", command: ["echo"], unsandboxed: "yes" }]),
+  );
+  assert.throws(() => loadProjectHookDefs(hooksFile), /unsandboxed must be a boolean/);
   cleanup();
 });
 
