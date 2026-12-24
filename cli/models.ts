@@ -68,8 +68,17 @@ async function listOllamaModels(
     const res = await fetch(url, { signal: ctrl.signal });
     clearTimeout(timer);
     if (!res.ok) return { models: [], base };
-    const data = (await res.json()) as { models?: { name: string }[] };
-    return { models: (data.models ?? []).map((m) => ({ id: m.name, name: m.name })), base };
+    const data = (await res.json()) as {
+      models?: { name: string; details?: { families?: string[]; family?: string } }[];
+    };
+    // Filter out embedding-only models using the families Ollama reports in /api/tags.
+    // Embedding families (nomic-bert, bert, mxbai-bert, etc.) cannot generate chat completions.
+    const EMBED_FAMILIES = new Set(["nomic-bert", "bert", "mxbai-bert"]);
+    const chatModels = (data.models ?? []).filter((m) => {
+      const fams = m.details?.families ?? (m.details?.family ? [m.details.family] : []);
+      return fams.length === 0 || fams.some((f) => !EMBED_FAMILIES.has(f));
+    });
+    return { models: chatModels.map((m) => ({ id: m.name, name: m.name })), base };
   } catch {
     return { models: [], base };
   }

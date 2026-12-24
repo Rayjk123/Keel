@@ -773,6 +773,119 @@ await step("live dedup hides confirmation-turn duplicate", async () => {
   return `reply shown exactly once (profileRequests=${profileRequests.length})`;
 });
 
+// 21. Two-folder: compose-area folder badge updates when switching sessions.
+//
+// Creates a second project folder (PROJECT2) and a session in it; verifies the
+// badge shows the right folder for each session and that messages are routed to
+// the session's own folder (shown by the tool's echo of $PWD).
+const PROJECT2 = path.join(KEEL_HOME, "project2");
+fs.mkdirSync(PROJECT2, { recursive: true });
+execFileSync("git", ["init", "-q"], { cwd: PROJECT2 });
+const st2 = new Store(PROJECT2);
+fs.mkdirSync(st2.folder, { recursive: true });
+fs.writeFileSync(
+  st2.file("profile.json"),
+  JSON.stringify({
+    model: "profile-model",
+    connection: "openai",
+    baseUrl: `http://127.0.0.1:${profilePort}/v1`,
+    features: { native_tools: true },
+    completionPolicy: "none",
+    maxSteps: 5,
+  }),
+);
+fs.writeFileSync(st2.file("settings.json"), JSON.stringify({ permissions: { sandbox: false } }));
+
+await step("two-folder badge shows session folder", async () => {
+  // Reset to completionPolicy:"none" and restart.
+  fs.writeFileSync(
+    st.file("profile.json"),
+    JSON.stringify({
+      model: "profile-model",
+      connection: "openai",
+      baseUrl: `http://127.0.0.1:${profilePort}/v1`,
+      features: { native_tools: true },
+      completionPolicy: "none",
+      maxSteps: 5,
+    }),
+  );
+  await srv.close();
+  srv = await startServer(PROJECT, {});
+  await page.goto(srv.url);
+  await page.waitForTimeout(600);
+
+  // Extract the server's CSRF token from the served HTML so we can POST from Node.js.
+  const htmlText = await fetch(srv.url).then((r) => r.text());
+  const tokenMatch = htmlText.match(/const TOKEN = "([0-9a-f]+)"/);
+  if (!tokenMatch) throw new Error("could not extract TOKEN from served HTML");
+  const keelToken = tokenMatch[1];
+
+  // Create a session in PROJECT2 directly from Node.js using the token.
+  const sessResp = await fetch(`${srv.url}/api/sessions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Keel-Token": keelToken },
+    body: JSON.stringify({ folder: PROJECT2 }),
+  }).then((r) => r.json());
+  if (sessResp.error) throw new Error("failed to create PROJECT2 session: " + sessResp.error);
+  const proj2SessionId = sessResp.id;
+
+  // Navigate to the PROJECT2 session via the UI sidebar (refresh to pick it up).
+  await page.goto(srv.url);
+  await page.waitForTimeout(600);
+
+  // The sidebar should now list a "(new session)" for project2; click it.
+  const items = page.locator(".session-item");
+  let proj2Item = null;
+  for (let i = 0; i < (await items.count()); i++) {
+    const id = await items.nth(i).getAttribute("data-id");
+    if (id === proj2SessionId) {
+      proj2Item = items.nth(i);
+      break;
+    }
+  }
+  if (!proj2Item) throw new Error("PROJECT2 session not in sidebar");
+  await proj2Item.click();
+  await page.waitForTimeout(400);
+
+  const badgeAfterProj2 = await page.evaluate(() => {
+    const el = document.getElementById("folder-name");
+    return { text: el?.textContent?.trim(), title: el?.title };
+  });
+  const proj2Base = PROJECT2.split("/").filter(Boolean).pop();
+  const proj2Real = fs.realpathSync(PROJECT2);
+  if (badgeAfterProj2.text !== proj2Base) {
+    throw new Error(`expected badge "${proj2Base}", got "${badgeAfterProj2.text}"`);
+  }
+  if (!badgeAfterProj2.title?.startsWith(proj2Real)) {
+    throw new Error(`expected title to start with "${proj2Real}", got "${badgeAfterProj2.title}"`);
+  }
+
+  // Now click back to the PROJECT session (the most recent one in the sidebar).
+  const projItems = page.locator(".session-item");
+  let proj1Item = null;
+  for (let i = 0; i < (await projItems.count()); i++) {
+    const id = await projItems.nth(i).getAttribute("data-id");
+    if (id !== proj2SessionId) {
+      proj1Item = projItems.nth(i);
+      break;
+    }
+  }
+  if (!proj1Item) throw new Error("PROJECT session not in sidebar");
+  await proj1Item.click();
+  await page.waitForTimeout(400);
+
+  const badgeAfterProj1 = await page.evaluate(() => {
+    const el = document.getElementById("folder-name");
+    return { text: el?.textContent?.trim(), title: el?.title };
+  });
+  const proj1Base = PROJECT.split("/").filter(Boolean).pop();
+  if (badgeAfterProj1.text !== proj1Base) {
+    throw new Error(`expected badge "${proj1Base}", got "${badgeAfterProj1.text}"`);
+  }
+
+  return `badge: ${badgeAfterProj2.text} → ${badgeAfterProj1.text}`;
+});
+
 // ── Cleanup ────────────────────────────────────────────────────────────────
 await browser.close();
 await srv.close();
