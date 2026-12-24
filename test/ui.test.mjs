@@ -94,7 +94,18 @@ function openAiHandler(requests) {
       return;
     }
 
-    const hasTool = (j.messages ?? []).some((m) => m.role === "tool");
+    // Only look at messages since the latest user turn so prior tasks don't
+    // prevent new tool calls from being issued.
+    const msgs = j.messages ?? [];
+    let lastUserIdx = -1;
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      if (msgs[i].role === "user") {
+        lastUserIdx = i;
+        break;
+      }
+    }
+    const sinceLast = lastUserIdx >= 0 ? msgs.slice(lastUserIdx + 1) : [];
+    const hasTool = sinceLast.some((m) => m.role === "tool");
     res.setHeader("Content-Type", "application/json");
     res.end(
       JSON.stringify({
@@ -161,6 +172,7 @@ fs.writeFileSync(
     connection: "openai",
     baseUrl: `http://127.0.0.1:${profilePort}/v1`,
     features: { native_tools: true },
+    completionPolicy: "none",
     maxSteps: 5,
   }),
 );
@@ -174,6 +186,10 @@ if (!profilePath.startsWith(KEEL_HOME)) {
   fs.rmSync(KEEL_HOME, { recursive: true, force: true });
   process.exit(1);
 }
+
+// Disable macOS sandbox so every bash command asks for permission in the UI.
+// Without this, sandboxed commands run silently and permission buttons never appear.
+fs.writeFileSync(st.file("settings.json"), JSON.stringify({ permissions: { sandbox: false } }));
 
 // ── Start Keel server ──────────────────────────────────────────────────────
 let srv = await startServer(PROJECT, {});
@@ -402,9 +418,22 @@ await step("always allow collapses with 'Always allowed'", async () => {
   const btn = await waitForPermBtn(/Always allow/);
   if (!btn) throw new Error("no 'Always allow' button appeared");
   permCalls.length = 0;
+  // Snapshot existing done-line texts so we can detect which one is brand-new.
+  const prevDoneTexts8 = new Set(
+    await page.$$eval(".perm-done-line", (els) => els.map((e) => e.textContent)),
+  );
   await btn.click();
-  await page.waitForSelector(".perm-done-line", { timeout: 3000 });
-  const doneText = await page.textContent(".perm-done-line");
+  let doneText = "";
+  for (let i = 0; i < 15; i++) {
+    await page.waitForTimeout(400);
+    const allTexts = await page.$$eval(".perm-done-line", (els) => els.map((e) => e.textContent));
+    const fresh = allTexts.filter((t) => !prevDoneTexts8.has(t));
+    if (fresh.length) {
+      doneText = fresh[0];
+      break;
+    }
+  }
+  if (!doneText) throw new Error("no new done-line appeared after Always allow");
   if (!doneText.toLowerCase().includes("always"))
     throw new Error("card text missing 'always', got: " + doneText);
   if (permCalls.length === 0) throw new Error("no permission POST recorded");
@@ -425,9 +454,21 @@ await step("deny collapses with 'Denied'", async () => {
   const btn = await waitForPermBtn(/^Deny$/);
   if (!btn) throw new Error("no 'Deny' button appeared");
   permCalls.length = 0;
+  const prevDoneTexts9 = new Set(
+    await page.$$eval(".perm-done-line", (els) => els.map((e) => e.textContent)),
+  );
   await btn.click();
-  await page.waitForSelector(".perm-done-line", { timeout: 3000 });
-  const doneText = await page.textContent(".perm-done-line");
+  let doneText = "";
+  for (let i = 0; i < 15; i++) {
+    await page.waitForTimeout(400);
+    const allTexts = await page.$$eval(".perm-done-line", (els) => els.map((e) => e.textContent));
+    const fresh = allTexts.filter((t) => !prevDoneTexts9.has(t));
+    if (fresh.length) {
+      doneText = fresh[0];
+      break;
+    }
+  }
+  if (!doneText) throw new Error("no new done-line appeared after Deny");
   if (!doneText.toLowerCase().includes("denied"))
     throw new Error("card text missing 'Denied', got: " + doneText);
   if (permCalls.length === 0) throw new Error("no permission POST recorded");
@@ -452,8 +493,15 @@ await step("deny with reason sends message", async () => {
   const input = page.locator(".perm-custom-input");
   await input.fill("Not needed for this task");
   permCalls.length = 0;
+  const prevDoneTexts10 = new Set(
+    await page.$$eval(".perm-done-line", (els) => els.map((e) => e.textContent)),
+  );
   await page.locator(".perm-custom-wrap button").click();
-  await page.waitForSelector(".perm-done-line", { timeout: 3000 });
+  for (let i = 0; i < 15; i++) {
+    await page.waitForTimeout(400);
+    const allTexts = await page.$$eval(".perm-done-line", (els) => els.map((e) => e.textContent));
+    if (allTexts.some((t) => !prevDoneTexts10.has(t))) break;
+  }
   if (permCalls.length === 0) throw new Error("no permission POST recorded");
   const body = JSON.parse(permCalls[0].body ?? "{}");
   if (body.allow) throw new Error("allow should be false");
@@ -462,11 +510,16 @@ await step("deny with reason sends message", async () => {
   return "reason=" + body.message;
 });
 
-// 11. Exit code 1 shows as "failed" in the tool fold.
+// 11. Exit code 1 shows as "exit code 1" in the fold summary (not "failed").
 profileRequests.length = 0;
 nextCommand = "false";
 nextReply = "Command exited with 1.";
-await step("exit code 1 shows as failed", async () => {
+await step("exit code 1 shown neutrally in fold summary", async () => {
+  // Record baseline error-status count (may be non-zero from denied commands in prior tests).
+  const baselineErrors = await page
+    .$$eval(".tool-status.error", (els) => els.length)
+    .catch(() => 0);
+
   const textarea = page.locator("textarea").first();
   await textarea.fill("Run a failing command");
   await textarea.press("Enter");
@@ -476,21 +529,22 @@ await step("exit code 1 shows as failed", async () => {
   await btn.click();
 
   let foldText = "";
-  for (let i = 0; i < 15; i++) {
+  for (let i = 0; i < 20; i++) {
     await page.waitForTimeout(500);
     foldText =
       (await page
         .$$eval(".tool-fold-summary", (els) => els.map((e) => e.textContent).join(" "))
         .catch(() => "")) || "";
-    const errCt = await page.$$eval(".tool-status.error", (els) => els.length).catch(() => 0);
-    if (errCt > 0 || foldText.includes("failed")) break;
+    if (foldText.includes("exit code")) break;
   }
-  const errorStatusCount = await page
-    .$$eval(".tool-status.error", (els) => els.length)
-    .catch(() => 0);
-  if (!errorStatusCount && !foldText.includes("failed"))
-    throw new Error("no .tool-status.error or 'failed' fold summary after exit 1");
-  return `error statuses=${errorStatusCount}, fold="${foldText.trim()}"`;
+  if (!foldText.includes("exit code 1") && !foldText.includes("exit code: 1"))
+    throw new Error("fold summary doesn't show exit code 1 for non-zero exit, got: " + foldText);
+  // Status badge for the NEW bash block must be "done" — exit code != tool error.
+  // Compare against baseline (prior denied-permission cards have isError:true status).
+  const totalErrors = await page.$$eval(".tool-status.error", (els) => els.length).catch(() => 0);
+  if (totalErrors > baselineErrors)
+    throw new Error("bash exit 1 should not set tool status to error");
+  return `fold="${foldText.trim()}", error statuses=${totalErrors} (baseline=${baselineErrors})`;
 });
 
 // 12. Two identical assistant replies for two separate tasks must both appear.
@@ -499,6 +553,17 @@ nextCommand = "echo done";
 nextReply = "I added the discount function.";
 await step("identical answers to different questions both shown", async () => {
   const textarea = page.locator("textarea").first();
+
+  // Helper: count assistant bubbles whose full text is exactly the given string.
+  const countReply = async (text) =>
+    page.$$eval(
+      ".msg.assistant .bubble",
+      (els, t) => els.filter((e) => e.textContent.trim() === t).length,
+      text,
+    );
+
+  // Baseline: prior tasks (e.g. test 2) may already show this reply.
+  const baseline = await countReply("I added the discount function.");
 
   await textarea.fill("Task A");
   await textarea.press("Enter");
@@ -509,25 +574,35 @@ await step("identical answers to different questions both shown", async () => {
     await page.waitForTimeout(500);
     if (profileRequests.length >= 2) break;
   }
+  await page.waitForTimeout(500);
+
+  // Task A done. Reply count must have grown by at least 1.
+  const countAfterA = await countReply("I added the discount function.");
+  if (countAfterA < baseline + 1)
+    throw new Error(`after task A: expected ≥${baseline + 1} replies, found ${countAfterA}`);
 
   profileRequests.length = 0;
   await textarea.fill("Task B");
   await textarea.press("Enter");
+  // While task B is live, task A's reply must still be visible.
   const btnB = await waitForPermBtn(/^Allow once/);
   if (!btnB) throw new Error("no Allow once for task B");
+  const countWhileLive = await countReply("I added the discount function.");
+  if (countWhileLive < baseline + 1)
+    throw new Error(`while task B is live: reply count dropped, found ${countWhileLive}`);
   await btnB.click();
   for (let i = 0; i < 10; i++) {
     await page.waitForTimeout(500);
     if (profileRequests.length >= 2) break;
   }
+  await page.waitForTimeout(500);
 
-  const replyCount = await page.$$eval(
-    ".message-content",
-    (els) => els.filter((e) => e.textContent.trim() === "I added the discount function.").length,
-  );
-  if (replyCount < 2)
-    throw new Error(`expected ≥2 identical replies for two separate tasks, found ${replyCount}`);
-  return `reply appears ${replyCount} times`;
+  const replyCount = await countReply("I added the discount function.");
+  if (replyCount < baseline + 2)
+    throw new Error(
+      `expected ≥${baseline + 2} replies for two separate tasks, found ${replyCount}`,
+    );
+  return `baseline=${baseline}, A=${countAfterA}, live=${countWhileLive}, final=${replyCount}`;
 });
 
 // 13. Search: "You are Keel" should NOT match (excludes system prompt).
@@ -546,26 +621,30 @@ await step("search finds user content", async () => {
   return `${results.length} result(s)`;
 });
 
-// 15. API key is sent on every request to the model server.
+// 15. API key is sent on every chat request (not /api/tags which needs no auth).
 await step("API key present on model requests", async () => {
   const all = [...profileRequests, ...ollamaRequests];
-  if (!all.length) throw new Error("no requests recorded — cannot check API key");
-  const missing = all.filter((r) => !r.auth);
-  if (missing.length) throw new Error(`${missing.length} request(s) missing Authorization header`);
-  return `${all.length} request(s) all have auth`;
+  // /api/tags is a model-list probe — the Ollama protocol sends no auth there.
+  const chatReqs = all.filter((r) => !/\/(api\/)?tags$/.test(r.url));
+  if (!chatReqs.length) throw new Error("no chat requests recorded — cannot check API key");
+  const missing = chatReqs.filter((r) => !r.auth);
+  if (missing.length)
+    throw new Error(`${missing.length} chat request(s) missing Authorization header`);
+  return `${chatReqs.length} chat request(s) all have auth`;
 });
 
 // 16. internal marker is never present in messages sent to the model.
 await step("internal messages not sent to model", async () => {
   const all = [...profileRequests, ...ollamaRequests];
-  if (!all.length) throw new Error("no requests recorded — cannot check internal flag");
-  for (const r of all) {
+  const chatReqs = all.filter((r) => !/\/(api\/)?tags$/.test(r.url));
+  if (!chatReqs.length) throw new Error("no chat requests recorded — cannot check internal flag");
+  for (const r of chatReqs) {
     const msgs = r.body?.messages ?? [];
     for (const m of msgs) {
       if (m.internal) throw new Error("internal flag found in wire message: " + JSON.stringify(m));
     }
   }
-  return `checked ${all.length} request(s)`;
+  return `checked ${chatReqs.length} chat request(s)`;
 });
 
 // 17. Restart server and reopen session — requests go to saved service.
@@ -600,7 +679,25 @@ await step("reopen after restart uses saved model", async () => {
   return `ollama=${ollamaRequests.length}`;
 });
 
-// 18. Search in UI shows results.
+// 18. After reload, session with two identical replies still shows both.
+await step("dedup correct after reload", async () => {
+  // Test 17 restarted the server and navigated to the profile session (most-recent
+  // in sidebar). That session has at least 3 "I added the discount function." replies:
+  // one from test 2, one from Task A, one from Task B. We're still on that session —
+  // just verify the current page shows ≥2 without navigating again.
+  await page.waitForTimeout(500);
+  const replyCount = await page.$$eval(
+    ".msg.assistant .bubble",
+    (els) => els.filter((e) => e.textContent.trim() === "I added the discount function.").length,
+  );
+  if (replyCount < 2)
+    throw new Error(
+      `after reload: expected ≥2 identical replies in current session, found ${replyCount}`,
+    );
+  return `both replies present after reload (${replyCount})`;
+});
+
+// 19. Search in UI shows results.
 await step("search UI shows results", async () => {
   const inp = page.locator("#search-input");
   await inp.fill("discount");
