@@ -895,7 +895,7 @@ test("POST open succeeds but send is blocked for a session in a second folder", 
     // Send must be refused with 403 — the session is read-only.
     const sendRes = await post(`/api/sessions/${otherId}/send`, { text: "ping" });
     assert.equal(sendRes.status, 403, "send must be blocked for a cross-folder session");
-    const body = await sendRes.json() as { error?: string };
+    const body = (await sendRes.json()) as { error?: string };
     assert.ok(body.error?.includes("read-only"), "error must mention read-only");
   } finally {
     fs.rmSync(otherDir, { recursive: true, force: true });
@@ -1032,7 +1032,7 @@ test("sessions in a different folder are blocked from sending (stronger isolatio
     // Send must be refused with 403 — read-only: the server's cwd is a different folder.
     const sendRes = await post(`/api/sessions/${idBStr}/send`, { text: "push please" });
     assert.equal(sendRes.status, 403, "send must be blocked for a cross-folder session");
-    const body = await sendRes.json() as { error?: string };
+    const body = (await sendRes.json()) as { error?: string };
     assert.ok(body.error?.includes("read-only"), "error must mention read-only");
   } finally {
     fs.rmSync(folderB, { recursive: true, force: true });
@@ -1104,7 +1104,7 @@ test("POST /api/sessions with a different folder is refused", async () => {
   try {
     const r = await post("/api/sessions", { folder: folderC });
     assert.equal(r.status, 400, "creating a session in another folder must be refused");
-    const body = await r.json() as { error?: string };
+    const body = (await r.json()) as { error?: string };
     assert.ok(body.error?.includes("different folder"), "error must mention different folder");
   } finally {
     fs.rmSync(folderC, { recursive: true, force: true });
@@ -1191,7 +1191,7 @@ test("history returns readOnly=true for a session in a different folder", async 
 
     const r = await getWithToken(`/api/sessions/${sessId}/history`);
     assert.equal(r.status, 200);
-    const data = await r.json() as { readOnly?: boolean; folder?: string; title?: string };
+    const data = (await r.json()) as { readOnly?: boolean; folder?: string; title?: string };
     assert.equal(data.readOnly, true, "sessions in another folder must be readOnly");
     assert.ok(data.folder, "folder path must be returned");
     assert.equal(data.title, "other session");
@@ -1215,9 +1215,14 @@ test("send is refused with 403 for a read-only session in a different folder", a
     fs.writeFileSync(
       sessFile2,
       JSON.stringify({
-        version: 1, id: sessId2, folder: otherDir2,
-        title: "other session 2", created: new Date().toISOString(),
-        updated: new Date().toISOString(), turns: 0, messages: [],
+        version: 1,
+        id: sessId2,
+        folder: otherDir2,
+        title: "other session 2",
+        created: new Date().toISOString(),
+        updated: new Date().toISOString(),
+        turns: 0,
+        messages: [],
       }),
     );
 
@@ -1228,7 +1233,7 @@ test("send is refused with 403 for a read-only session in a different folder", a
 
     const r = await post(`/api/sessions/${sessId2}/send`, { text: "hello" });
     assert.equal(r.status, 403, "send must be refused for read-only sessions");
-    const body = await r.json() as { error?: string };
+    const body = (await r.json()) as { error?: string };
     assert.ok(body.error?.includes("read-only"), "error message must mention read-only");
 
     ctrl.abort();
@@ -1243,7 +1248,7 @@ test("creating a new session in a different folder is refused", async () => {
   try {
     const r = await post("/api/sessions", { folder: otherDir3 });
     assert.equal(r.status, 400, "must reject new sessions in a different folder");
-    const body = await r.json() as { error?: string };
+    const body = (await r.json()) as { error?: string };
     assert.ok(body.error?.includes("different folder"), "error must mention different folder");
   } finally {
     fs.rmSync(otherDir3, { recursive: true, force: true });
