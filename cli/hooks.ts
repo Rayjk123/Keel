@@ -83,10 +83,7 @@ export function approveHooks(
 // Expand {file} placeholders in an argv array using the primary file from the tool call.
 // If no file arg is present and the command contains {file}, returns undefined (skip the hook).
 // A file arg that starts with "-" is prefixed with "./" so it isn't parsed as an option.
-export function expandPlaceholders(
-  argv: string[],
-  call: ToolCallPart,
-): string[] | undefined {
+export function expandPlaceholders(argv: string[], call: ToolCallPart): string[] | undefined {
   if (!argv.some((a) => a === "{file}")) return argv;
   const a = (call.args ?? {}) as Record<string, unknown>;
   let file: string | undefined;
@@ -103,19 +100,33 @@ export function loadProjectHookDefs(hookFile: string): HookDef[] {
 }
 
 // Glob match: * matches non-/ chars, ** matches anything including /.
+// Case-insensitive on macOS (case-insensitive FS), case-sensitive on Linux.
 function matchesGlob(pattern: string, filePath: string): boolean {
   const re = pattern
     .replace(/[.+^${}()|[\]\\]/g, "\\$&")
     .replace(/\*\*/g, "\x00")
     .replace(/\*/g, "[^/]*")
     .replace(/\x00/g, ".*");
-  return new RegExp(`^${re}$`).test(filePath);
+  const flags = process.platform === "darwin" ? "i" : "";
+  return new RegExp(`^${re}$`, flags).test(filePath);
+}
+
+// Resolve symlinks following the nearest existing ancestor, so a symlink to prod/
+// is resolved even when the target file doesn't exist yet.
+function safeRealpath(p: string): string {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    const parent = path.dirname(p);
+    if (parent === p) return p; // reached fs root
+    return path.join(safeRealpath(parent), path.basename(p));
+  }
 }
 
 // Return all file paths from a tool call, optionally resolved to root-relative paths.
 // Handles write/read/edit (args.path) and patch (all Update/Add/Delete/Move-to paths).
-// When root is given, paths are resolved (following symlinks if the file exists) and
-// filtered to only those that fall inside the project root.
+// When root is given, paths are resolved (following symlinks via nearest existing ancestor)
+// and filtered to only those that fall inside the project root.
 export function fileArgs(call: ToolCallPart, root?: string): string[] {
   const a = (call.args ?? {}) as Record<string, unknown>;
   const raw: string[] = [];
@@ -129,8 +140,7 @@ export function fileArgs(call: ToolCallPart, root?: string): string[] {
   if (!root) return raw;
   return raw.flatMap((p) => {
     const abs = path.isAbsolute(p) ? path.normalize(p) : path.resolve(root, p);
-    let resolved = abs;
-    try { resolved = fs.realpathSync(abs); } catch {}
+    const resolved = safeRealpath(abs);
     const rel = path.relative(root, resolved);
     return rel.startsWith("..") || rel === "" ? [] : [rel];
   });
@@ -139,9 +149,15 @@ export function fileArgs(call: ToolCallPart, root?: string): string[] {
 function matchesDef(def: HookDef, call: ToolCallPart, root?: string): boolean {
   if (def.tools && !def.tools.includes(call.name) && !def.tools.includes("*")) return false;
   if (def.files) {
-    const files = fileArgs(call, root ?? process.cwd());
-    if (!files.length) return false;
-    if (!files.some((f) => matchesGlob(def.files!, f))) return false;
+    const r = root ?? process.cwd();
+    const insideFiles = fileArgs(call, r);
+    if (!insideFiles.length) {
+      // No paths inside root. If there are file args at all (outside root), run the hook
+      // rather than silently skipping it — a blocking hook must never be bypassed this way.
+      if (!fileArgs(call).length) return false;
+      return true;
+    }
+    if (!insideFiles.some((f) => matchesGlob(def.files!, f))) return false;
   }
   return true;
 }
@@ -226,7 +242,11 @@ export class HookRunner implements ToolHookRunner {
   async before(call: ToolCallPart, signal?: AbortSignal): Promise<string | undefined> {
     if (signal?.aborted) return "call blocked: session was stopped";
     // Check project-hook approval before running any project hook that matches.
-    if (this.projectHooks.some((def) => def.event === "before_tool" && matchesDef(def, call, this.root))) {
+    if (
+      this.projectHooks.some(
+        (def) => def.event === "before_tool" && matchesDef(def, call, this.root),
+      )
+    ) {
       const err = this.checkApproval();
       if (err) return err;
     }
@@ -258,7 +278,11 @@ export class HookRunner implements ToolHookRunner {
   ): Promise<string | undefined> {
     if (signal?.aborted) return undefined;
     // Check project-hook approval before running any project hook that matches.
-    if (this.projectHooks.some((def) => def.event === "after_tool" && matchesDef(def, call, this.root))) {
+    if (
+      this.projectHooks.some(
+        (def) => def.event === "after_tool" && matchesDef(def, call, this.root),
+      )
+    ) {
       const err = this.checkApproval();
       if (err) return err;
     }
