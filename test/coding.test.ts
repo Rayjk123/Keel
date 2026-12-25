@@ -17,7 +17,7 @@ import { configure, profile, type Options } from "../config.ts";
 import { execute, parseArgs } from "../agent.ts";
 import { nativeAdapter } from "../features/native-tools.ts";
 import { textAdapter } from "../text-mode.ts";
-import { ALL, parseFeatures } from "../features/index.ts";
+import { parseFeatures } from "../features/index.ts";
 import { codingNames, type CodingName } from "../features/policies.ts";
 import { GitTools, workspace } from "../features/workspace.ts";
 import { Session } from "../reliability.ts";
