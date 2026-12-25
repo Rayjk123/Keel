@@ -26,6 +26,7 @@ def stub(name: str, **attrs) -> types.ModuleType:
 HARBOR = {
     "harbor": stub("harbor"),
     "harbor.agents": stub("harbor.agents"),
+    "harbor.agents.capabilities": stub("harbor.agents.capabilities", AgentCapabilities=lambda **kw: types.SimpleNamespace(**kw)),
     "harbor.agents.installed": stub("harbor.agents.installed"),
     "harbor.agents.installed.base": stub("harbor.agents.installed.base", BaseInstalledAgent=FakeAgent, with_prompt_template=lambda f: f),
     "harbor.agents.installed.node_install": stub("harbor.agents.installed.node_install", nvm_node_install_snippet=lambda: ""),

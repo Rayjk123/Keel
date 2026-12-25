@@ -97,7 +97,7 @@ class KeelAgent(BaseInstalledAgent):
         }
         if os.environ.get("KEEL_API_KEY"):
             env["API_KEY"] = os.environ["KEEL_API_KEY"]
-        if self.skills_dir:
+        if getattr(self, "skills_dir", None):
             env["SKILLS_DIR"] = self.skills_dir
         await self.exec_as_agent(
             environment,

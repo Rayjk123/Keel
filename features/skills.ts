@@ -1,3 +1,4 @@
+import type { Dirent } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -20,9 +21,9 @@ export const SKILL_FILE = "SKILL.md";
  * does not look identical to a task that provides no skills.
  */
 export async function loadSkillsFromDir(skillsDir: string): Promise<string> {
-  let entries: Awaited<ReturnType<typeof readdir>>;
+  let entries: Dirent<string>[];
   try {
-    entries = await readdir(skillsDir, { withFileTypes: true });
+    entries = await readdir(skillsDir, { withFileTypes: true, encoding: "utf8" });
   } catch (err) {
     process.stderr.write(`skills: cannot read skills directory ${skillsDir}: ${err}\n`);
     return "";

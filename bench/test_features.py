@@ -18,7 +18,7 @@ class Features(unittest.TestCase):
 
     def test_names_match_features_ts(self) -> None:
         source = (features.ROOT / "features" / "index.ts").read_text()
-        self.assertEqual(features.NAMES, ["native_tools", "streaming", "reasoning_replay", "cut_off_retry", "context_management", "loop_detection", "progress_detection", "execution_budgets", "completion_verification", "checkpoints", "cancellation", "adaptive_retry"])
+        self.assertEqual(features.NAMES, ["native_tools", "streaming", "reasoning_replay", "cut_off_retry", "context_management", "loop_detection", "progress_detection", "execution_budgets", "completion_verification", "checkpoints", "cancellation", "adaptive_retry", "skills_support"])
         for name in features.NAMES:
             self.assertRegex(source, rf"\n  {re.escape(name)}:")
 
