@@ -74,10 +74,12 @@ function run(replies: Reply[], features: Features, native = true) {
 }
 
 describe("parseFeatures", () => {
-  test("turns everything on when nothing is set", () => {
+  test("applies defaults when nothing is set", () => {
     assert.deepEqual(parseFeatures(), ALL);
     assert.deepEqual(parseFeatures(""), ALL);
-    assert.ok(Object.values(ALL).every(Boolean));
+    // skills_support is off by default; all other features are on
+    assert.equal(ALL.skills_support, false);
+    assert.ok(Object.entries(ALL).every(([k, v]) => k === "skills_support" || v));
   });
 
   test("switches single features off and on", () => {
@@ -93,7 +95,10 @@ describe("parseFeatures", () => {
     const none = parseFeatures("none");
     assert.ok(Object.values(none).every((on) => !on));
     assert.deepEqual(parseFeatures("none,+native_tools"), { ...none, native_tools: true });
-    assert.deepEqual(parseFeatures("none all"), ALL);
+    // "all" means every feature on (including skills_support); different from the empty-spec default
+    const allOn = parseFeatures("none all");
+    assert.equal(allOn.skills_support, true);
+    assert.ok(Object.values(allOn).every(Boolean));
   });
 
   test("rejects a feature it doesn't know and lists the ones it does", () => {
@@ -104,11 +109,12 @@ describe("parseFeatures", () => {
   });
 
   test("describes what is off", () => {
-    assert.equal(describeFeatures(ALL), "features: all on");
+    assert.equal(describeFeatures(ALL), "features: all on except skills_support");
     assert.equal(
       describeFeatures(without("streaming", "cut_off_retry")),
-      "features: all on except streaming, cut_off_retry",
+      "features: all on except streaming, cut_off_retry, skills_support",
     );
+    assert.equal(describeFeatures(parseFeatures("all")), "features: all on");
   });
 
   test("every feature has a description", () => {

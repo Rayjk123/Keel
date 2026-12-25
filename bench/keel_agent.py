@@ -2,8 +2,9 @@ import json
 import os
 import shlex
 from pathlib import Path
-from typing import override
+from typing import ClassVar, override
 
+from harbor.agents.capabilities import AgentCapabilities
 from harbor.agents.installed.base import BaseInstalledAgent, with_prompt_template
 from harbor.agents.installed.node_install import nvm_node_install_snippet
 from harbor.environments.base import BaseEnvironment
@@ -20,7 +21,27 @@ LOAD_NVM = '. "$HOME/.nvm/nvm.sh"'
 USAGE_FILE = "usage.json"
 
 
+def _skills_enabled() -> bool:
+    """Return True when KEEL_FEATURES contains +skills_support or the all token."""
+    import re
+    tokens = {t for t in re.split(r"[\s,]+", os.environ.get("KEEL_FEATURES", "")) if t}
+    return "+skills_support" in tokens or "all" in tokens
+
+
 class KeelAgent(BaseInstalledAgent):
+    # Default capabilities: skills off so Harbor marks skill-requiring tasks as unsupported.
+    # When KEEL_FEATURES=+skills_support is set, the instance overrides this to skills=True.
+    capabilities: ClassVar[AgentCapabilities] = AgentCapabilities(base_url=True)
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        super().__init__(*args, **kwargs)
+        # Override per-instance so Harbor's self.agent.capabilities check is dynamic.
+        object.__setattr__(
+            self,
+            "capabilities",
+            AgentCapabilities(base_url=True, skills=_skills_enabled()),
+        )
+
     @staticmethod
     @override
     def name() -> str:
@@ -76,6 +97,8 @@ class KeelAgent(BaseInstalledAgent):
         }
         if os.environ.get("KEEL_API_KEY"):
             env["API_KEY"] = os.environ["KEEL_API_KEY"]
+        if self.skills_dir:
+            env["SKILLS_DIR"] = self.skills_dir
         await self.exec_as_agent(
             environment,
             command=(

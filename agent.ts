@@ -11,6 +11,7 @@ import { adapterFor, nativeLoop } from "./features/native-tools.ts";
 import { settle, type Adapter } from "./messages.ts";
 import { ContextOverflow, ModelError, newUsage } from "./model.ts";
 import { RejectedCall } from "./features/rejected-call.ts";
+import { loadSkillsFromDir } from "./features/skills.ts";
 
 export async function execute(
   adapter: Adapter,
@@ -44,9 +45,21 @@ export async function execute(
     };
   const usage = newUsage();
   const model = adapter.model ?? process.env.MODEL ?? "custom";
-  const run = new Session(usage, features, options, task, model);
 
-  const close = await begin(usage, task, model, features, maxSteps);
+  // Load skills before constructing the session so the trace task_id uses the full prompt.
+  let effectiveTask = task;
+  if (features.skills_support) {
+    const skillsDir = process.env.SKILLS_DIR;
+    if (skillsDir) {
+      const skillsText = await loadSkillsFromDir(skillsDir);
+      if (skillsText) effectiveTask = task + skillsText;
+    } else {
+      process.stderr.write("skills: skills_support is enabled but SKILLS_DIR is not set\n");
+    }
+  }
+
+  const run = new Session(usage, features, options, effectiveTask, model);
+  const close = await begin(usage, effectiveTask, model, features, maxSteps);
   let output = "";
   try {
     run.lifecycle.emit("start", "agent", "session");
@@ -54,7 +67,7 @@ export async function execute(
       throw new Halt("checkpoint_error", "maxSteps below saved step");
     if (run.coding.enabled) await run.coding.start();
     output = await withFileState(
-      () => adapter.loop(adapter, task, maxSteps, usage, features),
+      () => adapter.loop(adapter, effectiveTask, maxSteps, usage, features),
       options.conversation?.files,
     );
     run.tape?.check();
