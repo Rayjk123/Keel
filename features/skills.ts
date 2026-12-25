@@ -1,4 +1,4 @@
-import { readdir, readFile, stat } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 const MAX_SKILL_BYTES = 128 * 1024; // 128 KB per skill file
@@ -36,12 +36,12 @@ export async function loadSkillsFromDir(skillsDir: string): Promise<string> {
   for (const subdir of subdirs) {
     const skillFile = join(skillsDir, subdir.name, SKILL_FILE);
     try {
-      const { size } = await stat(skillFile);
-      if (size > MAX_SKILL_BYTES) {
-        process.stderr.write(`skills: skipping ${skillFile}: ${size} bytes exceeds ${MAX_SKILL_BYTES} byte limit\n`);
+      const buf = await readFile(skillFile);
+      if (buf.byteLength > MAX_SKILL_BYTES) {
+        process.stderr.write(`skills: skipping ${skillFile}: ${buf.byteLength} bytes exceeds ${MAX_SKILL_BYTES} byte limit\n`);
         continue;
       }
-      const content = await readFile(skillFile, "utf-8");
+      const content = buf.toString("utf-8");
       skills.push({ name: subdir.name, content: content.trim() });
     } catch (err) {
       process.stderr.write(`skills: cannot read ${skillFile}: ${err}\n`);

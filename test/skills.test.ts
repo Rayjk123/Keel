@@ -78,6 +78,19 @@ describe("loadSkillsFromDir", () => {
     });
   });
 
+  test("skips SKILL.md files over 128 KB", async () => {
+    await withTmpDir(async (dir) => {
+      await mkdir(join(dir, "big-skill"));
+      await writeFile(join(dir, "big-skill", SKILL_FILE), Buffer.alloc(128 * 1024 + 1, "x"));
+      await mkdir(join(dir, "small-skill"));
+      await writeFile(join(dir, "small-skill", SKILL_FILE), "Small skill content.");
+
+      const result = await loadSkillsFromDir(dir);
+      assert.ok(!result.includes("big-skill"), "should skip oversized SKILL.md");
+      assert.ok(result.includes("## small-skill"), "should include small skill");
+    });
+  });
+
   test("result starts with two newlines for clean appending to task", async () => {
     await withTmpDir(async (dir) => {
       await mkdir(join(dir, "my-skill"));

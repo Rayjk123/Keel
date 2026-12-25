@@ -53,6 +53,8 @@ export async function execute(
     if (skillsDir) {
       const skillsText = await loadSkillsFromDir(skillsDir);
       if (skillsText) effectiveTask = task + skillsText;
+    } else {
+      process.stderr.write("skills: skills_support is enabled but SKILLS_DIR is not set\n");
     }
   }
 

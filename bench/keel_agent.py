@@ -22,9 +22,10 @@ USAGE_FILE = "usage.json"
 
 
 def _skills_enabled() -> bool:
-    """Return True only when KEEL_FEATURES contains the +skills_support token."""
-    tokens = {t.strip() for t in os.environ.get("KEEL_FEATURES", "").split(",")}
-    return "+skills_support" in tokens
+    """Return True when KEEL_FEATURES contains +skills_support or the all token."""
+    import re
+    tokens = {t for t in re.split(r"[\s,]+", os.environ.get("KEEL_FEATURES", "")) if t}
+    return "+skills_support" in tokens or "all" in tokens
 
 
 class KeelAgent(BaseInstalledAgent):
