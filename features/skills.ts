@@ -39,7 +39,9 @@ export async function loadSkillsFromDir(skillsDir: string): Promise<string> {
     try {
       const buf = await readFile(skillFile);
       if (buf.byteLength > MAX_SKILL_BYTES) {
-        process.stderr.write(`skills: skipping ${skillFile}: ${buf.byteLength} bytes exceeds ${MAX_SKILL_BYTES} byte limit\n`);
+        process.stderr.write(
+          `skills: skipping ${skillFile}: ${buf.byteLength} bytes exceeds ${MAX_SKILL_BYTES} byte limit\n`,
+        );
         continue;
       }
       const content = buf.toString("utf-8");
@@ -54,7 +56,9 @@ export async function loadSkillsFromDir(skillsDir: string): Promise<string> {
     return "";
   }
 
-  process.stderr.write(`skills: loaded ${skills.map((s) => s.name).join(", ")} from ${skillsDir}\n`);
+  process.stderr.write(
+    `skills: loaded ${skills.map((s) => s.name).join(", ")} from ${skillsDir}\n`,
+  );
   const sections = skills.map(({ name, content }) => `## ${name}\n\n${content}`);
   return `\n\n# Available skills\n\n${sections.join("\n\n")}`;
 }
