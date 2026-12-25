@@ -52,30 +52,35 @@ export KEEL_FEATURES
 # -- Real spend from the OpenRouter key-info endpoint --
 # Returns "USD_USED" or "error" so the caller can decide.
 real_spend_usd() {
-  local result
-  result=$(curl -s --max-time 10 \
-    -H "Authorization: Bearer $OPENROUTER_API_KEY" \
-    "https://openrouter.ai/api/v1/auth/key" 2>/dev/null) || { echo "error"; return; }
-  python3 -c "
-import json, sys
+  local attempt result val
+  for attempt in 1 2 3; do
+    result=$(curl -s --max-time 10 \
+      -H "Authorization: Bearer $OPENROUTER_API_KEY" \
+      "https://openrouter.ai/api/v1/auth/key" 2>/dev/null) || { sleep 2; continue; }
+    val=$(python3 -c "
+import json
 try:
     d = json.loads('''$result''')
     data = d.get('data', d)
-    # 'usage' is in USD already spent
     used = data.get('usage')
-    if used is not None:
-        print(f'{float(used):.6f}')
-    else:
-        print('error')
+    print(f'{float(used):.6f}' if used is not None else 'error')
 except Exception:
     print('error')
-" 2>/dev/null || echo "error"
+" 2>/dev/null) || val="error"
+    if [[ "$val" != "error" ]]; then echo "$val"; return; fi
+    sleep 2
+  done
+  echo "error"
 }
 
-# Check a spend figure against the limit (returns non-zero if over limit)
+# Check a spend figure against the limit (returns non-zero if over limit).
+# Fails CLOSED: on error after retries, stops the run and marks remaining tasks not_run.
 check_limit() {
   local spend="$1"
-  [[ "$spend" == "error" ]] && { echo "WARNING: could not read spend from key-info; treating as $0.00" >&2; return 0; }
+  if [[ "$spend" == "error" ]]; then
+    echo "ERROR: key-info endpoint unreachable after 3 retries; stopping to avoid runaway spend" >&2
+    return 1
+  fi
   python3 -c "exit(0 if float('$spend') < float('$COST_LIMIT_USD') else 1)" 2>/dev/null
 }
 
@@ -102,10 +107,20 @@ if "$DRY_RUN"; then
   echo ""
   echo "1. Budget stop test (fake spend = \$0.99, limit = \$0.50):"
   export OPENROUTER_API_KEY="sk-or-dryrun-fake-key-for-testing-only"
+  ORIG_LIMIT="$COST_LIMIT_USD"; COST_LIMIT_USD="0.50"
   if check_limit "0.99" 2>/dev/null; then
     echo "  FAIL: should have stopped at \$0.99 >= \$0.50"
   else
     echo "  PASS: correctly stopped at \$0.99 >= limit \$0.50"
+  fi
+  COST_LIMIT_USD="$ORIG_LIMIT"
+
+  echo ""
+  echo "1b. Fail-closed test (endpoint error after retries):"
+  if check_limit "error" 2>/tmp/check_limit_err.txt; then
+    echo "  FAIL: should have stopped on endpoint error"
+  else
+    echo "  PASS: stopped on error ($(cat /tmp/check_limit_err.txt | head -1))"
   fi
 
   echo ""
