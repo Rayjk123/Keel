@@ -13,7 +13,7 @@
 # Options:
 #   --dry-run  Exercises the budget-stop and key-scan paths with fake data, no Harbor.
 #   COST_LIMIT_USD  Default 1.00. Stop before any task that would take spend over this.
-#   OPENROUTER_KEY_FILE  Default ~/.openrouter-2.env.
+#   OPENROUTER_KEY_FILE  Default ~/.openrouter-1.env.
 #   TASK_ORDER_SEED  Default 42. Controls arm-order rotation per task.
 
 set -euo pipefail
@@ -26,8 +26,8 @@ for arg in "$@"; do
   [[ "$arg" == "--dry-run" ]] && DRY_RUN=true
 done
 
-COST_LIMIT_USD="${COST_LIMIT_USD:-1.00}"
-KEY_FILE="${OPENROUTER_KEY_FILE:-$HOME/.openrouter-2.env}"
+COST_LIMIT_USD="${COST_LIMIT_USD:-5.00}"
+KEY_FILE="${OPENROUTER_KEY_FILE:-$HOME/.openrouter-1.env}"
 TASK_ORDER_SEED="${TASK_ORDER_SEED:-42}"
 BENCH_PYTHON="${BENCH_PYTHON:-}"
 if [ -z "$BENCH_PYTHON" ]; then
@@ -158,7 +158,7 @@ WORKERS=1  # serial: OpenRouter has rate limits and tasks run sequentially anywa
 
 echo "DeepSeek calibration: model=$MODEL harness=$HARNESS trial=$TRIAL"
 echo "Output: $OUT"
-echo "Cost limit: \$$COST_LIMIT_USD (key 2, file: $KEY_FILE)"
+echo "Cost limit: \$$COST_LIMIT_USD (key 1, file: $KEY_FILE)"
 echo "Task arm-order seed: $TASK_ORDER_SEED"
 echo ""
 
