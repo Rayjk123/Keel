@@ -11,6 +11,7 @@ export type WireReply = {
   choices?: { message: object; finish_reason?: string }[];
   usage?: WireUsage | null;
   error?: WireError;
+  provider?: string;
 };
 type Delta = {
   content?: string | null;
@@ -27,6 +28,7 @@ type Chunk = {
   choices?: { delta?: Delta; finish_reason?: string | null }[];
   usage?: WireUsage | null;
   error?: WireError;
+  provider?: string;
 };
 
 const JOINED = ["text", "summary", "signature", "data"];

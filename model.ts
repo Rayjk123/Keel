@@ -325,6 +325,7 @@ export async function chat(
           cache_read_tokens: reply.usage?.prompt_tokens_details?.cached_tokens,
           cache_write_tokens: reply.usage?.prompt_tokens_details?.cache_write_tokens,
           calls: calls.length,
+          serving_provider: reply.provider,
           ...(rec.full ? { response: redact(textOf(message.parts)) } : {}),
         });
         if (message.finish === "length")
