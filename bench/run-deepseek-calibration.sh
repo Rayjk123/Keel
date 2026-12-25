@@ -57,10 +57,10 @@ real_spend_usd() {
     result=$(curl -s --max-time 10 \
       -H "Authorization: Bearer $OPENROUTER_API_KEY" \
       "https://openrouter.ai/api/v1/auth/key" 2>/dev/null) || { sleep 2; continue; }
-    val=$(python3 -c "
-import json
+    val=$(echo "$result" | python3 -c "
+import json, sys
 try:
-    d = json.loads('''$result''')
+    d = json.load(sys.stdin)
     data = d.get('data', d)
     used = data.get('usage')
     print(f'{float(used):.6f}' if used is not None else 'error')
@@ -196,7 +196,13 @@ for i in "${!TASKS[@]}"; do
   TASK_ARMS=$(arm_order_for_task "$i")
   echo "  Arm order: $TASK_ARMS"
 
+  BUDGET_EXCEEDED=false
   for ARM in $TASK_ARMS; do
+    # Check limit before each arm (not just before each task)
+    if ! check_limit "$SPEND_NOW"; then
+      echo "COST LIMIT REACHED mid-task (\$$SPEND_NOW >= \$$COST_LIMIT_USD), stopping remaining arms." >&2
+      BUDGET_EXCEEDED=true; break
+    fi
     case "$ARM" in
       B) ARM_FEATURES="${KEEL_FEATURES}" ;;
       C) ARM_FEATURES="${KEEL_FEATURES:+$KEEL_FEATURES }-completion_verification" ;;
@@ -235,12 +241,14 @@ except Exception:
     # Key scan — hard stop if key found in output
     matched=$(grep -rl "$OPENROUTER_API_KEY" "$ARM_OUT" 2>/dev/null || true)
     if [ -n "$matched" ]; then
-      echo "SECURITY: API key found in output file(s): $matched" >&2
-      echo "Redacting and stopping run." >&2
-      for f in $matched; do
+      echo "SECURITY: API key found in output file(s):" >&2
+      KEY_ESC=$(printf '%s\n' "$OPENROUTER_API_KEY" | sed 's/[&/\\]/\\&/g')
+      while IFS= read -r f; do
+        echo "  $f" >&2
         tmpf="$f.redact"
-        sed "s/$OPENROUTER_API_KEY/[REDACTED]/g" "$f" > "$tmpf" && mv "$tmpf" "$f"
-      done
+        sed "s/$KEY_ESC/[REDACTED]/g" "$f" > "$tmpf" && mv "$tmpf" "$f"
+      done <<< "$matched"
+      echo "Redacted and stopping run." >&2
       echo "KEY_FOUND_IN: $matched" >> "$NOT_RUN_LOG"
       exit 3
     fi
@@ -264,6 +272,12 @@ print(f'{task_input} {task_output}')
     TOTAL_OUTPUT_TOKENS=$((TOTAL_OUTPUT_TOKENS + task_output))
     echo "  tokens: in=$task_input out=$task_output (total: in=$TOTAL_INPUT_TOKENS out=$TOTAL_OUTPUT_TOKENS)"
   done
+  if "$BUDGET_EXCEEDED"; then
+    for j in "${!TASKS[@]}"; do
+      [[ $j -gt $i ]] && { NOT_RUN+=("${TASKS[$j]}"); echo "${TASKS[$j]}" >> "$NOT_RUN_LOG"; }
+    done
+    break
+  fi
 done
 
 # Final spend check
@@ -282,10 +296,11 @@ echo "Final key scan of $OUT..."
 all_matched=$(grep -rl "$OPENROUTER_API_KEY" "$OUT" 2>/dev/null || true)
 if [ -n "$all_matched" ]; then
   echo "SECURITY WARNING: API key still in output — redacting:" >&2
-  for f in $all_matched; do
-    sed -i '' "s/$OPENROUTER_API_KEY/[REDACTED]/g" "$f"
+  KEY_ESC=$(printf '%s\n' "$OPENROUTER_API_KEY" | sed 's/[&/\\]/\\&/g')
+  while IFS= read -r f; do
+    sed -i '' "s/$KEY_ESC/[REDACTED]/g" "$f"
     echo "  redacted: $f" >&2
-  done
+  done <<< "$all_matched"
 else
   echo "OK: API key not found in output."
 fi
