@@ -17,7 +17,7 @@ import { configure, profile, type Options } from "../config.ts";
 import { execute, parseArgs } from "../agent.ts";
 import { nativeAdapter } from "../features/native-tools.ts";
 import { textAdapter } from "../text-mode.ts";
-import { parseFeatures } from "../features/index.ts";
+import { ALL, parseFeatures } from "../features/index.ts";
 import { codingNames, type CodingName } from "../features/policies.ts";
 import { GitTools, workspace } from "../features/workspace.ts";
 import { Session } from "../reliability.ts";
@@ -97,6 +97,11 @@ test("sparse coding flags preserve defaults and ordered overrides", () => {
   assert.equal(flags.planning, true);
   assert.equal(c.options.coding?.planning?.control, "harness");
   assert.deepEqual(parseFeatures("+git,none,all"), parseFeatures("all")); // "all" enables every feature
+  // skills_support is off by default so baselines stay comparable; explicit "all" or "+skills_support" enables it
+  assert.equal(parseFeatures("").skills_support, false);
+  assert.equal(ALL.skills_support, false);
+  assert.equal(parseFeatures("all").skills_support, true);
+  assert.equal(parseFeatures("+skills_support").skills_support, true);
   for (const bad of [
     { planning: { control: "oops" } },
     { git: { control: "model", allowUndo: 1 } },
