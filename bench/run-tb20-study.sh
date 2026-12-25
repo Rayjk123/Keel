@@ -310,6 +310,11 @@ for i in "${!TASKS[@]}"; do
         fi
         echo "$TASK/$ARM" >> "$NOT_RUN_LOG"
       }
+      # Key scan: check harbor tee output before discarding it
+      if grep -q "$OPENROUTER_API_KEY" "$HARBOR_OUT_TMP" 2>/dev/null; then
+        echo "SECURITY: API key found in harbor output — stopping" >&2
+        rm -f "$HARBOR_OUT_TMP"; exit 3
+      fi
       rm -f "$HARBOR_OUT_TMP"
     fi
 
