@@ -21,11 +21,25 @@ LOAD_NVM = '. "$HOME/.nvm/nvm.sh"'
 USAGE_FILE = "usage.json"
 
 
+def _skills_enabled() -> bool:
+    """Return True only when KEEL_FEATURES contains the +skills_support token."""
+    tokens = {t.strip() for t in os.environ.get("KEEL_FEATURES", "").split(",")}
+    return "+skills_support" in tokens
+
+
 class KeelAgent(BaseInstalledAgent):
-    capabilities: ClassVar[AgentCapabilities] = AgentCapabilities(
-        base_url=True,
-        skills=True,
-    )
+    # Default capabilities: skills off so Harbor marks skill-requiring tasks as unsupported.
+    # When KEEL_FEATURES=+skills_support is set, the instance overrides this to skills=True.
+    capabilities: ClassVar[AgentCapabilities] = AgentCapabilities(base_url=True)
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        super().__init__(*args, **kwargs)
+        # Override per-instance so Harbor's self.agent.capabilities check is dynamic.
+        object.__setattr__(
+            self,
+            "capabilities",
+            AgentCapabilities(base_url=True, skills=_skills_enabled()),
+        )
 
     @staticmethod
     @override

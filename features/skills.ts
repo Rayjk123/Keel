@@ -1,5 +1,7 @@
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
+
+const MAX_SKILL_BYTES = 128 * 1024; // 128 KB per skill file
 
 /** Harbor places skill definitions as SKILL.md files inside each named skill subdirectory. */
 export const SKILL_FILE = "SKILL.md";
@@ -9,13 +11,20 @@ export const SKILL_FILE = "SKILL.md";
  *
  * Follows Harbor's convention: each skill is a subdirectory containing a SKILL.md file.
  * Subdirectories are sorted alphabetically. Subdirectories without a SKILL.md are skipped.
- * Returns an empty string when the directory is missing, empty, or no skills can be read.
+ *
+ * SKILLS_DIR is a container-absolute path that the agent process can read directly — it is
+ * the same container where the task runs. Other files a skill ships alongside its SKILL.md
+ * (scripts, reference data) are also accessible via the agent's bash/read tools at that path.
+ *
+ * Errors are logged to stderr so that a broken skills directory is visible in the trace and
+ * does not look identical to a task that provides no skills.
  */
 export async function loadSkillsFromDir(skillsDir: string): Promise<string> {
   let entries: Awaited<ReturnType<typeof readdir>>;
   try {
     entries = await readdir(skillsDir, { withFileTypes: true });
-  } catch {
+  } catch (err) {
+    process.stderr.write(`skills: cannot read skills directory ${skillsDir}: ${err}\n`);
     return "";
   }
 
@@ -27,15 +36,24 @@ export async function loadSkillsFromDir(skillsDir: string): Promise<string> {
   for (const subdir of subdirs) {
     const skillFile = join(skillsDir, subdir.name, SKILL_FILE);
     try {
+      const { size } = await stat(skillFile);
+      if (size > MAX_SKILL_BYTES) {
+        process.stderr.write(`skills: skipping ${skillFile}: ${size} bytes exceeds ${MAX_SKILL_BYTES} byte limit\n`);
+        continue;
+      }
       const content = await readFile(skillFile, "utf-8");
       skills.push({ name: subdir.name, content: content.trim() });
-    } catch {
-      // Skip skills whose SKILL.md cannot be read
+    } catch (err) {
+      process.stderr.write(`skills: cannot read ${skillFile}: ${err}\n`);
     }
   }
 
-  if (skills.length === 0) return "";
+  if (skills.length === 0) {
+    process.stderr.write(`skills: no skills loaded from ${skillsDir}\n`);
+    return "";
+  }
 
+  process.stderr.write(`skills: loaded ${skills.map((s) => s.name).join(", ")} from ${skillsDir}\n`);
   const sections = skills.map(({ name, content }) => `## ${name}\n\n${content}`);
   return `\n\n# Available skills\n\n${sections.join("\n\n")}`;
 }

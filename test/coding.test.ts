@@ -96,7 +96,7 @@ test("sparse coding flags preserve defaults and ordered overrides", () => {
   assert.equal(flags.working_memory, false);
   assert.equal(flags.planning, true);
   assert.equal(c.options.coding?.planning?.control, "harness");
-  assert.deepEqual(parseFeatures("+git,none,all"), ALL);
+  assert.deepEqual(parseFeatures("+git,none,all"), parseFeatures("all")); // "all" enables every feature
   for (const bad of [
     { planning: { control: "oops" } },
     { git: { control: "model", allowUndo: 1 } },

@@ -89,21 +89,21 @@ describe("loadSkillsFromDir", () => {
 });
 
 describe("parseFeatures with skills_support", () => {
-  test("skills_support is on by default (follows the all-on convention)", async () => {
+  test("skills_support is off by default", async () => {
     const { parseFeatures } = await import("../features/index.ts");
     const features = parseFeatures("");
-    assert.equal(features.skills_support, true);
-  });
-
-  test("skills_support can be disabled with -skills_support", async () => {
-    const { parseFeatures } = await import("../features/index.ts");
-    const features = parseFeatures("-skills_support");
     assert.equal(features.skills_support, false);
   });
 
-  test("skills_support stays on when other features are toggled", async () => {
+  test("skills_support can be enabled with +skills_support", async () => {
+    const { parseFeatures } = await import("../features/index.ts");
+    const features = parseFeatures("+skills_support");
+    assert.equal(features.skills_support, true);
+  });
+
+  test("skills_support stays off when other features are toggled", async () => {
     const { parseFeatures } = await import("../features/index.ts");
     const features = parseFeatures("+native_tools,-streaming");
-    assert.equal(features.skills_support, true);
+    assert.equal(features.skills_support, false);
   });
 });

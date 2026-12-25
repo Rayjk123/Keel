@@ -45,23 +45,25 @@ export async function execute(
     };
   const usage = newUsage();
   const model = adapter.model ?? process.env.MODEL ?? "custom";
-  const run = new Session(usage, features, options, task, model);
 
-  const close = await begin(usage, task, model, features, maxSteps);
+  // Load skills before constructing the session so the trace task_id uses the full prompt.
+  let effectiveTask = task;
+  if (features.skills_support) {
+    const skillsDir = process.env.SKILLS_DIR;
+    if (skillsDir) {
+      const skillsText = await loadSkillsFromDir(skillsDir);
+      if (skillsText) effectiveTask = task + skillsText;
+    }
+  }
+
+  const run = new Session(usage, features, options, effectiveTask, model);
+  const close = await begin(usage, effectiveTask, model, features, maxSteps);
   let output = "";
   try {
     run.lifecycle.emit("start", "agent", "session");
     if (run.restored && maxSteps < run.restored.step)
       throw new Halt("checkpoint_error", "maxSteps below saved step");
     if (run.coding.enabled) await run.coding.start();
-    let effectiveTask = task;
-    if (features.skills_support) {
-      const skillsDir = process.env.SKILLS_DIR;
-      if (skillsDir) {
-        const skillsText = await loadSkillsFromDir(skillsDir);
-        if (skillsText) effectiveTask = task + skillsText;
-      }
-    }
     output = await withFileState(
       () => adapter.loop(adapter, effectiveTask, maxSteps, usage, features),
       options.conversation?.files,

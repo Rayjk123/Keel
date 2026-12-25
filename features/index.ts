@@ -25,10 +25,13 @@ export type Features = Record<Feature, boolean> & Partial<Record<CodingName, boo
 const NAMES = Object.keys(FEATURES) as Feature[];
 const every = (on: boolean) => Object.fromEntries(NAMES.map((n) => [n, on])) as Features;
 
-export const ALL: Features = every(true);
+// skills_support is off by default: existing baselines were run without it and new runs
+// must stay comparable. Enable explicitly with KEEL_FEATURES=+skills_support.
+const DEFAULTS: Features = { ...every(true), skills_support: false };
+export const ALL: Features = DEFAULTS;
 
 export function parseFeatures(spec = ""): Features {
-  const features = every(true);
+  const features = { ...DEFAULTS };
   for (const token of spec.split(/[\s,]+/).filter(Boolean)) {
     if (token === "all" || token === "none") {
       for (const k of codingNames) delete features[k];
