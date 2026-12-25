@@ -25,7 +25,7 @@ def _skills_enabled() -> bool:
     """Return True when KEEL_FEATURES contains +skills_support or the all token."""
     import re
     tokens = {t for t in re.split(r"[\s,]+", os.environ.get("KEEL_FEATURES", "")) if t}
-    return "+skills_support" in tokens or "all" in tokens
+    return "+skills_support" in tokens or "skills_support" in tokens or "all" in tokens
 
 
 class KeelAgent(BaseInstalledAgent):
