@@ -51,6 +51,19 @@ echo ""
 
 free_gib() { df -g /System/Volumes/Data | awk 'NR==2{print $4}'; }
 
+# docker-credential-desktop can hang waiting for the macOS keychain.
+# Use an empty temporary DOCKER_CONFIG to bypass the credential helper
+# (all these images are public — no authentication needed).
+ANON_DOCKER_CONFIG="$(mktemp -d)"
+echo '{}' > "$ANON_DOCKER_CONFIG/config.json"
+DOCKER_SOCKET="unix:///Users/panda/.docker/run/docker.sock"
+trap "rm -rf '$ANON_DOCKER_CONFIG'" EXIT
+
+anon_pull() {
+  DOCKER_CONFIG="$ANON_DOCKER_CONFIG" DOCKER_HOST="$DOCKER_SOCKET" \
+    docker pull --platform linux/amd64 "$1" 2>&1
+}
+
 n=0
 skipped=0
 pulled=0
@@ -76,7 +89,7 @@ while IFS=$'\t' read -r task img; do
   fi
   echo "  macOS free: ${free} GiB — pulling..."
 
-  if docker pull --platform linux/amd64 "$img" 2>&1 | tail -3; then
+  if anon_pull "$img" | tail -3; then
     pulled=$((pulled + 1))
     echo "  Pulled OK"
   else
