@@ -1,4 +1,4 @@
-# TB 4.1 Study — Arm Comparison
+# TB 2.0 Study — Arm Comparison
 
 Three arms, same model (DeepSeek V4.1 Flash via OpenRouter), same task.
 Differences verified by tracing the Keel code paths for each profile.
@@ -92,9 +92,26 @@ The model retries.
 
 ## What bare vs default can show
 
-Bare removes reasoning replay, cut_off_retry, context_management, adaptive_retry, loop_detection, progress_detection, and completion_verification. These features were chosen as "switchable" because they do not change the task description or core tools. If default scores higher than bare, the difference is the combined value of all those features. If they score the same, those features add nothing on TB 4.1.
+Bare removes reasoning replay, cut_off_retry, context_management, adaptive_retry, loop_detection, progress_detection, and completion_verification. These features were chosen as "switchable" because they do not change the task description or core tools. If default scores higher than bare, the difference is the combined value of all those features. If they score the same, those features add nothing on TB 2.0.
 
 The no-context-management arm isolates one feature with known mechanical impact (confirmed from calibration: 3 compaction runs, 9 trim runs in 30 calibration tasks).
+
+## Task timeouts
+
+Timeouts come from task.toml `agent.timeout_sec`; this script passes no timeout override to `harbor run`.
+
+| Timeout | h | Tasks (count) |
+| ------- | -- | ------------- |
+| 600 s | 0.17 h | modernize-scientific-stack (1) |
+| 750 s | 0.21 h | overfull-hbox (1) |
+| 900 s | 0.25 h | 34 tasks (majority) |
+| 1200 s | 0.33 h | break-filter-js-from-html, code-from-image, large-scale-text-editing (3) |
+| 1800 s | 0.50 h | 13 tasks |
+| 2400 s | 0.67 h | compile-compcert (1) |
+| 3600 s | 1.00 h | fix-ocaml-gc, install-windows-3.11, mteb-leaderboard, regex-chess, reshard-c4-data, train-fasttext (6) |
+| 12000 s | 3.33 h | build-pov-ray (1) |
+
+Sum = 94950 s = 26.4 h per arm. 3-arm worst case = 284850 s ≈ 79 h serial.
 
 ## Power analysis
 
@@ -104,16 +121,16 @@ From calibration (10 tasks × 3 runs, all arms equivalent):
 - 4/10 tasks had mixed results (1 or 2 passes out of 3 independent runs)
 - 6/10 tasks passed all 3 runs; 0/10 failed all 3 runs
 
-This was on 10 easy calibration tasks. TB 4.1 (66 tasks) includes harder tasks.
-Assuming p̄ ≈ 0.70 for TB 4.1 and independence between arms:
+This was on 10 easy calibration tasks. TB 2.0 tuning set (60 tasks) includes harder tasks.
+Assuming p̄ ≈ 0.70 for TB 2.0 and independence between arms:
 
 **McNemar's paired test, α = 0.05 (two-sided), 20pp effect (feature arm at 50%):**
 
 | Repeats per arm | Tasks compared | Expected discordants | Power (20pp) | Power (10pp) |
 | --------------- | -------------- | -------------------- | ------------ | ------------ |
-| 1               | 66             | ~28                  | ~57%         | ~12%         |
-| 2               | 66             | ~56                  | ~80%         | ~25%         |
-| 3               | 66             | ~84                  | ~92%         | ~40%         |
+| 1               | 60             | ~25                  | ~57%         | ~12%         |
+| 2               | 60             | ~50                  | ~80%         | ~25%         |
+| 3               | 60             | ~75                  | ~92%         | ~40%         |
 
 **One round (1 repeat per arm) is a screen, not a finding:**
 

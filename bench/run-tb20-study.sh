@@ -6,8 +6,10 @@
 # bench/subsets/terminal-bench-2.0-held-out.txt (29 tasks) are reserved for a final test
 # and are REFUSED here unless --final-test is passed.
 #
-# Timing: each task timeout <= 1800s (30 min). Worst case 60×3×1800s = 90h serial.
-# Expected case at ~28% utilization (from calibration): ~25h.
+# Timing: timeouts vary 600–12000s across tasks (sum 94950s = 26.4h per arm).
+# Worst case 3 arms = 284850s ≈ 79h serial. Longest task: build-pov-ray 12000s (3.33h).
+# No timeout override in this script — harbor reads agent.timeout_sec from task.toml.
+# Expected case at ~28% utilisation (from calibration): ~22h.
 #
 # Budget stop: reads REAL spend from the OpenRouter key-info endpoint before each arm.
 # Stops with exit code 2 if total spend >= COST_LIMIT_USD. Records tasks that could not
