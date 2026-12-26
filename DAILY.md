@@ -110,4 +110,6 @@ echo "Always explain your reasoning before making a change." >> ~/.keel/AGENTS.m
 KEEL_HOME=/path/to/mykeel keel
 ```
 
-Benchmark and eval runs never load the personal file: they run in isolated environments without `~/.keel`, so measured results do not depend on your preferences.
+The `personal_instructions` switch is **off by default** in Keel's baselines. When you run `keel setup`, it turns the switch on in your project's `profile.json`. Benchmark and eval runs keep it off because they start from `DEFAULTS`, not from a saved profile.
+
+If you have an existing project that was set up before this feature was added, run `keel setup` again to add the switch to your `profile.json`. Projects set up for the first time now will have it on automatically.

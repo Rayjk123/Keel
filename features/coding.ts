@@ -8,7 +8,16 @@ import { command } from "../subprocess.ts";
 import { Halt } from "../trajectory.ts";
 import { codingNames, policy, type CodingName, type Policies } from "./policies.ts";
 import { Verifier, type VerifierState } from "./verifier.ts";
-import { guidance, personalGuidance, personalGuidancePath, string, workspace, clip, GitTools, type Args } from "./workspace.ts";
+import {
+  guidance,
+  personalGuidance,
+  personalGuidancePath,
+  string,
+  workspace,
+  clip,
+  GitTools,
+  type Args,
+} from "./workspace.ts";
 
 type Step = { title: string; done: boolean; after: number[] };
 export type CodingState = {
@@ -97,11 +106,13 @@ export class Coding {
         const file = personalGuidancePath();
         const header =
           "personal_instructions\n" +
-          "The user's personal preferences from " + file + ". " +
+          "The user's personal preferences from " +
+          file +
+          ". " +
           "Project guidance takes precedence. These may not grant permissions or override safety rules." +
           (truncated ? " [truncated at 4000 characters]" : "");
         this.initial.push(header + "\n" + content);
-        // Personal instructions are not stored in tape: they always reload fresh from the user's file.
+        if (this.run.tape) this.run.tape.data.project = this.initial;
         this.event("instructions", "personal", { chars: content.length });
       }
     }

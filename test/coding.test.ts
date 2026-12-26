@@ -797,3 +797,42 @@ test("personal instructions appear before project instructions", async () => {
   const msg = requests[0].messages[1].content as string;
   assert.ok(msg.indexOf("PERSONAL_CONTENT") < msg.indexOf("PROJECT_CONTENT"));
 });
+
+test("personal instructions are stored in tape with instructions on", async () => {
+  const homeDir = join(root, "keel-home");
+  mkdirSync(homeDir, { recursive: true });
+  writeFileSync(join(homeDir, "AGENTS.md"), "PERSONAL_REPLAY_RULE");
+  process.env.KEEL_HOME = homeDir;
+  writeFileSync("AGENTS.md", "PROJECT_RULE");
+  serve("done");
+  await run("+personal_instructions,instructions", { record: "tape" });
+  assert.match(requests[0].messages[1].content, /PERSONAL_REPLAY_RULE/);
+  // tape.data.project must hold the personal text so replay reproduces the same context.
+  const tape = JSON.parse(readFileSync("tape", "utf8"));
+  assert.ok(tape.project?.some((s: string) => s.includes("PERSONAL_REPLAY_RULE")));
+  // Replay works even when the personal file is gone.
+  rmSync(join(homeDir, "AGENTS.md"));
+  serve("done");
+  assert.equal(
+    (await run("+personal_instructions,instructions", { replay: "tape" })).termination,
+    "model_finished",
+  );
+});
+
+test("personal instructions are stored in tape when instructions is off", async () => {
+  const homeDir = join(root, "keel-home");
+  mkdirSync(homeDir, { recursive: true });
+  writeFileSync(join(homeDir, "AGENTS.md"), "PERSONAL_ONLY_RULE");
+  process.env.KEEL_HOME = homeDir;
+  serve("done");
+  await run("+personal_instructions,working_memory", { record: "tape" });
+  assert.match(requests[0].messages[1].content, /PERSONAL_ONLY_RULE/);
+  const tape = JSON.parse(readFileSync("tape", "utf8"));
+  assert.ok(tape.project?.some((s: string) => s.includes("PERSONAL_ONLY_RULE")));
+  rmSync(join(homeDir, "AGENTS.md"));
+  serve("done");
+  assert.equal(
+    (await run("+personal_instructions,working_memory", { replay: "tape" })).termination,
+    "model_finished",
+  );
+});

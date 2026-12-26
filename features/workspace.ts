@@ -368,10 +368,7 @@ export async function guidance(
 }
 // Personal preferences from ${KEEL_HOME:-~/.keel}/AGENTS.md. Missing file is not an error.
 export function personalGuidancePath(): string {
-  return path.join(
-    process.env.KEEL_HOME || path.join(os.homedir(), ".keel"),
-    "AGENTS.md",
-  );
+  return path.join(process.env.KEEL_HOME || path.join(os.homedir(), ".keel"), "AGENTS.md");
 }
 // Returns the file content (possibly truncated), or undefined when absent or unreadable.
 // Follows symlinks; never returns binary or oversized content.

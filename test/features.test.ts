@@ -80,7 +80,11 @@ describe("parseFeatures", () => {
     // skills_support and personal_instructions are off by default; all other features are on
     assert.equal(ALL.skills_support, false);
     assert.equal(ALL.personal_instructions, false);
-    assert.ok(Object.entries(ALL).every(([k, v]) => k === "skills_support" || k === "personal_instructions" || v));
+    assert.ok(
+      Object.entries(ALL).every(
+        ([k, v]) => k === "skills_support" || k === "personal_instructions" || v,
+      ),
+    );
   });
 
   test("switches single features off and on", () => {
@@ -110,7 +114,10 @@ describe("parseFeatures", () => {
   });
 
   test("describes what is off", () => {
-    assert.equal(describeFeatures(ALL), "features: all on except skills_support, personal_instructions");
+    assert.equal(
+      describeFeatures(ALL),
+      "features: all on except skills_support, personal_instructions",
+    );
     assert.equal(
       describeFeatures(without("streaming", "cut_off_retry")),
       "features: all on except streaming, cut_off_retry, skills_support, personal_instructions",
