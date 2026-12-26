@@ -384,6 +384,7 @@ export async function personalGuidance(
     if (!st.isFile() || st.size > 256 * 1024) return undefined;
     const b = fs.readFileSync(file);
     const text = b.toString();
+    if (!text) return undefined;
     if (b.includes(0) || !Buffer.from(text).equals(b)) return undefined;
     const truncated = text.length > maxChars;
     return { content: text.slice(0, maxChars), truncated };

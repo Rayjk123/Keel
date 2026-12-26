@@ -766,6 +766,16 @@ test("personal instructions are injected when AGENTS.md exists in KEEL_HOME", as
   assert.match(requests[0].messages[1].content, /user's personal preferences/);
 });
 
+test("personal instructions are skipped when AGENTS.md is empty", async () => {
+  const homeDir = join(root, "keel-home");
+  mkdirSync(homeDir, { recursive: true });
+  writeFileSync(join(homeDir, "AGENTS.md"), "");
+  process.env.KEEL_HOME = homeDir;
+  serve("done");
+  await run("+personal_instructions,instructions");
+  assert.doesNotMatch(requests[0].messages[1].content, /personal_instructions/);
+});
+
 test("personal instructions are absent when KEEL_HOME has no AGENTS.md", async () => {
   const homeDir = join(root, "keel-home");
   mkdirSync(homeDir, { recursive: true });
