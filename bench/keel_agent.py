@@ -29,18 +29,14 @@ def _skills_enabled() -> bool:
 
 
 class KeelAgent(BaseInstalledAgent):
-    # Default capabilities: skills off so Harbor marks skill-requiring tasks as unsupported.
-    # When KEEL_FEATURES=+skills_support is set, the instance overrides this to skills=True.
-    capabilities: ClassVar[AgentCapabilities] = AgentCapabilities(base_url=True)
+    # Capabilities are read from KEEL_FEATURES at class-definition time so Harbor's
+    # pre-instantiation capability check sees the right value.
+    capabilities: ClassVar[AgentCapabilities] = AgentCapabilities(
+        base_url=True, skills=_skills_enabled()
+    )
 
     def __init__(self, *args: object, **kwargs: object) -> None:
         super().__init__(*args, **kwargs)
-        # Override per-instance so Harbor's self.agent.capabilities check is dynamic.
-        object.__setattr__(
-            self,
-            "capabilities",
-            AgentCapabilities(base_url=True, skills=_skills_enabled()),
-        )
 
     @staticmethod
     @override
