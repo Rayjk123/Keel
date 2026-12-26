@@ -244,8 +244,9 @@ echo "Keel commit: $GIT_COMMIT"
 echo "{\"keel_commit\":\"$GIT_COMMIT\",\"model\":\"$MODEL\",\"started_at\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}" \
   > "$OUT/run-metadata.json"
 
-# Read tuning task list (60 tasks)
-mapfile -t TASKS < "$TUNING_LIST"
+# Read tuning task list (60 tasks) — bash 3.2 compat (no mapfile)
+TASKS=()
+while IFS= read -r line; do TASKS+=("$line"); done < "$TUNING_LIST"
 echo "Tasks to run: ${#TASKS[@]}"
 
 SPEND_BEFORE_RUN=$(real_spend_usd)
