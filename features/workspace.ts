@@ -373,19 +373,23 @@ export function personalGuidancePath(): string {
     "AGENTS.md",
   );
 }
+// Returns the file content (possibly truncated), or undefined when absent or unreadable.
+// Follows symlinks; never returns binary or oversized content.
 export async function personalGuidance(
   signal?: AbortSignal,
   maxChars = 4000,
-): Promise<string | undefined> {
+): Promise<{ content: string; truncated: boolean } | undefined> {
   const file = personalGuidancePath();
   signal?.throwIfAborted();
   if (!fs.existsSync(file)) return undefined;
   try {
-    const st = fs.lstatSync(file);
+    const st = fs.statSync(file); // follows symlinks
     if (!st.isFile() || st.size > 256 * 1024) return undefined;
     const b = fs.readFileSync(file);
-    if (b.includes(0) || !Buffer.from(b.toString()).equals(b)) return undefined;
-    return clip(b.toString(), maxChars);
+    const text = b.toString();
+    if (b.includes(0) || !Buffer.from(text).equals(b)) return undefined;
+    const truncated = text.length > maxChars;
+    return { content: text.slice(0, maxChars), truncated };
   } catch {
     return undefined;
   }

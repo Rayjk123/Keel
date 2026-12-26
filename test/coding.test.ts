@@ -759,19 +759,30 @@ test("personal instructions are injected when AGENTS.md exists in KEEL_HOME", as
   writeFileSync(join(homeDir, "AGENTS.md"), "MY_PERSONAL_RULE");
   process.env.KEEL_HOME = homeDir;
   serve("done");
-  await run("instructions");
+  await run("+personal_instructions,instructions");
   assert.match(requests[0].messages[1].content, /MY_PERSONAL_RULE/);
   assert.match(requests[0].messages[1].content, /personal_instructions/);
   assert.match(requests[0].messages[1].content, /Project guidance takes precedence/);
+  assert.match(requests[0].messages[1].content, /user's personal preferences/);
 });
 
 test("personal instructions are absent when KEEL_HOME has no AGENTS.md", async () => {
   const homeDir = join(root, "keel-home");
   mkdirSync(homeDir, { recursive: true });
-  // No AGENTS.md written
   process.env.KEEL_HOME = homeDir;
   serve("done");
-  await run("instructions");
+  await run("+personal_instructions,instructions");
+  assert.doesNotMatch(requests[0].messages[1].content, /personal_instructions/);
+});
+
+test("personal instructions are skipped when feature flag is off", async () => {
+  const homeDir = join(root, "keel-home");
+  mkdirSync(homeDir, { recursive: true });
+  writeFileSync(join(homeDir, "AGENTS.md"), "SHOULD_NOT_APPEAR");
+  process.env.KEEL_HOME = homeDir;
+  serve("done");
+  await run("-personal_instructions,instructions"); // personal_instructions explicitly off
+  assert.doesNotMatch(requests[0].messages[1].content, /SHOULD_NOT_APPEAR/);
   assert.doesNotMatch(requests[0].messages[1].content, /personal_instructions/);
 });
 
@@ -782,7 +793,7 @@ test("personal instructions appear before project instructions", async () => {
   process.env.KEEL_HOME = homeDir;
   writeFileSync("AGENTS.md", "PROJECT_CONTENT");
   serve("done");
-  await run("instructions");
+  await run("+personal_instructions,instructions");
   const msg = requests[0].messages[1].content as string;
   assert.ok(msg.indexOf("PERSONAL_CONTENT") < msg.indexOf("PROJECT_CONTENT"));
 });

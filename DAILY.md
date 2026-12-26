@@ -94,3 +94,20 @@ Both files live in `~/.keel/projects/<name>-<id>/`, outside the project, so a cl
 - `trustTests` runs your test command without limits, for tests that need Docker or the network. The model can edit those tests.
 - `web` offers `web_fetch`, which asks before each new site and refuses private addresses, and `web_search`, which asks before each search, uses your Claude plan and needs the `claude-code` connection.
 - `mcpServers` starts servers over stdio. They run outside the sandbox. Keel asks before each tool unless `trust` is true.
+
+## Personal instructions
+
+Create `~/.keel/AGENTS.md` to give the model personal preferences that apply to every project. The file is loaded at the start of each session, before project instructions. Project instructions take precedence where the two differ. The personal file may not grant permissions or override safety rules.
+
+```sh
+mkdir -p ~/.keel
+echo "Always explain your reasoning before making a change." >> ~/.keel/AGENTS.md
+```
+
+`keel setup` shows whether the file was found. If it is not at `~/.keel/AGENTS.md`, set `KEEL_HOME` to point to a different folder:
+
+```sh
+KEEL_HOME=/path/to/mykeel keel
+```
+
+Benchmark and eval runs never load the personal file: they run in isolated environments without `~/.keel`, so measured results do not depend on your preferences.

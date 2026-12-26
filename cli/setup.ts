@@ -22,6 +22,7 @@ export const defaults = (): Profile => ({
     instructions: { control: "harness", files: ["AGENTS.md", "CLAUDE.md"], maxChars: 12_000 },
     code_search: true,
     git: true,
+    personal_instructions: true,
   },
   limits: { requests: 80, tools: 200 },
 });
