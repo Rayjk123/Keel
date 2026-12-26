@@ -319,11 +319,15 @@ for i in "${!TASKS[@]}"; do
 
     echo "  Running arm $ARM (profile: $ARM_PROFILE)"
     ARM_HAD_ENV_ERROR=false
+    # ARM_HAD_DOCKER_ERROR is a stricter flag: only set when Docker itself failed,
+    # not when an image was simply not cached. Used for consecutive-failure detection.
+    ARM_HAD_DOCKER_ERROR=false
 
     if ! "$IMAGE_READY"; then
       echo "  arm $ARM: image not cached — marking as image-not-cached (re-run after prefetch)" >&2
       echo "$TASK/$ARM" >> "$ENV_NOT_READY_LOG"
       ARM_HAD_ENV_ERROR=true
+      # Do NOT set ARM_HAD_DOCKER_ERROR — missing image is not a Docker failure
     else
       # Docker health check: stop the round if Docker is not responding
       if ! docker info >/dev/null 2>&1; then
@@ -362,6 +366,7 @@ for i in "${!TASKS[@]}"; do
           echo "  arm $ARM: environment failed to start — marking as env-start-failure (rerunnable)" >&2
           echo "$TASK/$ARM" >> "$ENV_NOT_READY_LOG"
           ARM_HAD_ENV_ERROR=true
+          ARM_HAD_DOCKER_ERROR=true
         else
           echo "  arm $ARM: harbor exited $HARBOR_EXIT — marking as not_run" >&2
           echo "$TASK/$ARM" >> "$NOT_RUN_LOG"
@@ -401,16 +406,18 @@ print('no')
       rm -f "$HARBOR_OUT_TMP"
     fi
 
-    if "$ARM_HAD_ENV_ERROR"; then
+    # Consecutive Docker error counter — only for real Docker/env failures, not missing images
+    if "$ARM_HAD_DOCKER_ERROR"; then
       ENV_ERRORS_CONSECUTIVE=$((ENV_ERRORS_CONSECUTIVE + 1))
       if [ "$ENV_ERRORS_CONSECUTIVE" -ge 2 ]; then
-        echo "ERROR: 2 consecutive environment start failures — Docker may be broken. Stopping." >&2
+        echo "ERROR: 2 consecutive Docker/env start failures — Docker may be broken. Stopping." >&2
         for j in "${!TASKS[@]}"; do
           [[ $j -ge $i ]] && { NOT_RUN+=("${TASKS[$j]}"); echo "${TASKS[$j]}" >> "$NOT_RUN_LOG"; }
         done
         break 2
       fi
-    else
+    elif ! "$ARM_HAD_ENV_ERROR"; then
+      # Only reset consecutive counter on a fully clean (non-error) arm
       ENV_ERRORS_CONSECUTIVE=0
     fi
 
