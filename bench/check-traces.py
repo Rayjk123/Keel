@@ -59,6 +59,21 @@ def check_trace(trace_path, arm):
         if arm in ("bare", "C") and cm:
             issues.append(f"FAIL: arm {arm} should have context_management=false")
 
+        # bare turns off extra features that C keeps on; check at least one
+        # (bare: only native_tools+streaming; C: all except context_management)
+        loop_det = features.get("loop_detection", False)
+        reasoning = features.get("reasoning_replay", False)
+        info["loop_detection"] = loop_det
+        info["reasoning_replay"] = reasoning
+        if arm == "bare" and loop_det:
+            issues.append(f"FAIL: arm bare should have loop_detection=false")
+        if arm == "bare" and reasoning:
+            issues.append(f"FAIL: arm bare should have reasoning_replay=false")
+        if arm == "C" and not loop_det:
+            issues.append(f"FAIL: arm C should have loop_detection=true")
+        if arm == "C" and not reasoning:
+            issues.append(f"FAIL: arm C should have reasoning_replay=true")
+
     # Check serving_provider in model.ended events
     providers = []
     for ev in events:
@@ -98,7 +113,9 @@ def main():
                 cm = info.get("context_management", "?")
                 sk = info.get("skills_ok", False)
                 pvs = info.get("serving_providers", [])
-                print(f"  [{status}] {task}/{arm}: cm={cm}, skills_off={sk}, providers={pvs}")
+                ld = info.get("loop_detection", "?")
+                rr = info.get("reasoning_replay", "?")
+                print(f"  [{status}] {task}/{arm}: cm={cm}, ld={ld}, rr={rr}, skills_off={sk}, providers={pvs}")
                 for issue in issues:
                     print(f"    {issue}")
                     all_ok = False

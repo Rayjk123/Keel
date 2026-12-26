@@ -61,6 +61,8 @@ MODEL="${MODELS:-openrouter/deepseek/deepseek-v4.1-flash-1214}"
 RUN="${RUN:-${MODEL//\//-}}"
 OUT="runs/tb20-study/$RUN/terminal-bench-2.0"
 NOT_RUN_LOG="runs/tb20-study/$RUN/terminal-bench-2.0-not-run.txt"
+# Image-not-cached tasks — separate from other failures, rerunnable after prefetch
+ENV_NOT_READY_LOG="runs/tb20-study/$RUN/terminal-bench-2.0-image-not-cached.txt"
 
 # -- Profiles per arm --
 PROFILE_B="profiles/deepseek-openrouter.json"
@@ -131,15 +133,13 @@ docker_image_for_task() {
 }
 
 ensure_image() {
+  # During the round, only check local cache — do NOT pull.
+  # Pre-fetch all images with bench/prefetch-images.sh before starting the round.
   local img="$1"
   if [ -z "$img" ]; then return 0; fi
   if docker image inspect "$img" >/dev/null 2>&1; then return 0; fi
-  echo "  image $img not in local cache — pulling..."
-  if docker pull --platform linux/amd64 "$img" >/dev/null 2>&1; then
-    echo "  image ready."; return 0
-  else
-    echo "  WARNING: could not pull $img" >&2; return 1
-  fi
+  echo "  image $img not in local cache — skipping (run prefetch-images.sh first)" >&2
+  return 1
 }
 
 # Arm order rotation with fixed seed
@@ -227,6 +227,7 @@ echo ""
 mkdir -p "$OUT"
 mkdir -p "$(dirname "$NOT_RUN_LOG")"
 : > "$NOT_RUN_LOG"
+: > "$ENV_NOT_READY_LOG"
 
 # Record commit so results are traceable to exact code
 GIT_COMMIT=$(git -C "$(dirname "$0")/.." rev-parse HEAD 2>/dev/null || echo "unknown")
@@ -297,8 +298,8 @@ for i in "${!TASKS[@]}"; do
     ARM_HAD_ENV_ERROR=false
 
     if ! "$IMAGE_READY"; then
-      echo "  arm $ARM: image unavailable — marking as not_run" >&2
-      echo "$TASK/$ARM" >> "$NOT_RUN_LOG"
+      echo "  arm $ARM: image not cached — marking as image-not-cached (re-run after prefetch)" >&2
+      echo "$TASK/$ARM" >> "$ENV_NOT_READY_LOG"
       ARM_HAD_ENV_ERROR=true
     else
       HARBOR_OUT_TMP=$(mktemp)
@@ -312,12 +313,13 @@ for i in "${!TASKS[@]}"; do
         --job-name "tb20-$TASK-$ARM" 2>&1 | tee "$HARBOR_OUT_TMP" || {
         EXIT_CODE=$?
         if grep -q "EnvironmentStartTimeoutError\|EnvironmentStartError\|Could not resolve container" "$HARBOR_OUT_TMP" 2>/dev/null; then
-          echo "  arm $ARM: environment failed to start (not_run)" >&2
+          echo "  arm $ARM: environment failed to start — marking as env-start-failure (rerunnable)" >&2
+          echo "$TASK/$ARM" >> "$ENV_NOT_READY_LOG"
           ARM_HAD_ENV_ERROR=true
         else
           echo "  arm $ARM: harbor exited $EXIT_CODE — marking as not_run" >&2
+          echo "$TASK/$ARM" >> "$NOT_RUN_LOG"
         fi
-        echo "$TASK/$ARM" >> "$NOT_RUN_LOG"
       }
       # Key scan: check harbor tee output before discarding it
       if grep -q "$OPENROUTER_API_KEY" "$HARBOR_OUT_TMP" 2>/dev/null; then
@@ -409,6 +411,7 @@ echo "Total output tokens: $TOTAL_OUTPUT_TOKENS"
 echo "Real spend (key-info): \$$SPEND_FINAL (started at: \$$SPEND_BEFORE_RUN)"
 echo "Not run: ${NOT_RUN[*]:-none}"
 [ -s "$NOT_RUN_LOG" ] && echo "Not-run log: $NOT_RUN_LOG" && cat "$NOT_RUN_LOG"
+[ -s "$ENV_NOT_READY_LOG" ] && echo "Image-not-cached (rerunnable after prefetch): $ENV_NOT_READY_LOG" && cat "$ENV_NOT_READY_LOG"
 
 echo ""
 echo "Final key scan of $OUT..."
