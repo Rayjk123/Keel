@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { command } from "../subprocess.ts";
@@ -364,6 +365,30 @@ export async function guidance(
     found.add(path.dirname(file));
     return [JSON.stringify({ file, content: clip(content, maxChars) })];
   });
+}
+// Personal preferences from ${KEEL_HOME:-~/.keel}/AGENTS.md. Missing file is not an error.
+export function personalGuidancePath(): string {
+  return path.join(
+    process.env.KEEL_HOME || path.join(os.homedir(), ".keel"),
+    "AGENTS.md",
+  );
+}
+export async function personalGuidance(
+  signal?: AbortSignal,
+  maxChars = 4000,
+): Promise<string | undefined> {
+  const file = personalGuidancePath();
+  signal?.throwIfAborted();
+  if (!fs.existsSync(file)) return undefined;
+  try {
+    const st = fs.lstatSync(file);
+    if (!st.isFile() || st.size > 256 * 1024) return undefined;
+    const b = fs.readFileSync(file);
+    if (b.includes(0) || !Buffer.from(b.toString()).equals(b)) return undefined;
+    return clip(b.toString(), maxChars);
+  } catch {
+    return undefined;
+  }
 }
 type Secret = (file: string) => boolean;
 export async function workspace(

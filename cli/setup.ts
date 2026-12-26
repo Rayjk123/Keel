@@ -6,6 +6,7 @@ import { profile, readJson, type HookDef, type Profile } from "../config.ts";
 import { graphHash, parseGraph, type Graph } from "../features/verification-graph.ts";
 import { approveHooks, hookSummary, loadProjectHookDefs } from "./hooks.ts";
 import { canSandbox } from "./sandbox.ts";
+import { personalGuidancePath } from "../features/workspace.ts";
 import { writePrivate, type Store } from "./store.ts";
 
 export const defaults = (): Profile => ({
@@ -186,8 +187,11 @@ export function summary(store: Store, p: Profile): string {
   } else if (Array.isArray(p.hookDefs) && p.hookDefs.length) {
     hooksLine = hookSummary(p.hookDefs as HookDef[]);
   }
+  const personalFile = personalGuidancePath();
+  const personalFound = fs.existsSync(personalFile);
   return [
     `Model:         ${p.model} through ${p.connection ?? "openai"}`,
+    `Personal:      ${personalFound ? personalFile : "none found. Add an AGENTS.md at " + personalFile}`,
     `Instructions:  ${guidance ?? "none found. Add an AGENTS.md to tell Keel about this project"}`,
     `Checks:        ${p.verificationGraph ? `the graph in ${typeof p.verificationGraph === "string" ? path.relative(store.root, p.verificationGraph) : "your profile"}, after every change${steps(p.verificationGraph)}` : p.testCommand ? show(p.testCommand) + ", after every change" : 'none found. Set them with: keel setup --test "your command"'}`,
     ...(unused

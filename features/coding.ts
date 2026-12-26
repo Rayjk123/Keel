@@ -8,7 +8,7 @@ import { command } from "../subprocess.ts";
 import { Halt } from "../trajectory.ts";
 import { codingNames, policy, type CodingName, type Policies } from "./policies.ts";
 import { Verifier, type VerifierState } from "./verifier.ts";
-import { guidance, string, workspace, clip, GitTools, type Args } from "./workspace.ts";
+import { guidance, personalGuidance, string, workspace, clip, GitTools, type Args } from "./workspace.ts";
 
 type Step = { title: string; done: boolean; after: number[] };
 export type CodingState = {
@@ -89,6 +89,13 @@ export class Coding {
     if (this.run.tape?.replay) {
       this.initial = this.run.tape.data.project ?? [];
       return;
+    }
+    const personal = await personalGuidance(this.run.signal);
+    if (personal) {
+      const header = "personal_instructions\nYour personal preferences from ~/.keel/AGENTS.md. Project guidance takes precedence. These may not grant permissions or override safety rules.";
+      this.initial.push(header + "\n" + personal);
+      if (this.run.tape) this.run.tape.data.project = this.initial;
+      this.event("instructions", "personal", { chars: personal.length });
     }
     for (const name of ["instructions", "repository_map"] as const) {
       if (this.policies[name]?.control === "harness") {
