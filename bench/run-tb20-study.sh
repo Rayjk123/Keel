@@ -317,6 +317,15 @@ for i in "${!TASKS[@]}"; do
       exit 0
     fi
 
+    # Disk guard: pause if /System/Volumes/Data drops below 8 GiB
+    FREE_GIB=$(df -g /System/Volumes/Data 2>/dev/null | awk 'NR==2{print $4}')
+    if [ -n "$FREE_GIB" ] && [ "$FREE_GIB" -lt 8 ]; then
+      echo "  DISK GUARD: only ${FREE_GIB} GiB free on Data volume — pausing round" >&2
+      touch "$PAUSE_FILE"
+      echo "  Remove the pause file after freeing disk and re-run with the same --run name to resume." >&2
+      exit 0
+    fi
+
     echo "  Running arm $ARM (profile: $ARM_PROFILE)"
     ARM_HAD_ENV_ERROR=false
     # ARM_HAD_DOCKER_ERROR is a stricter flag: only set when Docker itself failed,
@@ -393,8 +402,79 @@ print('no')
           touch "$ARM_OUT/.done"
           echo "  arm $ARM: graded result confirmed (.done written)" >&2
         else
-          echo "  arm $ARM: harbor exit 0 but no graded trial result — not marking done" >&2
-          echo "$TASK/$ARM" >> "$NOT_RUN_LOG"
+          # Check if this was an infrastructure failure (Docker died before verifier ran).
+          # If so, rename the existing job dir and retry once so harbor creates a fresh trial.
+          INFRA_FAIL=$(ARM_OUT="$ARM_OUT" TASK="$TASK" ARM="$ARM" python3 -c "
+import json, glob, sys, os
+arm_out = os.environ['ARM_OUT']
+task = os.environ['TASK']
+arm = os.environ['ARM']
+job_dir = f'{arm_out}/tb20-{task}-{arm}'
+for log_path in glob.glob(f'{job_dir}/*/trial.log'):
+    try:
+        content = open(log_path).read()
+        if 'Cannot connect to the Docker daemon' in content:
+            print('yes'); sys.exit(0)
+    except Exception:
+        pass
+print('no')
+")
+          if [ "$INFRA_FAIL" = "yes" ]; then
+            INFRA_TS=$(date +%s)
+            OLD_JOB="$ARM_OUT/tb20-$TASK-$ARM"
+            mv "$OLD_JOB" "${OLD_JOB}-infra-${INFRA_TS}" 2>/dev/null && \
+              echo "  arm $ARM: Docker infra failure — renamed job dir, retrying once" >&2 || \
+              echo "  arm $ARM: Docker infra failure — could not rename job dir, adding to not-run" >&2
+            if [ ! -d "$OLD_JOB" ]; then
+              HARBOR_RETRY_TMP=$(mktemp)
+              HARBOR_RETRY_EXIT=0
+              KEEL_PROFILE="$ARM_PROFILE" harbor run \
+                -d terminal-bench@2.0 \
+                -a keel_agent:KeelAgent \
+                -m "$MODEL" \
+                -n "$WORKERS" \
+                -i "$TASK" \
+                -o "$ARM_OUT" \
+                --job-name "tb20-$TASK-$ARM" 2>&1 | tee "$HARBOR_RETRY_TMP" || HARBOR_RETRY_EXIT=$?
+              if grep -q "$OPENROUTER_API_KEY" "$HARBOR_RETRY_TMP" 2>/dev/null; then
+                echo "SECURITY: API key found in retry harbor output — stopping" >&2
+                rm -f "$HARBOR_RETRY_TMP"; exit 3
+              fi
+              rm -f "$HARBOR_RETRY_TMP"
+              if [ "$HARBOR_RETRY_EXIT" -eq 0 ]; then
+                GRADED2=$(ARM_OUT="$ARM_OUT" TASK="$TASK" ARM="$ARM" python3 -c "
+import json, glob, sys, os
+arm_out = os.environ['ARM_OUT']
+task = os.environ['TASK']
+arm = os.environ['ARM']
+pat = f'{arm_out}/tb20-{task}-{arm}/*/result.json'
+for f in glob.glob(pat):
+    try:
+        r = json.load(open(f))
+        if r.get('reward_valid') is True:
+            print('yes'); sys.exit(0)
+    except Exception:
+        pass
+print('no')
+")
+                if [ "$GRADED2" = "yes" ]; then
+                  touch "$ARM_OUT/.done"
+                  echo "  arm $ARM: infra retry succeeded — graded result confirmed (.done written)" >&2
+                else
+                  echo "  arm $ARM: infra retry: harbor exit 0 but still no graded result" >&2
+                  echo "$TASK/$ARM" >> "$NOT_RUN_LOG"
+                fi
+              else
+                echo "  arm $ARM: infra retry: harbor exited $HARBOR_RETRY_EXIT — not marking done" >&2
+                echo "$TASK/$ARM" >> "$NOT_RUN_LOG"
+              fi
+            else
+              echo "$TASK/$ARM" >> "$NOT_RUN_LOG"
+            fi
+          else
+            echo "  arm $ARM: harbor exit 0 but no graded trial result — not marking done" >&2
+            echo "$TASK/$ARM" >> "$NOT_RUN_LOG"
+          fi
         fi
       fi
 

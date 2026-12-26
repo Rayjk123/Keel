@@ -49,7 +49,7 @@ echo "Total tasks: $total"
 echo "Disk floor: ${DISK_FLOOR_GIB} GiB"
 echo ""
 
-free_gib() { df -g / | awk 'NR==2{print $4}'; }
+free_gib() { df -g /System/Volumes/Data | awk 'NR==2{print $4}'; }
 
 n=0
 skipped=0
