@@ -63,6 +63,7 @@ OUT="runs/tb20-study/$RUN/terminal-bench-2.0"
 NOT_RUN_LOG="runs/tb20-study/$RUN/terminal-bench-2.0-not-run.txt"
 # Image-not-cached tasks — separate from other failures, rerunnable after prefetch
 ENV_NOT_READY_LOG="runs/tb20-study/$RUN/terminal-bench-2.0-image-not-cached.txt"
+INTERRUPTED_LOG="runs/tb20-study/$RUN/terminal-bench-2.0-interrupted.txt"
 
 # -- Profiles per arm --
 PROFILE_B="profiles/deepseek-openrouter.json"
@@ -228,6 +229,7 @@ mkdir -p "$OUT"
 mkdir -p "$(dirname "$NOT_RUN_LOG")"
 : > "$NOT_RUN_LOG"
 : > "$ENV_NOT_READY_LOG"
+: > "$INTERRUPTED_LOG"
 
 # Record PID for pause/resume control
 echo $$ > "$OUT/run.pid"
@@ -301,9 +303,9 @@ for i in "${!TASKS[@]}"; do
     ARM_OUT="$OUT/$TASK/$ARM"
     mkdir -p "$ARM_OUT"
 
-    # Skip if this arm already has a completed harbor job directory
-    if [ -d "$ARM_OUT/tb20-$TASK-$ARM" ] && compgen -G "$ARM_OUT/tb20-$TASK-$ARM/*.json" > /dev/null 2>&1; then
-      echo "  arm $ARM: already completed — skipping (found $ARM_OUT/tb20-$TASK-$ARM/)" >&2
+    # Skip only fully-completed arms (.done written by this script on harbor exit 0)
+    if [ -f "$ARM_OUT/.done" ]; then
+      echo "  arm $ARM: done marker found — skipping" >&2
       continue
     fi
 
@@ -322,7 +324,18 @@ for i in "${!TASKS[@]}"; do
       echo "$TASK/$ARM" >> "$ENV_NOT_READY_LOG"
       ARM_HAD_ENV_ERROR=true
     else
+      # Docker health check: stop the round if Docker is not responding
+      if ! docker info >/dev/null 2>&1; then
+        echo "ERROR: Docker not responding before $TASK/$ARM — stopping round." >&2
+        echo "$TASK/$ARM" >> "$INTERRUPTED_LOG"
+        for j in "${!TASKS[@]}"; do
+          [[ $j -gt $i ]] && { echo "${TASKS[$j]}" >> "$NOT_RUN_LOG"; }
+        done
+        break 2
+      fi
+
       HARBOR_OUT_TMP=$(mktemp)
+      HARBOR_EXIT=0
       KEEL_PROFILE="$ARM_PROFILE" harbor run \
         -d terminal-bench@2.0 \
         -a keel_agent:KeelAgent \
@@ -330,17 +343,33 @@ for i in "${!TASKS[@]}"; do
         -n "$WORKERS" \
         -i "$TASK" \
         -o "$ARM_OUT" \
-        --job-name "tb20-$TASK-$ARM" 2>&1 | tee "$HARBOR_OUT_TMP" || {
-        EXIT_CODE=$?
-        if grep -q "EnvironmentStartTimeoutError\|EnvironmentStartError\|Could not resolve container" "$HARBOR_OUT_TMP" 2>/dev/null; then
+        --job-name "tb20-$TASK-$ARM" 2>&1 | tee "$HARBOR_OUT_TMP" || HARBOR_EXIT=$?
+
+      if [ "$HARBOR_EXIT" -ne 0 ]; then
+        # Check if Docker is still up — if not, this was an interruption
+        if ! docker info >/dev/null 2>&1; then
+          echo "  arm $ARM: Docker went away mid-run — marking as interrupted" >&2
+          echo "$TASK/$ARM" >> "$INTERRUPTED_LOG"
+          ARM_HAD_ENV_ERROR=true
+          rm -f "$HARBOR_OUT_TMP"
+          # Stop the round; Docker is gone, all further runs would fail
+          for j in "${!TASKS[@]}"; do
+            [[ $j -gt $i ]] && { echo "${TASKS[$j]}" >> "$NOT_RUN_LOG"; }
+          done
+          break 2
+        elif grep -q "EnvironmentStartTimeoutError\|EnvironmentStartError\|Could not resolve container" "$HARBOR_OUT_TMP" 2>/dev/null; then
           echo "  arm $ARM: environment failed to start — marking as env-start-failure (rerunnable)" >&2
           echo "$TASK/$ARM" >> "$ENV_NOT_READY_LOG"
           ARM_HAD_ENV_ERROR=true
         else
-          echo "  arm $ARM: harbor exited $EXIT_CODE — marking as not_run" >&2
+          echo "  arm $ARM: harbor exited $HARBOR_EXIT — marking as not_run" >&2
           echo "$TASK/$ARM" >> "$NOT_RUN_LOG"
         fi
-      }
+      else
+        # harbor exited 0 — write done marker so resume skips this arm
+        touch "$ARM_OUT/.done"
+      fi
+
       # Key scan: check harbor tee output before discarding it
       if grep -q "$OPENROUTER_API_KEY" "$HARBOR_OUT_TMP" 2>/dev/null; then
         echo "SECURITY: API key found in harbor output — stopping" >&2
@@ -432,6 +461,7 @@ echo "Real spend (key-info): \$$SPEND_FINAL (started at: \$$SPEND_BEFORE_RUN)"
 echo "Not run: ${NOT_RUN[*]:-none}"
 [ -s "$NOT_RUN_LOG" ] && echo "Not-run log: $NOT_RUN_LOG" && cat "$NOT_RUN_LOG"
 [ -s "$ENV_NOT_READY_LOG" ] && echo "Image-not-cached (rerunnable after prefetch): $ENV_NOT_READY_LOG" && cat "$ENV_NOT_READY_LOG"
+[ -s "$INTERRUPTED_LOG" ] && echo "Interrupted by Docker going away (rerunnable): $INTERRUPTED_LOG" && cat "$INTERRUPTED_LOG"
 
 echo ""
 echo "Final key scan of $OUT..."
