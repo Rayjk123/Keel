@@ -366,8 +366,30 @@ for i in "${!TASKS[@]}"; do
           echo "$TASK/$ARM" >> "$NOT_RUN_LOG"
         fi
       else
-        # harbor exited 0 — write done marker so resume skips this arm
-        touch "$ARM_OUT/.done"
+        # harbor exited 0 — write .done only if trial has reward_valid:true
+        # (harbor may exit 0 with an errored/ungraded trial)
+        GRADED=$(ARM_OUT="$ARM_OUT" TASK="$TASK" ARM="$ARM" python3 -c "
+import json, glob, sys, os
+arm_out = os.environ['ARM_OUT']
+task = os.environ['TASK']
+arm = os.environ['ARM']
+pat = f'{arm_out}/tb20-{task}-{arm}/*/result.json'
+for f in glob.glob(pat):
+    try:
+        r = json.load(open(f))
+        if r.get('reward_valid') is True:
+            print('yes'); sys.exit(0)
+    except Exception:
+        pass
+print('no')
+")
+        if [ "$GRADED" = "yes" ]; then
+          touch "$ARM_OUT/.done"
+          echo "  arm $ARM: graded result confirmed (.done written)" >&2
+        else
+          echo "  arm $ARM: harbor exit 0 but no graded trial result — not marking done" >&2
+          echo "$TASK/$ARM" >> "$NOT_RUN_LOG"
+        fi
       fi
 
       # Key scan: check harbor tee output before discarding it
