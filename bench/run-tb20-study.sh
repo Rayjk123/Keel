@@ -229,6 +229,13 @@ mkdir -p "$(dirname "$NOT_RUN_LOG")"
 : > "$NOT_RUN_LOG"
 : > "$ENV_NOT_READY_LOG"
 
+# Record PID for pause/resume control
+echo $$ > "$OUT/run.pid"
+
+# Pause/resume: touch $OUT/pause to pause after the current arm finishes.
+# Resume: run this script again with the same --run name; completed arms are skipped.
+PAUSE_FILE="$OUT/pause"
+
 # Record commit so results are traceable to exact code
 GIT_COMMIT=$(git -C "$(dirname "$0")/.." rev-parse HEAD 2>/dev/null || echo "unknown")
 echo "Keel commit: $GIT_COMMIT"
@@ -293,6 +300,19 @@ for i in "${!TASKS[@]}"; do
 
     ARM_OUT="$OUT/$TASK/$ARM"
     mkdir -p "$ARM_OUT"
+
+    # Skip if this arm already has a completed harbor job directory
+    if [ -d "$ARM_OUT/tb20-$TASK-$ARM" ] && compgen -G "$ARM_OUT/tb20-$TASK-$ARM/*.json" > /dev/null 2>&1; then
+      echo "  arm $ARM: already completed — skipping (found $ARM_OUT/tb20-$TASK-$ARM/)" >&2
+      continue
+    fi
+
+    # Pause between arms if requested (touch $OUT/pause to pause after this arm)
+    if [ -f "$PAUSE_FILE" ]; then
+      echo "  PAUSED at $TASK/$ARM (pause file found: $PAUSE_FILE)" >&2
+      echo "  Remove the pause file and re-run this script with the same --run name to resume." >&2
+      exit 0
+    fi
 
     echo "  Running arm $ARM (profile: $ARM_PROFILE)"
     ARM_HAD_ENV_ERROR=false
