@@ -224,8 +224,15 @@ echo "Task arm-order seed: $TASK_ORDER_SEED"
 echo "Final-test mode: $FINAL_TEST"
 echo ""
 
+mkdir -p "$OUT"
 mkdir -p "$(dirname "$NOT_RUN_LOG")"
 : > "$NOT_RUN_LOG"
+
+# Record commit so results are traceable to exact code
+GIT_COMMIT=$(git -C "$(dirname "$0")/.." rev-parse HEAD 2>/dev/null || echo "unknown")
+echo "Keel commit: $GIT_COMMIT"
+echo "{\"keel_commit\":\"$GIT_COMMIT\",\"model\":\"$MODEL\",\"started_at\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}" \
+  > "$OUT/run-metadata.json"
 
 # Read tuning task list (60 tasks)
 mapfile -t TASKS < "$TUNING_LIST"
