@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { command } from "../subprocess.ts";
@@ -364,6 +365,51 @@ export async function guidance(
     found.add(path.dirname(file));
     return [JSON.stringify({ file, content: clip(content, maxChars) })];
   });
+}
+// Personal preferences from ${KEEL_HOME:-~/.keel}/AGENTS.md. Missing file is not an error.
+export function personalGuidancePath(): string {
+  return path.join(process.env.KEEL_HOME || path.join(os.homedir(), ".keel"), "AGENTS.md");
+}
+export const PERSONAL_CHARS = 4000;
+export const PERSONAL_BYTES = 256 * 1024;
+export type PersonalFile = {
+  file: string;
+  bytes?: Buffer;
+  text?: string;
+  ignored?:
+    | "missing"
+    | "empty"
+    | "over 256 KB"
+    | "not UTF-8 text"
+    | "not a regular file"
+    | "unreadable";
+};
+// Follows links, so the file can live in a dotfiles folder.
+export function personalFile(): PersonalFile {
+  const file = personalGuidancePath();
+  try {
+    const st = fs.statSync(file, { throwIfNoEntry: false });
+    if (!st) return { file, ignored: "missing" };
+    if (!st.isFile()) return { file, ignored: "not a regular file" };
+    if (st.size > PERSONAL_BYTES) return { file, ignored: "over 256 KB" };
+    const bytes = fs.readFileSync(file);
+    const text = bytes.toString();
+    if (bytes.includes(0) || !Buffer.from(text).equals(bytes))
+      return { file, bytes, ignored: "not UTF-8 text" };
+    return text.trim() ? { file, bytes, text } : { file, bytes, text, ignored: "empty" };
+  } catch {
+    return { file, ignored: "unreadable" };
+  }
+}
+// What the model gets, or undefined when the file is missing or ignored.
+export function personalGuidance():
+  | { file: string; content: string; truncated: boolean }
+  | undefined {
+  const { file, text, ignored } = personalFile();
+  if (ignored || text === undefined) return undefined;
+  // Some APIs refuse text that ends in half an emoji.
+  const content = text.slice(0, PERSONAL_CHARS).replace(/[\uD800-\uDBFF]$/, "");
+  return { file, content, truncated: text.length > PERSONAL_CHARS };
 }
 type Secret = (file: string) => boolean;
 export async function workspace(

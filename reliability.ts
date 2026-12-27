@@ -170,6 +170,8 @@ export class Session {
         if (JSON.stringify(expected) !== JSON.stringify(this.coding.policies[name]))
           throw new Halt("replay_mismatch", "coding policy changed: " + name);
       }
+      if (!!(recorded.features ?? f).personal_instructions !== !!f.personal_instructions)
+        throw new Halt("replay_mismatch", "personal instructions were switched on or off");
       const graph = recorded.controls?.verificationGraph;
       if (this.coding.graph && (!graph || graphHash(graph) !== this.coding.graph.hash))
         throw new Halt("replay_mismatch", "verification graph changed");
@@ -244,7 +246,8 @@ export class Session {
         JSON.stringify([
           task,
           model,
-          f,
+          // Left out when off, so checkpoints from before the switch existed still resume.
+          { ...f, personal_instructions: f.personal_instructions || undefined },
           process.cwd(),
           ...(o.activation || o.recovery ? [extensions] : []),
           ...(!this.control.enabled && (o.context?.strategy || o.context?.threshold)

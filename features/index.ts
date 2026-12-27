@@ -17,6 +17,8 @@ export const FEATURES = {
   adaptive_retry: "back off on transient errors and respect provider Retry-After",
   skills_support:
     "read the SKILL.md files from the task's skills directory and append them to the task message",
+  personal_instructions:
+    "load personal preferences from the Keel home AGENTS.md and inject them before project guidance",
 } as const;
 
 export type Feature = keyof typeof FEATURES;
@@ -25,9 +27,9 @@ export type Features = Record<Feature, boolean> & Partial<Record<CodingName, boo
 const NAMES = Object.keys(FEATURES) as Feature[];
 const every = (on: boolean) => Object.fromEntries(NAMES.map((n) => [n, on])) as Features;
 
-// skills_support is off by default: existing baselines were run without it and new runs
-// must stay comparable. Enable explicitly with KEEL_FEATURES=+skills_support.
-const DEFAULTS: Features = { ...every(true), skills_support: false };
+// skills_support and personal_instructions are off by default: baselines were run without them.
+// Enable explicitly with KEEL_FEATURES=+skills_support or +personal_instructions.
+const DEFAULTS: Features = { ...every(true), skills_support: false, personal_instructions: false };
 export const ALL: Features = DEFAULTS;
 
 export function parseFeatures(spec = ""): Features {

@@ -752,3 +752,139 @@ test("native textual calls can request a bounded correction but never execute as
     /native_tools/,
   );
 });
+
+test("personal instructions are injected when AGENTS.md exists in KEEL_HOME", async () => {
+  const homeDir = join(root, "keel-home");
+  mkdirSync(homeDir, { recursive: true });
+  writeFileSync(join(homeDir, "AGENTS.md"), "MY_PERSONAL_RULE");
+  process.env.KEEL_HOME = homeDir;
+  serve("done");
+  await run("+personal_instructions,instructions");
+  assert.match(requests[0].messages[1].content, /MY_PERSONAL_RULE/);
+  assert.match(requests[0].messages[1].content, /personal_instructions/);
+  assert.match(requests[0].messages[1].content, /Project guidance takes precedence/);
+  assert.match(requests[0].messages[1].content, /user's personal preferences/);
+});
+
+test("personal instructions are skipped when AGENTS.md is empty", async () => {
+  const homeDir = join(root, "keel-home");
+  mkdirSync(homeDir, { recursive: true });
+  writeFileSync(join(homeDir, "AGENTS.md"), "");
+  process.env.KEEL_HOME = homeDir;
+  serve("done");
+  await run("+personal_instructions,instructions");
+  assert.doesNotMatch(requests[0].messages[1].content, /personal_instructions/);
+});
+
+test("personal instructions are absent when KEEL_HOME has no AGENTS.md", async () => {
+  const homeDir = join(root, "keel-home");
+  mkdirSync(homeDir, { recursive: true });
+  process.env.KEEL_HOME = homeDir;
+  serve("done");
+  await run("+personal_instructions,instructions");
+  assert.doesNotMatch(requests[0].messages[1].content, /personal_instructions/);
+});
+
+test("personal instructions are skipped when feature flag is off", async () => {
+  const homeDir = join(root, "keel-home");
+  mkdirSync(homeDir, { recursive: true });
+  writeFileSync(join(homeDir, "AGENTS.md"), "SHOULD_NOT_APPEAR");
+  process.env.KEEL_HOME = homeDir;
+  serve("done");
+  await run("-personal_instructions,instructions"); // personal_instructions explicitly off
+  assert.doesNotMatch(requests[0].messages[1].content, /SHOULD_NOT_APPEAR/);
+  assert.doesNotMatch(requests[0].messages[1].content, /personal_instructions/);
+});
+
+test("personal instructions appear before project instructions", async () => {
+  const homeDir = join(root, "keel-home");
+  mkdirSync(homeDir, { recursive: true });
+  writeFileSync(join(homeDir, "AGENTS.md"), "PERSONAL_CONTENT");
+  process.env.KEEL_HOME = homeDir;
+  writeFileSync("AGENTS.md", "PROJECT_CONTENT");
+  serve("done");
+  await run("+personal_instructions,instructions");
+  const msg = requests[0].messages[1].content as string;
+  assert.ok(msg.indexOf("PERSONAL_CONTENT") < msg.indexOf("PROJECT_CONTENT"));
+});
+
+test("personal instructions are stored in tape with instructions on", async () => {
+  const homeDir = join(root, "keel-home");
+  mkdirSync(homeDir, { recursive: true });
+  writeFileSync(join(homeDir, "AGENTS.md"), "PERSONAL_REPLAY_RULE");
+  process.env.KEEL_HOME = homeDir;
+  writeFileSync("AGENTS.md", "PROJECT_RULE");
+  serve("done");
+  await run("+personal_instructions,instructions", { record: "tape" });
+  assert.match(requests[0].messages[1].content, /PERSONAL_REPLAY_RULE/);
+  // tape.data.project must hold the personal text so replay reproduces the same context.
+  const tape = JSON.parse(readFileSync("tape", "utf8"));
+  assert.ok(tape.project?.some((s: string) => s.includes("PERSONAL_REPLAY_RULE")));
+  // Replay works even when the personal file is gone.
+  rmSync(join(homeDir, "AGENTS.md"));
+  serve("done");
+  assert.equal(
+    (await run("+personal_instructions,instructions", { replay: "tape" })).termination,
+    "model_finished",
+  );
+});
+
+test("personal instructions are stored in tape when instructions is off", async () => {
+  const homeDir = join(root, "keel-home");
+  mkdirSync(homeDir, { recursive: true });
+  writeFileSync(join(homeDir, "AGENTS.md"), "PERSONAL_ONLY_RULE");
+  process.env.KEEL_HOME = homeDir;
+  serve("done");
+  await run("+personal_instructions,working_memory", { record: "tape" });
+  assert.match(requests[0].messages[1].content, /PERSONAL_ONLY_RULE/);
+  const tape = JSON.parse(readFileSync("tape", "utf8"));
+  assert.ok(tape.project?.some((s: string) => s.includes("PERSONAL_ONLY_RULE")));
+  rmSync(join(homeDir, "AGENTS.md"));
+  serve("done");
+  assert.equal(
+    (await run("+personal_instructions,working_memory", { replay: "tape" })).termination,
+    "model_finished",
+  );
+  await assert.rejects(
+    run("-personal_instructions,working_memory", { replay: "tape" }),
+    /personal instructions were switched/,
+  );
+});
+
+test("a long personal file is cut, and the model is told so", async () => {
+  process.env.KEEL_HOME = join(root, "keel-home");
+  mkdirSync(process.env.KEEL_HOME);
+  writeFileSync(join(process.env.KEEL_HOME, "AGENTS.md"), "x".repeat(4000) + "PAST_THE_LIMIT");
+  serve("done");
+  await run("+personal_instructions,instructions");
+  const sent = requests[0].messages[1].content;
+  assert.match(sent, /\[truncated at 4000 characters\]/);
+  assert.ok(sent.includes("x".repeat(4000)));
+  assert.doesNotMatch(sent, /PAST_THE_LIMIT/);
+
+  // An emoji across the limit is dropped whole.
+  writeFileSync(join(process.env.KEEL_HOME, "AGENTS.md"), "x".repeat(3999) + "\u{1F600}");
+  serve("done");
+  await run("+personal_instructions,instructions");
+  assert.doesNotMatch(requests[0].messages[1].content, /\p{Surrogate}/u);
+});
+
+test("personal instructions do not make Keel repeat the project's before a write", async () => {
+  process.env.KEEL_HOME = join(root, "keel-home");
+  mkdirSync(process.env.KEEL_HOME);
+  writeFileSync(join(process.env.KEEL_HOME, "AGENTS.md"), "PERSONAL_RULE");
+  writeFileSync("AGENTS.md", "PROJECT_RULE");
+  serve(call("write", { path: "work", content: "abc" }));
+  await run("+personal_instructions,instructions");
+  assert.equal(readFileSync("work", "utf8"), "abc");
+  assert.equal(requests[1].messages[1].content.split("PROJECT_RULE").length, 2);
+});
+
+test("personal instructions work with no other coding feature on", async () => {
+  process.env.KEEL_HOME = join(root, "keel-home");
+  mkdirSync(process.env.KEEL_HOME);
+  writeFileSync(join(process.env.KEEL_HOME, "AGENTS.md"), "ALONE_RULE");
+  serve("done");
+  await run("+personal_instructions");
+  assert.match(requests[0].messages[1].content, /ALONE_RULE/);
+});

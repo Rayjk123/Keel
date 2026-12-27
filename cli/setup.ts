@@ -6,6 +6,7 @@ import { profile, readJson, type HookDef, type Profile } from "../config.ts";
 import { graphHash, parseGraph, type Graph } from "../features/verification-graph.ts";
 import { approveHooks, hookSummary, loadProjectHookDefs } from "./hooks.ts";
 import { canSandbox } from "./sandbox.ts";
+import { PERSONAL_CHARS, personalFile } from "../features/workspace.ts";
 import { writePrivate, type Store } from "./store.ts";
 
 export const defaults = (): Profile => ({
@@ -21,6 +22,7 @@ export const defaults = (): Profile => ({
     instructions: { control: "harness", files: ["AGENTS.md", "CLAUDE.md"], maxChars: 12_000 },
     code_search: true,
     git: true,
+    personal_instructions: true,
   },
   limits: { requests: 80, tools: 200 },
 });
@@ -186,8 +188,21 @@ export function summary(store: Store, p: Profile): string {
   } else if (Array.isArray(p.hookDefs) && p.hookDefs.length) {
     hooksLine = hookSummary(p.hookDefs as HookDef[]);
   }
+  const mine = personalFile();
+  const personal =
+    mine.ignored === "missing"
+      ? "none found. Add an AGENTS.md at " + mine.file
+      : mine.file +
+        (mine.ignored
+          ? ` (ignored: ${mine.ignored})`
+          : p.features?.personal_instructions !== true
+            ? " (switched off for this project)"
+            : mine.text!.length > PERSONAL_CHARS
+              ? " (found, truncated to 4,000 characters)"
+              : "");
   return [
     `Model:         ${p.model} through ${p.connection ?? "openai"}`,
+    `Personal:      ${personal}`,
     `Instructions:  ${guidance ?? "none found. Add an AGENTS.md to tell Keel about this project"}`,
     `Checks:        ${p.verificationGraph ? `the graph in ${typeof p.verificationGraph === "string" ? path.relative(store.root, p.verificationGraph) : "your profile"}, after every change${steps(p.verificationGraph)}` : p.testCommand ? show(p.testCommand) + ", after every change" : 'none found. Set them with: keel setup --test "your command"'}`,
     ...(unused

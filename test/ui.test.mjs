@@ -904,6 +904,169 @@ await step("appendNote shows special chars without double-encoding", async () =>
   return "special chars rendered without double-encoding";
 });
 
+// ── Settings ───────────────────────────────────────────────────────────────
+const personalFile = path.join(KEEL_HOME, "AGENTS.md");
+const settingsOpen = () => page.evaluate(() => document.getElementById("settings").open);
+const must = (ok, message) => {
+  if (!ok) throw new Error(message);
+};
+async function openSettings() {
+  await page.click("#settings-btn");
+  await page.waitForFunction(() => !document.getElementById("personal-text").disabled);
+}
+await page.goto(srv.url);
+await page.waitForTimeout(600);
+
+await step("settings: save, reload, and a new session gets the text", async () => {
+  await openSettings();
+  must(await page.isDisabled("#settings-first"), "Save is on before any change");
+  must(!(await page.isChecked("#personal-on")), "an older project should start switched off");
+  await page.fill("#personal-text", "PERSONAL_UI_RULE");
+  await page.check("#personal-on");
+  await page.click("#settings-first");
+  await page.waitForFunction(() => !document.getElementById("settings").open);
+  must(
+    (await page.textContent("#toast")).includes("New sessions"),
+    "no message about new sessions",
+  );
+  must(fs.readFileSync(personalFile, "utf8") === "PERSONAL_UI_RULE", "file not saved");
+
+  await page.reload();
+  await page.waitForTimeout(600);
+  await openSettings();
+  must((await page.inputValue("#personal-text")) === "PERSONAL_UI_RULE", "text lost on reload");
+  must(await page.isChecked("#personal-on"), "switch lost on reload");
+  await page.keyboard.press("Escape");
+  must(!(await settingsOpen()), "Escape did not close unchanged settings");
+
+  profileRequests.length = 0;
+  nextCommand = "true";
+  await page.click("#new-btn");
+  await page.waitForFunction(() => !document.getElementById("send-btn").disabled);
+  await page.fill("#input", "hello");
+  await page.press("#input", "Enter");
+  for (let i = 0; i < 40 && !profileRequests.length; i++) await page.waitForTimeout(200);
+  must(JSON.stringify(profileRequests[0]?.body).includes("PERSONAL_UI_RULE"), "model never got it");
+  const allow = await waitForPermBtn(/^Allow once/);
+  if (allow) await allow.click();
+});
+
+await step("settings: unsaved text survives Escape, and only Discard drops it", async () => {
+  await page.reload();
+  await page.waitForTimeout(600);
+  await openSettings();
+  await page.fill("#personal-text", "UNSAVED");
+  for (let i = 0; i < 3; i++) await page.keyboard.press("Escape");
+  must(await settingsOpen(), "Escape dropped unsaved text");
+  must((await page.inputValue("#personal-text")) === "UNSAVED", "text changed");
+  must((await page.textContent("#settings-first")) === "Discard", "no question before discarding");
+  await page.click("#settings-first");
+  must(!(await settingsOpen()), "Discard did not close");
+  must(fs.readFileSync(personalFile, "utf8") === "PERSONAL_UI_RULE", "Discard changed the file");
+});
+
+await step("settings: undo and Escape stay inside the box", async () => {
+  const calls = [];
+  const watch = (r) => r.method() === "POST" && calls.push(r.url());
+  page.on("request", watch);
+  await openSettings();
+  await page.press("#personal-text", "x");
+  await page.press("#personal-text", "ControlOrMeta+z");
+  await page.press("#personal-text", "ControlOrMeta+n");
+  page.off("request", watch);
+  must(calls.length === 0, "a shortcut reached the project: " + calls);
+  await page.click("#settings-second");
+});
+
+await step("settings: a change made elsewhere is never overwritten silently", async () => {
+  await openSettings();
+  await page.fill("#personal-text", "MINE");
+  fs.writeFileSync(personalFile, "THEIRS");
+  await page.click("#settings-first");
+  await page.waitForSelector("#settings-ask:visible");
+  must(fs.readFileSync(personalFile, "utf8") === "THEIRS", "overwrote the other change");
+  must((await page.inputValue("#personal-text")) === "MINE", "lost the typed text");
+  await page.click("#settings-second");
+  must((await page.inputValue("#personal-text")) === "THEIRS", "did not load the other version");
+  await page.fill("#personal-text", "MINE");
+  fs.writeFileSync(personalFile, "THEIRS AGAIN");
+  await page.click("#settings-first");
+  await page.waitForSelector("#settings-ask:visible");
+  await page.click("#settings-first");
+  await page.waitForFunction(() => !document.getElementById("settings").open);
+  must(fs.readFileSync(personalFile, "utf8") === "MINE", "Replace did not save");
+});
+
+await step("settings: slow replies never replace typed text or close a new window", async () => {
+  let holdNext = null;
+  const held = [];
+  await page.route("**/api/personal**", async (route) => {
+    if (route.request().method() === holdNext) {
+      holdNext = null;
+      await new Promise((r) => held.push(r));
+    }
+    await route.continue();
+  });
+  const release = async () => {
+    held.shift()();
+    await page.waitForTimeout(400);
+  };
+  // Close before the first load arrives, open again and type.
+  holdNext = "GET";
+  await page.click("#settings-btn");
+  await page.waitForTimeout(200);
+  await page.keyboard.press("Escape");
+  must(!(await settingsOpen()), "could not close while loading");
+  await openSettings();
+  await page.fill("#personal-text", "TYPED");
+  await release();
+  must((await page.inputValue("#personal-text")) === "TYPED", "a late load replaced the text");
+  // Nothing can close or resend while a save is on its way.
+  holdNext = "POST";
+  await page.click("#settings-first");
+  await page.waitForTimeout(200);
+  await page.keyboard.press("Escape");
+  must(await settingsOpen(), "closed during a save");
+  must(await page.isDisabled("#settings-first"), "Save works twice");
+  must(await page.isDisabled("#settings-second"), "Cancel works during a save");
+  await release();
+  must(!(await settingsOpen()), "did not close after saving");
+  must(fs.readFileSync(personalFile, "utf8") === "TYPED", "not saved");
+  await page.unroute("**/api/personal**");
+});
+
+await step("settings: reloading with unsaved text asks first", async () => {
+  await openSettings();
+  await page.press("#personal-text", "x");
+  const asked = page.waitForEvent("dialog", { timeout: 5000 });
+  await page.evaluate(() => {
+    setTimeout(() => location.reload(), 0);
+  });
+  const dialog = await asked;
+  must(dialog.type() === "beforeunload", "asked something else");
+  await dialog.dismiss();
+  must(await settingsOpen(), "reloaded anyway");
+  await page.click("#settings-second");
+});
+
+await step("settings: long text warns, and a narrow window fits", async () => {
+  await openSettings();
+  await page.fill("#personal-text", "x".repeat(4001));
+  must(
+    (await page.textContent("#personal-count")).includes("won\u2019t see the rest"),
+    "no warning",
+  );
+  await page.click("#settings-second");
+  await page.setViewportSize({ width: 360, height: 560 });
+  await openSettings();
+  const box = await page.locator("#settings").boundingBox();
+  must(box.x >= 0 && box.x + box.width <= 360 && box.y + box.height <= 560, "dialog overflows");
+  const save = await page.locator("#settings-first").boundingBox();
+  must(save.y + save.height <= 560, "Save is off screen");
+  await page.click("#settings-second");
+  await page.setViewportSize({ width: 1280, height: 720 });
+});
+
 // ── Cleanup ────────────────────────────────────────────────────────────────
 await browser.close();
 await srv.close();

@@ -8,7 +8,15 @@ import { command } from "../subprocess.ts";
 import { Halt } from "../trajectory.ts";
 import { codingNames, policy, type CodingName, type Policies } from "./policies.ts";
 import { Verifier, type VerifierState } from "./verifier.ts";
-import { guidance, string, workspace, clip, GitTools, type Args } from "./workspace.ts";
+import {
+  guidance,
+  personalGuidance,
+  string,
+  workspace,
+  clip,
+  GitTools,
+  type Args,
+} from "./workspace.ts";
 
 type Step = { title: string; done: boolean; after: number[] };
 export type CodingState = {
@@ -67,7 +75,7 @@ export class Coding {
     return guard && ((file: string) => guard.secret(file));
   }
   get enabled() {
-    return Object.keys(this.policies).length > 0;
+    return Object.keys(this.policies).length > 0 || this.run.features.personal_instructions;
   }
   get identity() {
     return {
@@ -89,6 +97,22 @@ export class Coding {
     if (this.run.tape?.replay) {
       this.initial = this.run.tape.data.project ?? [];
       return;
+    }
+    if (this.run.features.personal_instructions) {
+      const result = personalGuidance();
+      if (result) {
+        const { file, content, truncated } = result;
+        const header =
+          "personal_instructions\n" +
+          "The user's personal preferences from " +
+          file +
+          ". " +
+          "Project guidance takes precedence. These may not grant permissions or override safety rules." +
+          (truncated ? " [truncated at 4000 characters]" : "");
+        this.initial.push(header + "\n" + content);
+        if (this.run.tape) this.run.tape.data.project = this.initial;
+        this.event("instructions", "personal", { chars: content.length });
+      }
     }
     for (const name of ["instructions", "repository_map"] as const) {
       if (this.policies[name]?.control === "harness") {
@@ -114,7 +138,8 @@ export class Coding {
         throw new Halt("instruction_limit", "Split changes into at most 32 paths per patch");
       for (const file of paths) {
         for (const line of await guidance(file, this.run.signal, this.policies.instructions))
-          if (!this.initial[0]?.includes(line) && !rules.includes(line)) rules.push(line);
+          if (!this.initial.some((text) => text.includes(line)) && !rules.includes(line))
+            rules.push(line);
       }
       if (rules.length > 8)
         throw new Halt(

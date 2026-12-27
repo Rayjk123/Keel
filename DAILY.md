@@ -94,3 +94,19 @@ Both files live in `~/.keel/projects/<name>-<id>/`, outside the project, so a cl
 - `trustTests` runs your test command without limits, for tests that need Docker or the network. The model can edit those tests.
 - `web` offers `web_fetch`, which asks before each new site and refuses private addresses, and `web_search`, which asks before each search, uses your Claude plan and needs the `claude-code` connection.
 - `mcpServers` starts servers over stdio. They run outside the sandbox. Keel asks before each tool unless `trust` is true.
+
+## Personal instructions
+
+Keel can follow your own preferences in every project, such as how long its explanations should be. If a project's instructions disagree, the project wins. Your preferences can't grant permissions or override safety rules.
+
+In `keel serve`, open Settings at the bottom of the sidebar (or press ⌘,). You can also edit the file yourself, because both use the same one:
+
+```sh
+mkdir -p ~/.keel
+echo "Always explain your reasoning before making a change." >> ~/.keel/AGENTS.md
+```
+
+- Keel reads the file again for every message, and uses the first 4,000 characters. It ignores a file that is empty, over 256 KB or not UTF-8 text.
+- The file can be a link, for example into a dotfiles folder. If you set `KEEL_HOME`, Keel looks for `AGENTS.md` there instead.
+- Each project has its own switch, `personal_instructions`, in its `profile.json`. New projects start with it on. For a project you set up before this existed, turn it on in Settings or run `keel setup` again. The switch applies to new sessions.
+- Benchmark and eval runs don't use your file, because the switch is off unless something turns it on. `FEATURES=all` does turn it on.

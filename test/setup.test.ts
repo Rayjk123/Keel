@@ -14,6 +14,7 @@ import { asArgv, findTests, setUp, summary } from "../cli/setup.ts";
 import { Snapshots } from "../cli/snapshots.ts";
 import { Store } from "../cli/store.ts";
 import { configure, profile } from "../config.ts";
+import { personalGuidance } from "../features/workspace.ts";
 
 type Reply = { content?: string | null; tool_calls?: unknown[] };
 let script: Reply[] = [];
@@ -410,4 +411,70 @@ test("a file that is not valid JSON is named, with what the parser said", () => 
   assert.throws(() => loadSettings(store), named(store.file("settings.json")));
   assert.throws(() => setUp(store), named(store.file("profile.json")));
   assert.throws(() => loadConfig(store), named(store.file("profile.json")));
+});
+
+test("setup says what will happen to your personal file, and a run does the same", async () => {
+  const file = path.join(process.env.KEEL_HOME!, "AGENTS.md");
+  const p = setUp(store);
+  const line = () => /^Personal: +(.*)$/m.exec(summary(store, p))![1];
+  assert.equal(line(), "none found. Add an AGENTS.md at " + file);
+  assert.equal(personalGuidance(), undefined);
+
+  const full = 256 * 1024;
+  const cases: [
+    string,
+    string | Buffer,
+    string,
+    { size: number; truncated: boolean } | undefined,
+  ][] = [
+    ["empty", "", " (ignored: empty)", undefined],
+    ["normal", "RULE", "", { size: 4, truncated: false }],
+    ["longest kept whole", "x".repeat(4000), "", { size: 4000, truncated: false }],
+    [
+      "one over",
+      "x".repeat(4001),
+      " (found, truncated to 4,000 characters)",
+      { size: 4000, truncated: true },
+    ],
+    [
+      "largest read",
+      "x".repeat(full),
+      " (found, truncated to 4,000 characters)",
+      { size: 4000, truncated: true },
+    ],
+    ["too large", "x".repeat(full + 1), " (ignored: over 256 KB)", undefined],
+    ["null byte", "a\0b", " (ignored: not UTF-8 text)", undefined],
+    ["not UTF-8", Buffer.from([0x61, 0xff, 0xfe]), " (ignored: not UTF-8 text)", undefined],
+  ];
+  for (const [name, content, status, expected] of cases) {
+    fs.writeFileSync(file, content);
+    assert.equal(line(), file + status, name);
+    const got = personalGuidance();
+    assert.deepEqual(got && { size: got.content.length, truncated: got.truncated }, expected, name);
+  }
+
+  fs.writeFileSync(file, "RULE");
+  p.features!.personal_instructions = false;
+  assert.equal(line(), file + " (switched off for this project)");
+
+  fs.rmSync(file);
+  fs.mkdirSync(file);
+  assert.equal(line(), file + " (ignored: not a regular file)");
+  assert.equal(personalGuidance(), undefined);
+});
+
+test("a personal file can be a link, such as one into a dotfiles folder", async () => {
+  const p = setUp(store);
+  const file = path.join(process.env.KEEL_HOME!, "AGENTS.md");
+  const target = path.join(dir, "dotfiles.md");
+  fs.symlinkSync(target, file);
+  assert.match(summary(store, p), /^Personal: +none found/m);
+  assert.equal(personalGuidance(), undefined);
+  fs.writeFileSync(target, "LINKED_RULE");
+  assert.ok(summary(store, p).includes(`Personal:      ${file}\n`));
+  assert.deepEqual(personalGuidance(), {
+    file,
+    content: "LINKED_RULE",
+    truncated: false,
+  });
 });
