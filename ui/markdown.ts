@@ -32,8 +32,10 @@ function parseAlign(row: string): string[] {
 }
 
 // True when every cell of a row is a valid separator cell (--- / :--- / ---: / :---:).
+// Requires at least one cell so an empty row never vacuously passes.
 function isSepRow(row: string): boolean {
-  return parseRow(row).every((c) => /^:?-+:?$/.test(c.trim()));
+  const cells = parseRow(row);
+  return cells.length > 0 && cells.every((c) => /^:?-+:?$/.test(c.trim()));
 }
 
 // Render a buffered set of table lines to HTML.
@@ -83,9 +85,10 @@ export function inlineMd(raw: string): string {
   // Bold (**text** or __text__)
   s = s.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
   s = s.replace(/__([^_\n]+)__/g, "<strong>$1</strong>");
-  // Italic (*text* or _text_), not matching ** or __)
+  // Italic (*text* or _text_). For underscores, require a non-word boundary so
+  // that identifiers like cache_read_tokens are not accidentally italicised.
   s = s.replace(/(?<!\*)\*(?!\*)([^*\n]+?)(?<!\*)\*(?!\*)/g, "<em>$1</em>");
-  s = s.replace(/(?<!_)_(?!_)([^_\n]+?)(?<!_)_(?!_)/g, "<em>$1</em>");
+  s = s.replace(/(?<!\w)_(?!_)([^_\n]+?)_(?!\w)/g, "<em>$1</em>");
   // Restore links and inline code.
   s = s.replace(/\x02L(\d+)\x02/g, (_, i) => links[+i]);
   s = s.replace(/\x02C(\d+)\x02/g, (_, i) => `<code>${codes[+i]}</code>`);

@@ -246,6 +246,18 @@ test("inlineMd: ** is not treated as italic", () => {
   assert.ok(!out.includes("<em>"), `should not be italic; got: ${out}`);
 });
 
+test("inlineMd: underscores in snake_case identifiers are not italicised", () => {
+  const out = inlineMd("cache_read_tokens and cache_write_tokens");
+  assert.ok(!out.includes("<em>"), `snake_case must not produce italic; got: ${out}`);
+  assert.ok(out.includes("cache_read_tokens"), `identifier must be preserved; got: ${out}`);
+});
+
+test("renderMarkdown: table with empty second line does not produce a <table>", () => {
+  const md = "| Header |\n|\n| row |";
+  const out = renderMarkdown(md);
+  assert.ok(!out.includes("<table>"), `empty separator must not produce table; got: ${out}`);
+});
+
 // ── Streaming (unclosed code block) ──────────────────────────────────────────
 
 test("renderMarkdown: unclosed code block at end renders without crashing", () => {
