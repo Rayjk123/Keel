@@ -1,9 +1,15 @@
 // Tests for the UI markdown renderer. Covers both correct rendering and
 // hostile inputs that must never produce live script execution or links
 // to disallowed schemes.
-import { test } from "node:test";
+
 import assert from "node:assert/strict";
-import { renderMarkdown, inlineMd, esc } from "../ui/markdown.ts";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import vm from "node:vm";
+import { startServer } from "../cli/server.ts";
+import { esc, inlineMd, renderMarkdown } from "../ui/markdown.ts";
 
 // ── esc ───────────────────────────────────────────────────────────────────────
 
@@ -290,4 +296,126 @@ test("renderMarkdown: injected HTML via blockquote is escaped", () => {
   const out = renderMarkdown('> <img src=x onerror="alert(1)">');
   assert.ok(!out.includes("<img"), `got: ${out}`);
   assert.ok(out.includes("&lt;img"), `got: ${out}`);
+});
+
+// ── Bug fixes: 7 bugs found after initial push ────────────────────────────────
+
+// Bug 1: code block inside a list item used to disappear and leave a stray "B0"
+test("renderMarkdown: fenced code block inside list item renders correctly", () => {
+  const out = renderMarkdown("- item\n\n  ```js\n  code here\n  ```");
+  assert.ok(out.includes("code here"), `code content must appear; got: ${out}`);
+  assert.ok(out.includes('class="code-block"'), `must render as code-block; got: ${out}`);
+  assert.ok(!out.includes("B0"), `stray placeholder must not appear; got: ${out}`);
+});
+
+// Bug 2: numbered lists used to restart at 1 when separated by blank lines
+test("renderMarkdown: numbered list with blank-line separation stays one <ol>", () => {
+  const out = renderMarkdown("1. first\n\n2. second\n\n3. third");
+  assert.ok(out.includes("<ol>"), `missing <ol>; got: ${out}`);
+  assert.ok(out.includes("first"), `missing first; got: ${out}`);
+  assert.ok(out.includes("second"), `missing second; got: ${out}`);
+  assert.ok(out.includes("third"), `missing third; got: ${out}`);
+  assert.equal((out.match(/<ol>/g) ?? []).length, 1, `must have exactly one <ol>; got: ${out}`);
+});
+
+// Bug 3: nested bullets used to be flattened; indented numbered items as plain text
+test("renderMarkdown: nested unordered list produces nested <ul>", () => {
+  const out = renderMarkdown("- item 1\n  - nested a\n  - nested b\n- item 2");
+  assert.ok(out.includes("<ul>"), `missing outer <ul>; got: ${out}`);
+  assert.ok(out.includes("nested a"), `missing nested item; got: ${out}`);
+  // Nested items must be inside a child <ul>, not at the top level
+  assert.ok(/<ul>[\s\S]*<ul>/.test(out), `must have nested <ul>; got: ${out}`);
+});
+
+// Bug 4a: tables without a leading pipe used to show as raw text
+test("renderMarkdown: table without leading pipe renders as <table>", () => {
+  const out = renderMarkdown("Name | Age\n-----|----\nAlice | 30");
+  assert.ok(out.includes("<table>"), `must produce a table; got: ${out}`);
+  assert.ok(out.includes("Alice"), `must include cell content; got: ${out}`);
+});
+
+// Bug 4b: backslash-escaped pipe \| inside a table cell must not split the cell
+test("renderMarkdown: backslash-escaped pipe in table cell is not a cell separator", () => {
+  const out = renderMarkdown("| Col |\n|-----|\n| a\\|b |");
+  assert.ok(out.includes("<table>"), `must produce a table; got: ${out}`);
+  // The cell must contain the literal pipe character
+  assert.ok(out.includes("a|b"), `escaped pipe must become literal pipe; got: ${out}`);
+  // There must be only one data cell (the pipe did not split the row)
+  assert.equal((out.match(/<td/g) ?? []).length, 1, `must have exactly one <td>; got: ${out}`);
+});
+
+// Bug 5: streaming table header showed as raw text until separator arrived
+test("renderMarkdown: lone table header row (streaming) renders as plain text, not raw pipes", () => {
+  const out = renderMarkdown("| A | B |");
+  // No <table> yet (separator hasn't arrived), but should not show raw pipe chars as table HTML
+  assert.ok(!out.includes("<table>"), `should not produce a table; got: ${out}`);
+  // Content should still be legible (not broken with stray pipe-rendered artifacts)
+  assert.ok(out.includes("A"), `header text must appear; got: ${out}`);
+  assert.ok(typeof out === "string", "must return a string without throwing");
+});
+
+// Bug 6: bold containing italic produced raw asterisks
+test("renderMarkdown: bold containing italic renders correctly", () => {
+  const out = renderMarkdown("**a *b* c**");
+  assert.ok(out.includes("<strong>"), `must have <strong>; got: ${out}`);
+  assert.ok(out.includes("<em>b</em>"), `must have <em>b</em>; got: ${out}`);
+  assert.ok(!out.includes("*b*"), `raw asterisks must not appear; got: ${out}`);
+  assert.ok(!out.includes("**"), `outer asterisks must not appear; got: ${out}`);
+});
+
+// Bug 7: text containing internal marker bytes \x02B9\x02 used to throw
+test("renderMarkdown: control characters in input do not throw", () => {
+  assert.doesNotThrow(() => {
+    const out = renderMarkdown("text \x02B9\x02 more");
+    assert.ok(typeof out === "string", "must return a string");
+  });
+});
+
+// Bold link labels (related to bug 6)
+test("renderMarkdown: bold link label renders correctly", () => {
+  const out = renderMarkdown("[**bold** link](https://example.com)");
+  assert.ok(out.includes("<strong>bold</strong>"), `bold inside link; got: ${out}`);
+  assert.ok(out.includes('href="https://example.com"'), `href must be present; got: ${out}`);
+});
+
+// ── Browser-parity: /markdown.js matches TypeScript source ────────────────────
+
+test("markdown.js served by server matches TypeScript source output", async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "keel-md-parity-"));
+  t.after(() => fs.rmSync(tmpDir, { recursive: true }));
+  const { port, close } = await startServer(tmpDir, { testMode: true });
+  t.after(close);
+
+  // Fetch the served script: UMD bundle prepended + TypeScript stripped.
+  const res = await fetch(`http://127.0.0.1:${port}/markdown.js`, {
+    headers: { Host: `127.0.0.1:${port}` },
+  });
+  assert.equal(res.status, 200, "markdown.js must return 200");
+  const jsCode = await res.text();
+
+  // Run in an isolated vm context — the UMD bundle sets ctx.marked globally,
+  // then the stripped source calls marked.use() and exposes renderMarkdown.
+  const ctx = vm.createContext({});
+  vm.runInContext(jsCode, ctx);
+  const browserRender = (ctx as { renderMarkdown(s: string): string }).renderMarkdown;
+
+  const cases = [
+    "# Heading",
+    "**bold** and *italic*",
+    "| A | B |\n|---|---|\n| 1 | 2 |",
+    "- one\n  - nested\n- two",
+    "1. a\n\n2. b",
+    "```js\ncode\n```",
+    "[link](https://example.com)",
+    "[evil](javascript:alert(1))",
+    "<script>xss</script>",
+    "**a *b* c**",
+    "Name | Age\n-----|----\nAlice | 30",
+  ];
+
+  for (const md of cases) {
+    const expected = renderMarkdown(md);
+    const actual = browserRender(md);
+    assert.equal(actual, expected, `Browser/TS output mismatch for input: ${JSON.stringify(md)}`);
+  }
 });

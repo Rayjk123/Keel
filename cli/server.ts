@@ -6,19 +6,20 @@
 // Each session runs in its own child process (session-worker.ts) so that
 // process.cwd() is correct for every tool call regardless of which project
 // folder the session belongs to.
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { randomBytes } from "node:crypto";
+
 import { fork } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
-import path from "node:path";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type net from "node:net";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig, loadSettings } from "./config.ts";
 import { KEEL_ENV, type Question } from "./guard.ts";
 import { detectConnections, readFolderModel, saveFolderModel } from "./models.ts";
-import { defaults as keelDefaults } from "./setup.ts";
 import { loadPersonal, savePersonal } from "./personal.ts";
-import { readUsageBuckets, readSessionStats, Store } from "./store.ts";
+import { defaults as keelDefaults } from "./setup.ts";
+import { readSessionStats, readUsageBuckets, Store } from "./store.ts";
 
 // A live session: one child process per open session.
 export type ServerSession = {
@@ -142,6 +143,7 @@ export async function startServer(
   // Serve the bundled UI HTML.
   const uiPath = path.resolve(fileURLToPath(import.meta.url), "../../ui/index.html");
   const markdownPath = path.resolve(fileURLToPath(import.meta.url), "../../ui/markdown.ts");
+  const markedUmdPath = path.resolve(fileURLToPath(import.meta.url), "../../ui/marked.umd.js");
   const uiHtml = (): { html: string; nonce: string } => {
     const src = fs.readFileSync(uiPath, "utf8");
     const nonce = randomBytes(16).toString("base64url");
@@ -413,14 +415,22 @@ export async function startServer(
       return;
     }
 
-    // Serve the markdown renderer as a plain browser script (types stripped).
+    // Serve the markdown renderer as a plain browser script.
+    // Prepend the vendored marked UMD bundle (sets window.marked), then strip
+    // TypeScript syntax from markdown.ts so it runs as a plain browser script.
     if (method === "GET" && url.pathname === "/markdown.js") {
+      const umd = fs.readFileSync(markedUmdPath, "utf8");
       const src = fs.readFileSync(markdownPath, "utf8");
       // Strip TypeScript syntax so the file runs as a plain browser script.
-      // Rules are ordered: params → return types → array variable types.
-      const js = src
+      // Rules are ordered: imports → exports → params → return types → array types.
+      const stripped = src
+        // Remove ES module import lines (marked is provided by the UMD bundle).
+        .replace(/^import\s+.*\n/gm, "")
+        // Remove export keyword from function declarations.
         .replace(/^export function /gm, "function ")
-        // Strip single-parameter type annotations: (name: Type) or (name: Type[])
+        // Strip single-parameter type annotations: (name: Type) or (name: Type[]).
+        // NOTE: markdown.ts must use only single-parameter typed functions; multi-
+        // parameter type annotations are not stripped and would break the browser script.
         .replace(/\((\w+): \w+(?:\[\])?\)/g, "($1)")
         // Strip return type annotations: ): Type { or ): Type[] {
         .replace(/\): \w+(?:\[\])?(\s*)\{/g, ")$1{")
@@ -432,7 +442,7 @@ export async function startServer(
         "Content-Type": "text/javascript; charset=utf-8",
         "Cache-Control": "no-cache",
       });
-      res.end(js);
+      res.end(umd + "\n" + stripped);
       return;
     }
 
