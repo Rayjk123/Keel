@@ -23,14 +23,17 @@ type Reply =
     }
   | (() => void);
 const script: Reply[] = [];
+const bodies: string[] = []; // What Keel sent to the model.
 const model = http.createServer(async (req, res) => {
   // Drain the request body. If the connection resets (e.g. the caller was killed
   // mid-request), handle the error so the server stays healthy for subsequent tests.
+  let body = "";
   try {
-    for await (const _chunk of req) void 0;
+    for await (const chunk of req) body += chunk;
   } catch {
     return; // connection was reset; nothing to respond to
   }
+  bodies.push(body);
   const next = script.shift() ?? { content: "done" };
   if (typeof next === "function") return next();
   res.writeHead(200, { "Content-Type": "application/json" });
@@ -55,6 +58,7 @@ const model = http.createServer(async (req, res) => {
 
 // ── Temp project ──────────────────────────────────────────────────────────────
 let tmp = "";
+let keelHome = "";
 let srv: Awaited<ReturnType<typeof startServer>>;
 let token = "";
 let baseUrl = "";
@@ -77,7 +81,9 @@ before(async () => {
   process.env.RETRY_DELAY_MS = "1";
 
   // Write a minimal profile. KEEL_HOME keeps sessions out of the user's real ~/.keel.
-  process.env.KEEL_HOME = path.join(tmp, ".keel");
+  // It stays outside the project, or every snapshot would include all the earlier ones.
+  keelHome = fs.mkdtempSync(path.join(os.tmpdir(), "keel-srv-home-"));
+  process.env.KEEL_HOME = keelHome;
   const store = new Store(tmp);
   fs.mkdirSync(store.folder, { recursive: true });
   fs.writeFileSync(
@@ -113,7 +119,8 @@ afterEach(async () => {
 after(async () => {
   await srv.close();
   model.close();
-  fs.rmSync(tmp, { recursive: true, force: true });
+  for (const dir of [tmp, keelHome])
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   // Restore env.
   for (const k of ["BASE_URL", "API_KEY", "RETRY_DELAY_MS", "KEEL_HOME", "MODEL"]) {
     if (savedEnv[k] !== undefined) process.env[k] = savedEnv[k];
@@ -558,6 +565,22 @@ async function collectSSE(
   return events;
 }
 
+// Sends only once the stream is open, so a fast reply cannot finish before anyone listens.
+async function sendAndCollect(id: string, text: string, timeoutMs?: number) {
+  let sent: Promise<Response> | undefined;
+  const events = await collectSSE(
+    id,
+    (evts) => {
+      sent ??= post(`/api/sessions/${id}/send`, { text });
+      return evts.some((e) => (e as { type: string }).type === "turn_end");
+    },
+    timeoutMs,
+  );
+  assert.ok(sent, "the event stream never opened");
+  assert.equal((await sent).status, 200);
+  return events;
+}
+
 test("allow-always through HTTP: second identical permission is auto-approved in the same session", async () => {
   // The model returns a guarded bash call (git push — risky) on first call,
   // then a simple text reply after the tool result, then another bash call,
@@ -799,39 +822,37 @@ test("send fails gracefully when session file was modified externally", async ()
   // With child processes, the mtime conflict is detected inside the worker when
   // it tries to save after the turn. The error propagates as a turn_end with
   // termination:"error" over SSE rather than as an HTTP 409.
-  script.push({ content: "first reply" });
+  script.push({ content: "first reply" }, { content: "would-overwrite" });
   const { id } = await post("/api/sessions", {}).then((r) => r.json());
+  const send = (text: string) => post(`/api/sessions/${id}/send`, { text });
+  let first: Promise<Response> | undefined;
+  let second: Promise<Response> | undefined;
+  type Event = { type: string; termination?: string };
+  const turnEnds = (evts: unknown[]) => (evts as Event[]).filter((e) => e.type === "turn_end");
 
-  // Run one turn so the session file exists on disk.
-  await new Promise((r) => setTimeout(r, 60));
-  await post(`/api/sessions/${id}/send`, { text: "first" });
-  await collectSSE(id, (evts) => evts.some((e) => (e as { type: string }).type === "turn_end"));
-  await new Promise((r) => setTimeout(r, 200));
-
-  // Simulate an external write (another process saved to the same file).
-  const store = new Store(tmp);
-  const sessionFile = path.join(store.folder, "sessions", id + ".json");
-  const raw = JSON.parse(fs.readFileSync(sessionFile, "utf8")) as {
-    updated: string;
-    turns: number;
-  };
-  raw.updated = new Date().toISOString();
-  raw.turns++;
-  fs.writeFileSync(sessionFile, JSON.stringify(raw));
-
-  // Send now — the HTTP response is 200 OK (the conflict surfaces asynchronously).
-  script.push({ content: "would-overwrite" });
-  const r = await post(`/api/sessions/${id}/send`, { text: "second" });
-  assert.equal(r.status, 200, "HTTP send is accepted; conflict surfaces over SSE");
-
-  // The turn ends with termination:"error" because saving failed.
-  const events = await collectSSE(id, (evts) =>
-    evts.some((e) => (e as { type: string }).type === "turn_end"),
+  // One stream for both turns: connecting again would reload the changed file and hide the conflict.
+  const events = await collectSSE(
+    id,
+    (evts) => {
+      first ??= send("first");
+      if (!second && turnEnds(evts).length) {
+        // Simulate an external write (another process saved to the same file).
+        const sessionFile = path.join(new Store(tmp).folder, "sessions", id + ".json");
+        const raw = JSON.parse(fs.readFileSync(sessionFile, "utf8"));
+        raw.updated = new Date().toISOString();
+        raw.turns++;
+        fs.writeFileSync(sessionFile, JSON.stringify(raw));
+        second = send("second");
+      }
+      return turnEnds(evts).length === 2;
+    },
+    15000,
   );
-  const turnEnd = events.find((e) => (e as { type: string }).type === "turn_end") as
-    | { termination: string }
-    | undefined;
-  assert.equal(turnEnd?.termination, "error", "turn should end with error when save fails");
+  assert.ok(first && second, "the first turn never finished");
+  assert.equal((await second).status, 200, "HTTP send is accepted; conflict surfaces over SSE");
+  const [one, two] = turnEnds(events);
+  assert.notEqual(one.termination, "error");
+  assert.equal(two?.termination, "error", "turn should end with error when save fails");
 });
 
 test("SSE reconnect to idle session reloads externally modified file and broadcasts session_updated", async () => {
@@ -937,12 +958,7 @@ test("crashed worker broadcasts an error event and session can be reopened", asy
 
   // Send a message on the reopened session — verify it still works.
   script.push({ content: "back online" });
-  await post(`/api/sessions/${id}/send`, { text: "are you still there?" });
-  const afterEvents = await collectSSE(
-    id,
-    (evts) => evts.some((e) => (e as { type: string }).type === "turn_end"),
-    15000,
-  );
+  const afterEvents = await sendAndCollect(id, "are you still there?", 15000);
   assert.ok(
     afterEvents.some((e) => (e as { type: string }).type === "turn_end"),
     "should get turn_end after sending to reopened session",
@@ -1980,5 +1996,41 @@ test("'Use for new sessions' keeps project hookDefs and hooks still run after mo
     );
   } finally {
     cleanup();
+  }
+});
+
+test("personal instructions reach the model from a web session, before the project's own", async () => {
+  const personal = path.join(keelHome, "AGENTS.md");
+  const project = path.join(tmp, "AGENTS.md");
+  const file = new Store(tmp).file("profile.json");
+  const before = fs.readFileSync(file, "utf8");
+  const ask = async () => {
+    script.length = bodies.length = 0;
+    const { id } = await post("/api/sessions", {}).then((r) => r.json());
+    await sendAndCollect(id, "hello");
+    assert.ok(bodies.length);
+    return bodies[0];
+  };
+  fs.writeFileSync(personal, "PERSONAL_RULE");
+  fs.writeFileSync(project, "PROJECT_RULE");
+  try {
+    const features = { native_tools: true, instructions: { control: "harness" } };
+    const use = (personal_instructions: boolean) =>
+      fs.writeFileSync(
+        file,
+        JSON.stringify({ ...JSON.parse(before), features: { ...features, personal_instructions } }),
+      );
+    use(true);
+    const on = await ask();
+    assert.ok(on.includes("PERSONAL_RULE"));
+    assert.ok(on.indexOf("PERSONAL_RULE") < on.indexOf("PROJECT_RULE"));
+    use(false);
+    const off = await ask();
+    assert.ok(off.includes("PROJECT_RULE"));
+    assert.ok(!off.includes("PERSONAL_RULE"));
+  } finally {
+    fs.writeFileSync(file, before);
+    fs.rmSync(personal, { force: true });
+    fs.rmSync(project, { force: true });
   }
 });
