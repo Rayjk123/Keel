@@ -11,6 +11,27 @@ import { setUp } from "../cli/setup.ts";
 import { startServer } from "../cli/server.ts";
 import { appendUsage, readUsageBuckets, readSessionStats, Store } from "../cli/store.ts";
 
+// Helper to create a Chat pointing at a temporary home with the given model port.
+function makeChatEnv(tmpDir: string, mPort: number) {
+  const keelHome = path.join(tmpDir, "home");
+  const projDir = path.join(tmpDir, "proj");
+  fs.mkdirSync(projDir, { recursive: true });
+  process.env.KEEL_HOME = keelHome;
+  process.env.BASE_URL = `http://127.0.0.1:${mPort}/v1`;
+  process.env.API_KEY = "test";
+  process.env.MODEL = "test-model";
+  const store = new Store(projDir);
+  setUp(store);
+  const profileFile = store.file("profile.json");
+  const p = JSON.parse(fs.readFileSync(profileFile, "utf8")) as object;
+  fs.writeFileSync(
+    profileFile,
+    JSON.stringify({ ...p, model: "test-model", connection: "openai" }),
+  );
+  const config = loadConfig(store);
+  return { store, config, keelHome };
+}
+
 // ── Shared setup ──────────────────────────────────────────────────────────────
 
 // Scripted model server — returns a minimal chat-completions response.
@@ -642,6 +663,98 @@ test("/api/sessions/:id/usage — returns session stats", async () => {
   } finally {
     if (prevKeelHome === undefined) delete process.env.KEEL_HOME;
     else process.env.KEEL_HOME = prevKeelHome;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("chat.addPausedMs reduces recorded durationMs — permission wait time is excluded", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "keel-pause-test-"));
+  const prevEnv: Record<string, string | undefined> = {};
+  for (const k of ["KEEL_HOME", "BASE_URL", "API_KEY", "MODEL"]) prevEnv[k] = process.env[k];
+  try {
+    // Model server that takes ~40 ms to reply, giving room to inject addPausedMs.
+    const slowModel = http.createServer((_req, res) => {
+      setTimeout(() => {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            choices: [{ message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+            usage: { prompt_tokens: 10, completion_tokens: 5 },
+          }),
+        );
+      }, 40);
+    });
+    const slowPort = await new Promise<number>((r) =>
+      slowModel.listen(0, "127.0.0.1", () => r((slowModel.address() as { port: number }).port)),
+    );
+    try {
+      const { store, config } = makeChatEnv(tmpDir, slowPort);
+      const chat = new Chat(config, store);
+
+      // After 10 ms (while fetch is in-flight), inject a 5-second permission pause.
+      const injectHandle = setTimeout(() => chat.addPausedMs(5_000), 10);
+      await chat.send("hello");
+      clearTimeout(injectHandle);
+
+      const stats = readSessionStats(chat.saved.id);
+      // durationMs = max(0, ~40ms wall - 5000ms pause) ≈ 0, far below 5000.
+      assert.ok(stats.durationMs >= 0, "durationMs must not be negative");
+      assert.ok(
+        stats.durationMs < 5_000,
+        `durationMs (${stats.durationMs}) should not include the 5 s permission wait`,
+      );
+    } finally {
+      await new Promise<void>((r) => slowModel.close(() => r()));
+    }
+  } finally {
+    for (const [k, v] of Object.entries(prevEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("/api/sessions/:id/usage — hasOlderTurns true for session with turns but no usage records", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "keel-older-turns-"));
+  const prevEnv: Record<string, string | undefined> = {};
+  for (const k of ["KEEL_HOME", "BASE_URL", "API_KEY", "MODEL"]) prevEnv[k] = process.env[k];
+  try {
+    const { store, config, keelHome } = makeChatEnv(tmpDir, modelPort);
+    // Create a session with 2 turns on disk but write no usage records for it.
+    const chat = new Chat(config, store);
+    chat.saved.turns = 2;
+    chat.save();
+    const sessionId = chat.saved.id;
+
+    // Server is running with globalKeelHome; switch it to our temp home for this request.
+    // We use the global server but point its KEEL_HOME env at our tmp dir via the endpoint.
+    // Instead: start a fresh server for this test.
+    const proj2 = path.join(tmpDir, "proj2");
+    fs.mkdirSync(proj2, { recursive: true });
+    // Point the fresh server at our keelHome so it can find the session.
+    const prevGlobalHome = process.env.KEEL_HOME;
+    process.env.KEEL_HOME = keelHome;
+    const srv2 = await startServer(proj2, { testMode: true });
+    const html2 = await fetch(srv2.url + "/").then((r) => r.text());
+    const m2 = html2.match(/const TOKEN = "([0-9a-f]+)"/);
+    assert.ok(m2, "token not found");
+    const tok2 = m2![1];
+    try {
+      const r = await fetch(`${srv2.url}/api/sessions/${sessionId}/usage?token=${tok2}`);
+      assert.equal(r.status, 200);
+      const data = (await r.json()) as { hasOlderTurns: boolean; requests: number };
+      assert.equal(data.requests, 0);
+      assert.equal(data.hasOlderTurns, true);
+    } finally {
+      await srv2.close();
+      process.env.KEEL_HOME = prevGlobalHome ?? globalKeelHome;
+    }
+  } finally {
+    for (const [k, v] of Object.entries(prevEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

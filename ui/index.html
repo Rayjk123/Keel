@@ -357,7 +357,7 @@ a{color:var(--accent)}
 /* Per-session token stats strip */
 #session-stats{
   display:none;font-size:11px;color:var(--muted);padding:4px 2px 0;
-  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.4;
+  line-height:1.6;
 }
 
 /* ── Model picker dropdown ────────────────────────────────────────────────── */
@@ -647,7 +647,7 @@ button:focus-visible{outline:2px solid var(--accent)}
             <button type="button" id="model-btn" title="Switch model" aria-label="Current model">—</button>
             <button type="button" id="send-btn" disabled aria-label="Send message" title="Send (Enter)">&#x2191;</button>
           </div>
-          <div id="session-stats" aria-label="Session token usage"></div>
+          <div id="session-stats" role="status"></div>
         </div>
         <div id="input-hint">Enter to send · Shift+Enter for new line</div>
       </div>
@@ -1055,21 +1055,29 @@ async function refreshSessionStats(id) {
   let stats;
   try {
     const r = await getWithToken(`/api/sessions/${id}/usage`);
+    if (id !== currentId) return; // stale — session switched while fetch was in-flight
     stats = await r.json();
   } catch { return; }
+  if (id !== currentId) return;
   if (stats.input === null && stats.output === null && stats.requests === 0) {
-    el.style.display = "none"; el.textContent = ""; return;
+    if (stats.hasOlderTurns) {
+      el.textContent = "No usage data for turns before tracking was added";
+      el.style.display = "block";
+    } else {
+      el.style.display = "none"; el.textContent = "";
+    }
+    return;
   }
   const total = (stats.input !== null && stats.output !== null)
     ? stats.input + stats.output : null;
   const parts = [
-    "in " + (stats.input !== null ? fmt(stats.input) : "—"),
-    "out " + (stats.output !== null ? fmt(stats.output) : "—"),
-    "cached " + (stats.cacheRead !== null ? fmt(stats.cacheRead) : "—"),
-    "total " + (total !== null ? fmt(total) : "—"),
+    (stats.input !== null ? fmt(stats.input) : "—") + " input",
+    (stats.output !== null ? fmt(stats.output) : "—") + " output",
+    (stats.cacheRead !== null ? fmt(stats.cacheRead) : "—") + " cached",
+    (total !== null ? fmt(total) : "—") + " total",
   ];
-  if (stats.requests > 0) parts.push(stats.requests + " req");
-  if (stats.durationMs > 0) parts.push(fmtDur(stats.durationMs));
+  if (stats.requests > 0) parts.push(stats.requests + " requests");
+  if (stats.durationMs > 0) parts.push(fmtDur(stats.durationMs) + " working");
   if (stats.partial > 0) parts.push(stats.partial + " not counted");
   el.textContent = parts.join(" · ");
   el.style.display = "block";
@@ -1077,7 +1085,7 @@ async function refreshSessionStats(id) {
     el.title = stats.byModel.map((m) => {
       const t = (m.input !== null && m.output !== null) ? fmt(m.input + m.output) : "—";
       return m.model + ": " + t;
-    }).join(" / ");
+    }).join(", ");
   } else {
     el.title = "";
   }
@@ -2497,21 +2505,24 @@ function fmtHourLabel(key) {
 }
 
 async function loadUsage() {
-  const url = `/api/usage?token=${TOKEN}&period=${usagePeriod}&tz=${encodeURIComponent(usageTz)}`;
+  const period = usagePeriod; // capture before async so we can detect a switch mid-flight
+  const url = `/api/usage?token=${TOKEN}&period=${period}&tz=${encodeURIComponent(usageTz)}`;
   let data;
   try {
     const r = await fetch(url);
+    if (period !== usagePeriod) return; // stale — user switched period while request was in-flight
     data = await r.json();
   } catch {
     $("usage-body").innerHTML = '<p class="usage-empty">Could not load usage data.</p>';
     return;
   }
+  if (period !== usagePeriod) return;
   const buckets = data.buckets ?? [];
   if (!buckets.length) {
     $("usage-body").innerHTML = '<p class="usage-empty">No usage recorded yet. Usage is tracked from this version forward — older sessions will not appear.</p>';
     return;
   }
-  const isHourly = usagePeriod === "hourly";
+  const isHourly = period === "hourly";
   const rows = buckets.map((b) => {
     const label = isHourly ? fmtHourLabel(b.key) : fmtDayLabel(b.key);
     const total = (b.input !== null && b.output !== null) ? b.input + b.output : null;

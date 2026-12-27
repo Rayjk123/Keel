@@ -28,6 +28,10 @@ export class Chat {
   readonly spent = { requests: 0, input: 0, output: 0 };
   private listeners: Listeners;
   private running?: AbortController;
+  private pausedMs = 0;
+  addPausedMs(ms: number): void {
+    this.pausedMs += ms;
+  }
 
   readonly changes: Change[];
   private snapshots?: Snapshots;
@@ -131,6 +135,7 @@ export class Chat {
     if (this.running) throw Error("still working on the last message");
     const controller = (this.running = new AbortController());
     const sendStartMs = Date.now();
+    this.pausedMs = 0;
     let usageRecorded = false;
     this.saved.title ||= text.trim().split("\n")[0].slice(0, 80);
     this.saved.turns++;
@@ -214,7 +219,7 @@ export class Chat {
         partial,
         sessionId: this.saved.id,
         steps: turn.usage.steps,
-        durationMs: Date.now() - sendStartMs,
+        durationMs: Math.max(0, Date.now() - sendStartMs - this.pausedMs),
       });
       usageRecorded = true;
       return turn;
@@ -230,7 +235,7 @@ export class Chat {
           model: this.config.model,
           partial: true,
           sessionId: this.saved.id,
-          durationMs: Date.now() - sendStartMs,
+          durationMs: Math.max(0, Date.now() - sendStartMs - this.pausedMs),
         });
       this.running = undefined;
     }
