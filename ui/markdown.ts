@@ -97,31 +97,6 @@ function findUnclosedFence(raw: string): number {
   return inFence ? fenceStart : -1;
 }
 
-// Return the char offset of trailing table-header rows at the end of raw that
-// have no separator row following them (i.e. a streaming/partial table). Returns
-// -1 when the last pipe-line block already has a separator (marked handles it),
-// or when there are no trailing pipe lines.
-function findStreamingTableHeader(raw: string): number {
-  const lines = raw.split("\n");
-  let last = lines.length - 1;
-  while (last >= 0 && lines[last].trim() === "") last--;
-  if (last < 0) return -1;
-  const lastLine = lines[last].trim();
-  if (!lastLine.startsWith("|")) return -1;
-  // A separator row looks like |---|---| — if the last line is one, the table is
-  // complete and marked will handle it correctly.
-  if (/^\|[\s:]*-/.test(lastLine)) return -1;
-  // Walk backward over consecutive pipe lines (not separators).
-  let first = last;
-  while (first > 0) {
-    const prev = lines[first - 1].trim();
-    if (!prev.startsWith("|")) break;
-    if (/^\|[\s:]*-/.test(prev)) return -1; // separator in block → complete table
-    first--;
-  }
-  return lines.slice(0, first).join("\n").length + (first > 0 ? 1 : 0);
-}
-
 export function renderMarkdown(raw: string): string {
   // Handle streaming: when a fenced code block has opened but not yet closed,
   // render the partial block ourselves rather than passing it to marked.
@@ -134,13 +109,6 @@ export function renderMarkdown(raw: string): string {
     const firstNewline = fenceContent.indexOf("\n");
     const streamCode = firstNewline === -1 ? "" : fenceContent.slice(firstNewline + 1);
     streamingHtml = `<div class="code-block code-block--streaming"><button type="button" class="copy-btn" data-code="${esc(streamCode)}">Copy</button><pre>${esc(streamCode.replace(/\n$/, ""))}</pre></div>`;
-  }
-  // Hide a trailing partial table header (no separator row yet) so the user
-  // doesn't see a brief flash of raw `| col | col |` text before the separator
-  // arrives on the next streaming frame.
-  const tableHeaderStart = findStreamingTableHeader(mainRaw);
-  if (tableHeaderStart !== -1) {
-    mainRaw = mainRaw.slice(0, tableHeaderStart);
   }
   return String(marked.parse(mainRaw)) + streamingHtml;
 }

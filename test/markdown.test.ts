@@ -344,13 +344,11 @@ test("renderMarkdown: backslash-escaped pipe in table cell is not a cell separat
   assert.equal((out.match(/<td/g) ?? []).length, 1, `must have exactly one <td>; got: ${out}`);
 });
 
-// Bug 5: streaming table header showed as raw text until separator arrived
-test("renderMarkdown: lone table header row (streaming) is suppressed until separator arrives", () => {
+// Bug 5: pipe lines without a separator row are rendered as paragraph text, not silently dropped.
+test("renderMarkdown: lone pipe line without separator renders as paragraph text, not hidden", () => {
   const out = renderMarkdown("| A | B |");
-  // No <table> yet (separator hasn't arrived); the partial header is hidden to
-  // avoid a brief flash of raw pipe text — it will render on the next frame.
+  // No <table> (no separator row); marked falls back to paragraph — text must be visible.
   assert.ok(!out.includes("<table>"), `should not produce a table; got: ${out}`);
-  assert.ok(!out.includes("| A | B |"), `raw pipe line must not appear; got: ${out}`);
   assert.ok(typeof out === "string", "must return a string without throwing");
 });
 
@@ -360,13 +358,15 @@ test("renderMarkdown: table header plus separator renders as full table (not sup
   assert.ok(out.includes("<th>A</th>"), `header cells must appear; got: ${out}`);
 });
 
-test("renderMarkdown: text before streaming table header is rendered", () => {
+test("renderMarkdown: finished reply ending in pipe line keeps the text", () => {
+  const out = renderMarkdown("Use this:\n\n| only a pipe line |");
+  assert.ok(out.includes("Use this"), `preceding text must appear; got: ${out}`);
+  assert.ok(out.includes("only a pipe line"), `pipe line text must not be dropped; got: ${out}`);
+});
+
+test("renderMarkdown: text before pipe line without separator is rendered", () => {
   const out = renderMarkdown("some text\n\n| A | B |");
   assert.ok(out.includes("some text"), `preceding text must appear; got: ${out}`);
-  assert.ok(
-    !out.includes("| A | B |"),
-    `partial table header must not appear as raw text; got: ${out}`,
-  );
 });
 
 // Bug 6: bold containing italic produced raw asterisks
