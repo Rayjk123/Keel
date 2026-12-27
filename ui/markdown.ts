@@ -10,6 +10,62 @@ export function esc(s: unknown): string {
     .replace(/"/g, "&quot;");
 }
 
+// Split a table row into trimmed cell strings, handling leading/trailing pipes.
+function parseRow(row: string): string[] {
+  const cells = row.split("|");
+  if (cells[0].trim() === "") cells.shift();
+  if (cells.length > 0 && cells[cells.length - 1].trim() === "") cells.pop();
+  return cells.map((c) => c.trim());
+}
+
+// Derive per-column alignment from a separator row (e.g. |:---|:---:|---:|).
+function parseAlign(row: string): string[] {
+  return parseRow(row).map((c) => {
+    const t = c.trim();
+    const left = t.startsWith(":");
+    const right = t.endsWith(":");
+    if (left && right) return "center";
+    if (right) return "right";
+    if (left) return "left";
+    return "";
+  });
+}
+
+// True when every cell of a row is a valid separator cell (--- / :--- / ---: / :---:).
+function isSepRow(row: string): boolean {
+  return parseRow(row).every((c) => /^:?-+:?$/.test(c.trim()));
+}
+
+// Render a buffered set of table lines to HTML.
+// Falls back to plain paragraphs if the lines don't form a valid GFM table.
+function renderTable(tableLines: string[]): string {
+  if (tableLines.length < 2 || !isSepRow(tableLines[1])) {
+    return tableLines.map((l) => "<p>" + inlineMd(l) + "</p>").join("");
+  }
+  const headers = parseRow(tableLines[0]);
+  const aligns = parseAlign(tableLines[1]);
+  const html: string[] = ['<div class="table-wrap"><table><thead><tr>'];
+  for (let i = 0; i < headers.length; i++) {
+    const a = aligns[i] || "";
+    html.push(`<th${a ? ` style="text-align:${a}"` : ""}>${inlineMd(headers[i])}</th>`);
+  }
+  html.push("</tr></thead><tbody>");
+  for (let r = 2; r < tableLines.length; r++) {
+    const rowStr = tableLines[r];
+    if (!rowStr.trim()) continue;
+    const cells = parseRow(rowStr);
+    html.push("<tr>");
+    for (let i = 0; i < headers.length; i++) {
+      const a = aligns[i] || "";
+      const cell = cells[i] ?? "";
+      html.push(`<td${a ? ` style="text-align:${a}"` : ""}>${inlineMd(cell)}</td>`);
+    }
+    html.push("</tr>");
+  }
+  html.push("</tbody></table></div>");
+  return html.join("");
+}
+
 export function inlineMd(raw: string): string {
   const codes: string[] = [];
   const links: string[] = [];
@@ -27,31 +83,74 @@ export function inlineMd(raw: string): string {
   // Bold (**text** or __text__)
   s = s.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
   s = s.replace(/__([^_\n]+)__/g, "<strong>$1</strong>");
-  // Restore links and inline code
+  // Italic (*text* or _text_), not matching ** or __)
+  s = s.replace(/(?<!\*)\*(?!\*)([^*\n]+?)(?<!\*)\*(?!\*)/g, "<em>$1</em>");
+  s = s.replace(/(?<!_)_(?!_)([^_\n]+?)(?<!_)_(?!_)/g, "<em>$1</em>");
+  // Restore links and inline code.
   s = s.replace(/\x02L(\d+)\x02/g, (_, i) => links[+i]);
   s = s.replace(/\x02C(\d+)\x02/g, (_, i) => `<code>${codes[+i]}</code>`);
   return s;
 }
 
 export function renderMarkdown(raw: string): string {
-  // 1. Extract fenced code blocks first.
+  // 1. Extract closed fenced code blocks first.
   const blocks: { lang: string; code: string }[] = [];
   raw = raw.replace(/```([^\n]*)\n([\s\S]*?)```/g, (_, lang, code) => {
     blocks.push({ lang: lang.trim(), code });
     return "\x02B" + (blocks.length - 1) + "\x02";
   });
 
+  // 2. Detect a streaming (unclosed) fenced code block at the end.
+  //    After closed blocks are extracted, any remaining line starting with ```
+  //    is an unclosed fence.
+  let streamingLang = "";
+  let streamingCode = "";
+  const rawLines = raw.split("\n");
+  const fenceIdx = rawLines.findIndex((l) => l.startsWith("```"));
+  if (fenceIdx !== -1) {
+    streamingLang = rawLines[fenceIdx].slice(3).trim();
+    streamingCode = rawLines.slice(fenceIdx + 1).join("\n");
+    raw = rawLines.slice(0, fenceIdx).join("\n");
+  }
+
+  // 3. Process lines into HTML blocks.
   const lines = raw.split("\n");
   const out: string[] = [];
-  let inList = false;
+  let inUl = false;
+  let inOl = false;
+  let inBlockquote = false;
+  const tableLines: string[] = [];
+
+  const flushLists = () => {
+    if (inUl) {
+      out.push("</ul>");
+      inUl = false;
+    }
+    if (inOl) {
+      out.push("</ol>");
+      inOl = false;
+    }
+  };
+  const flushBlockquote = () => {
+    if (inBlockquote) {
+      out.push("</blockquote>");
+      inBlockquote = false;
+    }
+  };
+  const flushTable = () => {
+    if (tableLines.length > 0) {
+      out.push(renderTable(tableLines.slice()));
+      tableLines.length = 0;
+    }
+  };
 
   for (const line of lines) {
+    // Code block placeholder.
     const bm = line.match(/^\x02B(\d+)\x02$/);
     if (bm) {
-      if (inList) {
-        out.push("</ul>");
-        inList = false;
-      }
+      flushLists();
+      flushBlockquote();
+      flushTable();
       const { code } = blocks[+bm[1]];
       const safe = esc(code.replace(/\n$/, ""));
       out.push(
@@ -59,26 +158,96 @@ export function renderMarkdown(raw: string): string {
       );
       continue;
     }
-    if (/^[ \t]*[-*] /.test(line)) {
-      if (!inList) {
-        out.push("<ul>");
-        inList = true;
+
+    // Table line: a row of cells separated by pipes.
+    if (/^\s*\|/.test(line)) {
+      flushLists();
+      flushBlockquote();
+      tableLines.push(line);
+      continue;
+    }
+    // Non-table line flushes any buffered table rows.
+    flushTable();
+
+    // Horizontal rule (3+ dashes, stars, or underscores, nothing else on line).
+    if (/^(\*{3,}|-{3,}|_{3,})\s*$/.test(line)) {
+      flushLists();
+      flushBlockquote();
+      out.push("<hr>");
+      continue;
+    }
+
+    // ATX heading (1–6 # characters followed by a space and content).
+    const hm = line.match(/^(#{1,6}) (.*)/);
+    if (hm) {
+      flushLists();
+      flushBlockquote();
+      const level = hm[1].length;
+      out.push(`<h${level}>${inlineMd(hm[2])}</h${level}>`);
+      continue;
+    }
+
+    // Blockquote.
+    if (/^> ?/.test(line)) {
+      flushLists();
+      if (!inBlockquote) {
+        out.push("<blockquote>");
+        inBlockquote = true;
       }
-      out.push("<li>" + inlineMd(line.replace(/^[ \t]*[-*] /, "")) + "</li>");
+      const content = line.replace(/^> ?/, "");
+      if (content.trim()) out.push("<p>" + inlineMd(content) + "</p>");
       continue;
     }
-    if (inList) {
-      out.push("</ul>");
-      inList = false;
-    }
-    if (line.trim() === "") {
-      // Blank lines are paragraph separators, not line breaks.
-      // Adjacent <p> elements already have margin; nothing extra needed.
+    flushBlockquote();
+
+    // Ordered list item.
+    const olm = line.match(/^(\d+)\. (.*)/);
+    if (olm) {
+      if (inUl) {
+        out.push("</ul>");
+        inUl = false;
+      }
+      if (!inOl) {
+        out.push("<ol>");
+        inOl = true;
+      }
+      out.push("<li>" + inlineMd(olm[2]) + "</li>");
       continue;
     }
+
+    // Unordered list item (-, *, or + with a space).
+    if (/^[ \t]*[-*+] /.test(line)) {
+      if (inOl) {
+        out.push("</ol>");
+        inOl = false;
+      }
+      if (!inUl) {
+        out.push("<ul>");
+        inUl = true;
+      }
+      out.push("<li>" + inlineMd(line.replace(/^[ \t]*[-*+] /, "")) + "</li>");
+      continue;
+    }
+
+    // Blank line is a paragraph separator; end any open list.
+    flushLists();
+    if (line.trim() === "") continue;
+
     out.push("<p>" + inlineMd(line) + "</p>");
   }
-  if (inList) out.push("</ul>");
+
+  // Flush any still-open blocks.
+  flushLists();
+  flushBlockquote();
+  flushTable();
+
+  // 4. Render a streaming in-progress code block (no closing fence yet).
+  if (streamingCode || streamingLang) {
+    const safe = esc(streamingCode.replace(/\n$/, ""));
+    out.push(
+      `<div class="code-block code-block--streaming"><button type="button" class="copy-btn" data-code="${esc(streamingCode)}">Copy</button><pre>${safe}</pre></div>`,
+    );
+  }
 
   return out
     .join("")

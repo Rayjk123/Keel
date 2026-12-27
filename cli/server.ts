@@ -417,14 +417,17 @@ export async function startServer(
     if (method === "GET" && url.pathname === "/markdown.js") {
       const src = fs.readFileSync(markdownPath, "utf8");
       // Strip TypeScript syntax so the file runs as a plain browser script.
-      // This handles the specific annotations in markdown.ts; keep in sync if types change.
+      // Rules are ordered: params → return types → array variable types.
       const js = src
         .replace(/^export function /gm, "function ")
-        .replace(/\(s: unknown\)/g, "(s)")
-        .replace(/\(raw: string\)/g, "(raw)")
-        .replace(/: string(\s*)\{/g, "$1{")
-        .replace(/const (codes|links|out): string\[\]/g, "const $1")
-        .replace(/const blocks: \{ lang: string; code: string \}\[\]/g, "const blocks");
+        // Strip single-parameter type annotations: (name: Type) or (name: Type[])
+        .replace(/\((\w+): \w+(?:\[\])?\)/g, "($1)")
+        // Strip return type annotations: ): Type { or ): Type[] {
+        .replace(/\): \w+(?:\[\])?(\s*)\{/g, ")$1{")
+        // Strip typed array variable declarations: const/let name: Type[]
+        .replace(/\b(const|let) (\w+): \w+\[\]/g, "$1 $2")
+        // Strip typed object-array declarations: const/let name: { ... }[]
+        .replace(/\b(const|let) (\w+): \{[^}]+\}\[\]/g, "$1 $2");
       res.writeHead(200, {
         "Content-Type": "text/javascript; charset=utf-8",
         "Cache-Control": "no-cache",

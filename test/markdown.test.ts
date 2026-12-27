@@ -110,3 +110,172 @@ test("inlineMd: & in link URL is encoded once, not twice", () => {
   assert.ok(out.includes('href="https://example.com?a=1&amp;b=2"'), `& encoded once; got: ${out}`);
   assert.ok(!out.includes("&amp;amp;"), `& must not be double-encoded; got: ${out}`);
 });
+
+// ── Headings ──────────────────────────────────────────────────────────────────
+
+test("renderMarkdown: h1 heading renders <h1>", () => {
+  const out = renderMarkdown("# Main heading");
+  assert.ok(out.includes("<h1>Main heading</h1>"), `got: ${out}`);
+});
+
+test("renderMarkdown: h2 heading renders <h2>", () => {
+  const out = renderMarkdown("## Section");
+  assert.ok(out.includes("<h2>Section</h2>"), `got: ${out}`);
+});
+
+test("renderMarkdown: h3 through h6 headings render correct tags", () => {
+  for (let n = 3; n <= 6; n++) {
+    const hashes = "#".repeat(n);
+    const out = renderMarkdown(`${hashes} Heading ${n}`);
+    assert.ok(out.includes(`<h${n}>Heading ${n}</h${n}>`), `h${n} failed; got: ${out}`);
+  }
+});
+
+test("renderMarkdown: heading content is escaped", () => {
+  const out = renderMarkdown("# <script>evil</script>");
+  assert.ok(!out.includes("<script>"), `got: ${out}`);
+  assert.ok(out.includes("&lt;script&gt;"), `got: ${out}`);
+});
+
+test("renderMarkdown: heading with inline bold renders correctly", () => {
+  const out = renderMarkdown("## **Bold** title");
+  assert.ok(out.includes("<h2><strong>Bold</strong> title</h2>"), `got: ${out}`);
+});
+
+// ── Tables ────────────────────────────────────────────────────────────────────
+
+test("renderMarkdown: basic table renders thead and tbody", () => {
+  const md = "| Name | Age |\n|------|-----|\n| Alice | 30 |\n| Bob | 25 |";
+  const out = renderMarkdown(md);
+  assert.ok(out.includes("<table>"), `missing <table>; got: ${out}`);
+  assert.ok(out.includes("<thead>"), `missing <thead>; got: ${out}`);
+  assert.ok(out.includes("<tbody>"), `missing <tbody>; got: ${out}`);
+  assert.ok(out.includes("<th>Name</th>"), `missing header; got: ${out}`);
+  assert.ok(out.includes("<td>Alice</td>"), `missing cell; got: ${out}`);
+  assert.ok(out.includes("<td>Bob</td>"), `missing cell; got: ${out}`);
+});
+
+test("renderMarkdown: table is wrapped in .table-wrap for scrolling", () => {
+  const md = "| A | B |\n|---|---|\n| 1 | 2 |";
+  const out = renderMarkdown(md);
+  assert.ok(out.includes('class="table-wrap"'), `missing table-wrap; got: ${out}`);
+  assert.ok(
+    out.match(/<div class="table-wrap"><table>/),
+    `table-wrap must wrap table; got: ${out}`,
+  );
+});
+
+test("renderMarkdown: table column alignment is applied", () => {
+  const md = "| Left | Center | Right |\n|:-----|:------:|------:|\n| a | b | c |";
+  const out = renderMarkdown(md);
+  assert.ok(out.includes('style="text-align:left"'), `left align; got: ${out}`);
+  assert.ok(out.includes('style="text-align:center"'), `center align; got: ${out}`);
+  assert.ok(out.includes('style="text-align:right"'), `right align; got: ${out}`);
+});
+
+test("renderMarkdown: table cell content is HTML-escaped", () => {
+  const md = "| Col |\n|-----|\n| <b>bold</b> |";
+  const out = renderMarkdown(md);
+  assert.ok(!out.includes("<b>"), `HTML in cell must be escaped; got: ${out}`);
+  assert.ok(out.includes("&lt;b&gt;"), `got: ${out}`);
+});
+
+test("renderMarkdown: pipe-only lines without separator are not a table", () => {
+  const md = "| just one line |";
+  const out = renderMarkdown(md);
+  // Falls back to plain paragraph — no <table> element
+  assert.ok(!out.includes("<table>"), `should not produce table; got: ${out}`);
+});
+
+// ── Horizontal rules ──────────────────────────────────────────────────────────
+
+test("renderMarkdown: --- renders <hr>", () => {
+  const out = renderMarkdown("---");
+  assert.ok(out.includes("<hr>"), `got: ${out}`);
+});
+
+test("renderMarkdown: *** renders <hr>", () => {
+  const out = renderMarkdown("***");
+  assert.ok(out.includes("<hr>"), `got: ${out}`);
+});
+
+test("renderMarkdown: ___ renders <hr>", () => {
+  const out = renderMarkdown("___");
+  assert.ok(out.includes("<hr>"), `got: ${out}`);
+});
+
+// ── Blockquotes ───────────────────────────────────────────────────────────────
+
+test("renderMarkdown: blockquote renders <blockquote>", () => {
+  const out = renderMarkdown("> Wise words");
+  assert.ok(out.includes("<blockquote>"), `got: ${out}`);
+  assert.ok(out.includes("Wise words"), `got: ${out}`);
+  assert.ok(out.includes("</blockquote>"), `got: ${out}`);
+});
+
+test("renderMarkdown: blockquote content is escaped", () => {
+  const out = renderMarkdown("> <script>alert()</script>");
+  assert.ok(!out.includes("<script>"), `got: ${out}`);
+});
+
+// ── Ordered lists ─────────────────────────────────────────────────────────────
+
+test("renderMarkdown: ordered list renders <ol><li>", () => {
+  const out = renderMarkdown("1. First\n2. Second\n3. Third");
+  assert.ok(out.includes("<ol>"), `got: ${out}`);
+  assert.ok(out.includes("<li>First</li>"), `got: ${out}`);
+  assert.ok(out.includes("<li>Second</li>"), `got: ${out}`);
+  assert.ok(out.includes("</ol>"), `got: ${out}`);
+});
+
+// ── Italic ────────────────────────────────────────────────────────────────────
+
+test("inlineMd: *text* renders <em>", () => {
+  const out = inlineMd("*italic*");
+  assert.ok(out.includes("<em>italic</em>"), `got: ${out}`);
+});
+
+test("inlineMd: _text_ renders <em>", () => {
+  const out = inlineMd("_italic_");
+  assert.ok(out.includes("<em>italic</em>"), `got: ${out}`);
+});
+
+test("inlineMd: ** is not treated as italic", () => {
+  const out = inlineMd("**bold**");
+  assert.ok(out.includes("<strong>bold</strong>"), `got: ${out}`);
+  assert.ok(!out.includes("<em>"), `should not be italic; got: ${out}`);
+});
+
+// ── Streaming (unclosed code block) ──────────────────────────────────────────
+
+test("renderMarkdown: unclosed code block at end renders without crashing", () => {
+  const partial = "Some text\n```python\ndef hello():\n    print('hi')";
+  const out = renderMarkdown(partial);
+  assert.ok(out.includes("def hello"), `code content must appear; got: ${out}`);
+  assert.ok(out.includes('class="code-block'), `must render as code-block; got: ${out}`);
+  assert.ok(!out.includes("```"), `raw fence markers must not appear; got: ${out}`);
+});
+
+test("renderMarkdown: unclosed code block content is escaped", () => {
+  const partial = "```\n<img src=x onerror=alert(1)>";
+  const out = renderMarkdown(partial);
+  assert.ok(!out.includes("<img "), `HTML in streaming block must be escaped; got: ${out}`);
+  assert.ok(out.includes("&lt;img"), `must appear as entities; got: ${out}`);
+});
+
+// ── XSS via heading / table / blockquote ─────────────────────────────────────
+
+test("renderMarkdown: javascript: href in table cell is blocked", () => {
+  const md = "| Link |\n|------|\n| [x](javascript:alert(1)) |";
+  const out = renderMarkdown(md);
+  assert.ok(
+    !out.includes('href="javascript:'),
+    `javascript: href in table cell must be blocked; got: ${out}`,
+  );
+});
+
+test("renderMarkdown: injected HTML via blockquote is escaped", () => {
+  const out = renderMarkdown('> <img src=x onerror="alert(1)">');
+  assert.ok(!out.includes("<img"), `got: ${out}`);
+  assert.ok(out.includes("&lt;img"), `got: ${out}`);
+});
