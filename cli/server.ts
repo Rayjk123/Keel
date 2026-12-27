@@ -18,7 +18,7 @@ import { KEEL_ENV, type Question } from "./guard.ts";
 import { detectConnections, readFolderModel, saveFolderModel } from "./models.ts";
 import { defaults as keelDefaults } from "./setup.ts";
 import { loadPersonal, savePersonal } from "./personal.ts";
-import { readUsageBuckets, Store } from "./store.ts";
+import { readUsageBuckets, readSessionStats, Store } from "./store.ts";
 
 // A live session: one child process per open session.
 export type ServerSession = {
@@ -770,6 +770,19 @@ export async function startServer(
       const period = url.searchParams.get("period") === "hourly" ? "hourly" : "daily";
       const tz = url.searchParams.get("tz") ?? "UTC";
       return json(res, { buckets: readUsageBuckets(tz, period) });
+    }
+
+    // GET /api/sessions/:id/usage — per-session token stats.
+    if (
+      method === "GET" &&
+      parts[0] === "api" &&
+      parts[1] === "sessions" &&
+      parts[3] === "usage" &&
+      parts.length === 4
+    ) {
+      if (!tokenOkGet(url)) return forbidden(res);
+      const id = parts[2];
+      return json(res, readSessionStats(id));
     }
 
     // POST /api/sessions/:id/model — switch model for a live session.

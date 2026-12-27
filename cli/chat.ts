@@ -130,6 +130,7 @@ export class Chat {
   async send(text: string): Promise<Turn> {
     if (this.running) throw Error("still working on the last message");
     const controller = (this.running = new AbortController());
+    const sendStartMs = Date.now();
     let usageRecorded = false;
     this.saved.title ||= text.trim().split("\n")[0].slice(0, 80);
     this.saved.turns++;
@@ -211,6 +212,9 @@ export class Chat {
         cacheWrite: hasMainTokenData ? turn.usage.cache_write_tokens : null,
         model: this.config.model,
         partial,
+        sessionId: this.saved.id,
+        steps: turn.usage.steps,
+        durationMs: Date.now() - sendStartMs,
       });
       usageRecorded = true;
       return turn;
@@ -225,6 +229,8 @@ export class Chat {
           cacheWrite: null,
           model: this.config.model,
           partial: true,
+          sessionId: this.saved.id,
+          durationMs: Date.now() - sendStartMs,
         });
       this.running = undefined;
     }

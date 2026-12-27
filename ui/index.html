@@ -354,6 +354,11 @@ a{color:var(--accent)}
 #model-btn:hover{border-color:var(--border);color:var(--text)}
 /* Send button: pushed to right inside compose-footer */
 #compose-footer #send-btn{margin-left:auto}
+/* Per-session token stats strip */
+#session-stats{
+  display:none;font-size:11px;color:var(--muted);padding:4px 2px 0;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.4;
+}
 
 /* ── Model picker dropdown ────────────────────────────────────────────────── */
 #model-picker{
@@ -642,6 +647,7 @@ button:focus-visible{outline:2px solid var(--accent)}
             <button type="button" id="model-btn" title="Switch model" aria-label="Current model">—</button>
             <button type="button" id="send-btn" disabled aria-label="Send message" title="Send (Enter)">&#x2191;</button>
           </div>
+          <div id="session-stats" aria-label="Session token usage"></div>
         </div>
         <div id="input-hint">Enter to send · Shift+Enter for new line</div>
       </div>
@@ -967,6 +973,7 @@ async function openSession(id, highlightQuery) {
   $("send-btn").disabled = false;
   $("input").focus();
   refreshSidebar();
+  refreshSessionStats(id);
   // Warn and block sending if the session's saved service is not currently available.
   if (hist.connection) {
     getWithToken("/api/models" + (hist.folder ? "?folder=" + encodeURIComponent(hist.folder) : ""))
@@ -1024,12 +1031,56 @@ async function newSession(folder) {
   $("send-btn").disabled = false;
   $("input").focus();
   refreshSidebar();
+  refreshSessionStats(null); // new session starts with no recorded stats yet
   if (window.innerWidth < 600) $("app").classList.add("sidebar-collapsed");
 }
 
 async function refreshSidebar() {
   const data = await getWithToken("/api/status").then((r) => r.json()).catch(() => null);
   if (data?.sessions) renderSessions(data.sessions);
+}
+
+// ── Session token stats strip ──────────────────────────────────────────────
+function fmtDur(ms) {
+  if (ms < 1000) return ms + "ms";
+  const s = Math.round(ms / 1000);
+  if (s < 60) return s + "s";
+  const m = Math.floor(s / 60), rem = s % 60;
+  return m + "m " + (rem > 0 ? rem + "s" : "");
+}
+
+async function refreshSessionStats(id) {
+  const el = $("session-stats");
+  if (!id) { el.style.display = "none"; el.textContent = ""; return; }
+  let stats;
+  try {
+    const r = await getWithToken(`/api/sessions/${id}/usage`);
+    stats = await r.json();
+  } catch { return; }
+  if (stats.input === null && stats.output === null && stats.requests === 0) {
+    el.style.display = "none"; el.textContent = ""; return;
+  }
+  const total = (stats.input !== null && stats.output !== null)
+    ? stats.input + stats.output : null;
+  const parts = [
+    "in " + (stats.input !== null ? fmt(stats.input) : "—"),
+    "out " + (stats.output !== null ? fmt(stats.output) : "—"),
+    "cached " + (stats.cacheRead !== null ? fmt(stats.cacheRead) : "—"),
+    "total " + (total !== null ? fmt(total) : "—"),
+  ];
+  if (stats.requests > 0) parts.push(stats.requests + " req");
+  if (stats.durationMs > 0) parts.push(fmtDur(stats.durationMs));
+  if (stats.partial > 0) parts.push(stats.partial + " not counted");
+  el.textContent = parts.join(" · ");
+  el.style.display = "block";
+  if (stats.byModel && stats.byModel.length > 1) {
+    el.title = stats.byModel.map((m) => {
+      const t = (m.input !== null && m.output !== null) ? fmt(m.input + m.output) : "—";
+      return m.model + ": " + t;
+    }).join(" / ");
+  } else {
+    el.title = "";
+  }
 }
 
 // ── Send message ───────────────────────────────────────────────────────────
@@ -1623,6 +1674,7 @@ function handleEvent(ev) {
           document.title = me.title + " — Keel";
         }
       }
+      refreshSessionStats(currentId);
       scrollToBottom();
       break;
     }

@@ -9,7 +9,7 @@ import { Chat } from "../cli/chat.ts";
 import { loadConfig } from "../cli/config.ts";
 import { setUp } from "../cli/setup.ts";
 import { startServer } from "../cli/server.ts";
-import { appendUsage, readUsageBuckets, Store } from "../cli/store.ts";
+import { appendUsage, readUsageBuckets, readSessionStats, Store } from "../cli/store.ts";
 
 // ── Shared setup ──────────────────────────────────────────────────────────────
 
@@ -453,6 +453,195 @@ test("chat.send() records input and output tokens in usage.jsonl", async () => {
       if (v === undefined) delete process.env[k];
       else process.env[k] = v;
     }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+// ── readSessionStats unit tests ───────────────────────────────────────────────
+
+test("readSessionStats returns empty stats when no usage file", () => {
+  withHome(() => {
+    const stats = readSessionStats("sess-abc");
+    assert.equal(stats.input, null);
+    assert.equal(stats.output, null);
+    assert.equal(stats.requests, 0);
+    assert.equal(stats.durationMs, 0);
+    assert.equal(stats.partial, 0);
+    assert.deepEqual(stats.byModel, []);
+  });
+});
+
+test("readSessionStats ignores records from other sessions", () => {
+  withHome(() => {
+    appendUsage({
+      at: "2026-12-27T08:00:00Z",
+      input: 500,
+      output: 80,
+      cacheRead: 100,
+      cacheWrite: 0,
+      sessionId: "sess-other",
+      steps: 3,
+      durationMs: 1200,
+    });
+    const stats = readSessionStats("sess-mine");
+    assert.equal(stats.input, null);
+    assert.equal(stats.requests, 0);
+  });
+});
+
+test("readSessionStats sums tokens, requests, and duration for a session", () => {
+  withHome(() => {
+    appendUsage({
+      at: "2026-12-27T08:00:00Z",
+      input: 1000,
+      output: 100,
+      cacheRead: 400,
+      cacheWrite: 0,
+      model: "claude-sonnet",
+      sessionId: "sess-123",
+      steps: 2,
+      durationMs: 3000,
+    });
+    appendUsage({
+      at: "2026-12-27T12:00:00Z",
+      input: 500,
+      output: 50,
+      cacheRead: 200,
+      cacheWrite: 0,
+      model: "claude-sonnet",
+      sessionId: "sess-123",
+      steps: 1,
+      durationMs: 1500,
+    });
+    const stats = readSessionStats("sess-123");
+    assert.equal(stats.input, 1500);
+    assert.equal(stats.output, 150);
+    assert.equal(stats.cacheRead, 600);
+    assert.equal(stats.requests, 3);
+    assert.equal(stats.durationMs, 4500);
+    assert.equal(stats.partial, 0);
+    assert.equal(stats.byModel.length, 1);
+    assert.equal(stats.byModel[0].model, "claude-sonnet");
+    assert.equal(stats.byModel[0].input, 1500);
+    assert.equal(stats.byModel[0].requests, 3);
+  });
+});
+
+test("readSessionStats tracks per-model breakdown when model switches mid-session", () => {
+  withHome(() => {
+    appendUsage({
+      at: "2026-12-27T08:00:00Z",
+      input: 800,
+      output: 60,
+      cacheRead: 0,
+      cacheWrite: 0,
+      model: "claude-sonnet",
+      sessionId: "sess-switch",
+      steps: 2,
+      durationMs: 2000,
+    });
+    appendUsage({
+      at: "2026-12-27T10:00:00Z",
+      input: 400,
+      output: 40,
+      cacheRead: 0,
+      cacheWrite: 0,
+      model: "claude-opus",
+      sessionId: "sess-switch",
+      steps: 1,
+      durationMs: 1000,
+    });
+    const stats = readSessionStats("sess-switch");
+    assert.equal(stats.input, 1200);
+    assert.equal(stats.requests, 3);
+    assert.equal(stats.byModel.length, 2);
+    const sonnet = stats.byModel.find((m) => m.model === "claude-sonnet");
+    const opus = stats.byModel.find((m) => m.model === "claude-opus");
+    assert.ok(sonnet);
+    assert.ok(opus);
+    assert.equal(sonnet!.input, 800);
+    assert.equal(sonnet!.requests, 2);
+    assert.equal(opus!.input, 400);
+    assert.equal(opus!.requests, 1);
+  });
+});
+
+test("readSessionStats handles partial turns and old records without sessionId", () => {
+  withHome(() => {
+    // Old record with no sessionId — should not be included.
+    appendUsage({
+      at: "2026-12-27T07:00:00Z",
+      input: 9999,
+      output: 9999,
+      cacheRead: 0,
+      cacheWrite: 0,
+    });
+    // Partial turn for our session.
+    appendUsage({
+      at: "2026-12-27T08:00:00Z",
+      input: 50,
+      output: 5,
+      cacheRead: null,
+      cacheWrite: null,
+      model: "claude-sonnet",
+      sessionId: "sess-partial",
+      steps: 0,
+      durationMs: 800,
+      partial: true,
+    });
+    // Normal turn.
+    appendUsage({
+      at: "2026-12-27T09:00:00Z",
+      input: 600,
+      output: 70,
+      cacheRead: 300,
+      cacheWrite: 0,
+      model: "claude-sonnet",
+      sessionId: "sess-partial",
+      steps: 2,
+      durationMs: 2200,
+    });
+    const stats = readSessionStats("sess-partial");
+    assert.equal(stats.input, 650);
+    assert.equal(stats.partial, 1);
+    assert.equal(stats.requests, 2);
+    assert.equal(stats.durationMs, 3000);
+  });
+});
+
+test("/api/sessions/:id/usage — returns session stats", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "keel-sess-usage-"));
+  const prevKeelHome = process.env.KEEL_HOME;
+  try {
+    const keelHome = path.join(tmpDir, "home");
+    process.env.KEEL_HOME = keelHome;
+    // Write a record for a known session id.
+    appendUsage({
+      at: "2026-12-27T08:00:00Z",
+      input: 700,
+      output: 90,
+      cacheRead: 300,
+      cacheWrite: 0,
+      model: "claude-sonnet",
+      sessionId: "sess-endpoint-test",
+      steps: 2,
+      durationMs: 3000,
+    });
+    const r = await getWithToken("/api/sessions/sess-endpoint-test/usage");
+    assert.equal(r.status, 200);
+    const data = (await r.json()) as {
+      input: number;
+      output: number;
+      requests: number;
+      durationMs: number;
+    };
+    assert.equal(data.input, 700);
+    assert.equal(data.output, 90);
+    assert.equal(data.requests, 2);
+    assert.equal(data.durationMs, 3000);
+  } finally {
+    if (prevKeelHome === undefined) delete process.env.KEEL_HOME;
+    else process.env.KEEL_HOME = prevKeelHome;
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
