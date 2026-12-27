@@ -140,7 +140,8 @@ export class Coding {
         throw new Halt("instruction_limit", "Split changes into at most 32 paths per patch");
       for (const file of paths) {
         for (const line of await guidance(file, this.run.signal, this.policies.instructions))
-          if (!this.initial[0]?.includes(line) && !rules.includes(line)) rules.push(line);
+          if (!this.initial.some((text) => text.includes(line)) && !rules.includes(line))
+            rules.push(line);
       }
       if (rules.length > 8)
         throw new Halt(

@@ -846,3 +846,26 @@ test("personal instructions are stored in tape when instructions is off", async 
     "model_finished",
   );
 });
+
+test("a long personal file is cut, and the model is told so", async () => {
+  process.env.KEEL_HOME = join(root, "keel-home");
+  mkdirSync(process.env.KEEL_HOME);
+  writeFileSync(join(process.env.KEEL_HOME, "AGENTS.md"), "x".repeat(4000) + "PAST_THE_LIMIT");
+  serve("done");
+  await run("+personal_instructions,instructions");
+  const sent = requests[0].messages[1].content;
+  assert.match(sent, /\[truncated at 4000 characters\]/);
+  assert.ok(sent.includes("x".repeat(4000)));
+  assert.doesNotMatch(sent, /PAST_THE_LIMIT/);
+});
+
+test("personal instructions do not make Keel repeat the project's before a write", async () => {
+  process.env.KEEL_HOME = join(root, "keel-home");
+  mkdirSync(process.env.KEEL_HOME);
+  writeFileSync(join(process.env.KEEL_HOME, "AGENTS.md"), "PERSONAL_RULE");
+  writeFileSync("AGENTS.md", "PROJECT_RULE");
+  serve(call("write", { path: "work", content: "abc" }));
+  await run("+personal_instructions,instructions");
+  assert.equal(readFileSync("work", "utf8"), "abc");
+  assert.equal(requests[1].messages[1].content.split("PROJECT_RULE").length, 2);
+});
