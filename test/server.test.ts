@@ -2109,6 +2109,13 @@ test("the settings API reads, saves and protects only the personal file", async 
     assert.equal((await save({ text: "x".repeat(262145), version, on: false })).status, 413);
     assert.equal((await save({ text: 5, version, on: false })).status, 400);
     assert.equal((await save({ folder: "/no/such/folder", on: true })).status, 400);
+
+    // A broken profile is reported before the text is written.
+    fs.writeFileSync(target, "KEPT");
+    now = await load();
+    fs.writeFileSync(profileFile, "{");
+    assert.equal((await save({ text: "LOST", version: now.version, on: false })).status, 400);
+    assert.equal(fs.readFileSync(target, "utf8"), "KEPT");
   } finally {
     fs.writeFileSync(profileFile, before);
     for (const f of [file, target]) fs.rmSync(f, { force: true });

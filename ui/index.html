@@ -645,7 +645,7 @@ button:focus-visible{outline:2px solid var(--accent)}
     <div id="personal-under"><span id="personal-path"></span><span id="personal-count"></span></div>
     <label id="personal-use">
       <span><strong id="personal-project"></strong><span class="settings-help">Changing this applies to new sessions.</span></span>
-      <input type="checkbox" role="switch" id="personal-on" aria-labelledby="personal-project">
+      <input type="checkbox" id="personal-on" aria-labelledby="personal-project">
     </label>
     <p id="settings-note" role="alert" hidden></p>
   </div>
@@ -2198,6 +2198,8 @@ document.addEventListener("keydown", (e) => {
 
 // ── Settings ───────────────────────────────────────────────────────────────
 let personal = null; // what the server last sent, plus the folder it is for
+let settingsOpened = 0; // counts openings, so a late reply to an earlier one is ignored
+let savingSettings = false;
 let settingsAsk = null; // "discard" or "conflict" while the footer asks a question
 let toastTimer = null;
 
@@ -2232,16 +2234,17 @@ function renderSettings() {
   $("settings-ask").hidden = !ask;
   $("settings-second").textContent = second;
   $("settings-first").textContent = first;
-  $("settings-first").disabled = !settingsAsk && !settingsChanged();
+  $("settings-first").disabled = savingSettings || (!settingsAsk && !settingsChanged());
+  $("settings-second").disabled = $("settings-close").disabled = savingSettings;
+  $("personal-text").disabled = savingSettings || !personal || !!personal.locked;
+  $("personal-on").disabled = savingSettings || !personal;
 }
 
 function fillSettings(data) {
   personal = data;
   settingsAsk = null;
   $("personal-text").value = data.text;
-  $("personal-text").disabled = !!data.locked;
   $("personal-on").checked = data.on;
-  $("personal-on").disabled = false;
   $("personal-path").textContent = "Saved in " + data.shown;
   $("personal-project").textContent = "Use in " + data.project;
   settingsNote(data.locked ? `Keel ignores this file: ${data.locked}. Fix it in another app to edit it here.` : "");
@@ -2251,11 +2254,10 @@ function fillSettings(data) {
 async function openSettings() {
   if ($("settings").open) return;
   const folder = pickerFolder || defaultFolder;
+  const opened = ++settingsOpened;
   personal = null;
   settingsAsk = null;
   $("personal-text").value = "";
-  $("personal-text").disabled = true;
-  $("personal-on").disabled = true;
   $("personal-path").textContent = "";
   $("personal-project").textContent = "Use in this project";
   settingsNote("");
@@ -2263,7 +2265,7 @@ async function openSettings() {
   $("settings").showModal();
   const data = await getWithToken("/api/personal" + (folder ? "?folder=" + encodeURIComponent(folder) : ""))
     .then((r) => r.json()).catch(() => ({ error: "Could not reach Keel. Is it still running?" }));
-  if (!$("settings").open) return;
+  if (opened !== settingsOpened || !$("settings").open) return;
   if (data.error) return settingsNote(data.error);
   fillSettings({ ...data, folder });
   const box = $("personal-text");
@@ -2272,6 +2274,7 @@ async function openSettings() {
 }
 
 function closeSettings() {
+  if (savingSettings) return;
   if (settingsChanged()) {
     settingsAsk = "discard";
     renderSettings();
@@ -2284,11 +2287,12 @@ async function saveSettings() {
   const newText = textChanged();
   const switched = on !== personal.on;
   const text = newText ? $("personal-text").value : undefined;
-  for (const id of ["settings-first", "personal-text", "personal-on"]) $(id).disabled = true;
+  savingSettings = true;
+  renderSettings();
   const data = await post("/api/personal", { folder: personal.folder, text, version: personal.version, on })
     .catch(() => ({ error: "Could not reach Keel. Your text has not been saved." }));
+  savingSettings = false;
   if (data.error) {
-    $("personal-text").disabled = $("personal-on").disabled = false;
     if (data.current) personal.current = data.current;
     settingsAsk = data.current ? "conflict" : null;
     settingsNote(data.current ? "" : data.error);
@@ -2298,11 +2302,14 @@ async function saveSettings() {
   $("settings").close();
   toast(
     switched ? `Saved. New sessions in ${data.project} will ${on ? "" : "not "}use your instructions.`
-      : on ? "Saved. Keel will use this from your next message."
+      : on ? "Saved. Sessions that use your instructions get this from the next message."
       : `Saved. Your instructions are off in ${data.project}.`,
   );
 }
 
+window.addEventListener("beforeunload", (e) => {
+  if ($("settings").open && settingsChanged()) e.preventDefault();
+});
 $("settings-btn").addEventListener("click", openSettings);
 $("settings-close").addEventListener("click", closeSettings);
 $("settings").addEventListener("cancel", (e) => { e.preventDefault(); closeSettings(); });

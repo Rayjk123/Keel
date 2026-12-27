@@ -845,6 +845,10 @@ test("personal instructions are stored in tape when instructions is off", async 
     (await run("+personal_instructions,working_memory", { replay: "tape" })).termination,
     "model_finished",
   );
+  await assert.rejects(
+    run("-personal_instructions,working_memory", { replay: "tape" }),
+    /personal instructions were switched/,
+  );
 });
 
 test("a long personal file is cut, and the model is told so", async () => {
@@ -857,6 +861,12 @@ test("a long personal file is cut, and the model is told so", async () => {
   assert.match(sent, /\[truncated at 4000 characters\]/);
   assert.ok(sent.includes("x".repeat(4000)));
   assert.doesNotMatch(sent, /PAST_THE_LIMIT/);
+
+  // An emoji across the limit is dropped whole.
+  writeFileSync(join(process.env.KEEL_HOME, "AGENTS.md"), "x".repeat(3999) + "\u{1F600}");
+  serve("done");
+  await run("+personal_instructions,instructions");
+  assert.doesNotMatch(requests[0].messages[1].content, /\p{Surrogate}/u);
 });
 
 test("personal instructions do not make Keel repeat the project's before a write", async () => {

@@ -997,6 +997,58 @@ await step("settings: a change made elsewhere is never overwritten silently", as
   must(fs.readFileSync(personalFile, "utf8") === "MINE", "Replace did not save");
 });
 
+await step("settings: slow replies never replace typed text or close a new window", async () => {
+  let holdNext = null;
+  const held = [];
+  await page.route("**/api/personal**", async (route) => {
+    if (route.request().method() === holdNext) {
+      holdNext = null;
+      await new Promise((r) => held.push(r));
+    }
+    await route.continue();
+  });
+  const release = async () => {
+    held.shift()();
+    await page.waitForTimeout(400);
+  };
+  // Close before the first load arrives, open again and type.
+  holdNext = "GET";
+  await page.click("#settings-btn");
+  await page.waitForTimeout(200);
+  await page.keyboard.press("Escape");
+  must(!(await settingsOpen()), "could not close while loading");
+  await openSettings();
+  await page.fill("#personal-text", "TYPED");
+  await release();
+  must((await page.inputValue("#personal-text")) === "TYPED", "a late load replaced the text");
+  // Nothing can close or resend while a save is on its way.
+  holdNext = "POST";
+  await page.click("#settings-first");
+  await page.waitForTimeout(200);
+  await page.keyboard.press("Escape");
+  must(await settingsOpen(), "closed during a save");
+  must(await page.isDisabled("#settings-first"), "Save works twice");
+  must(await page.isDisabled("#settings-second"), "Cancel works during a save");
+  await release();
+  must(!(await settingsOpen()), "did not close after saving");
+  must(fs.readFileSync(personalFile, "utf8") === "TYPED", "not saved");
+  await page.unroute("**/api/personal**");
+});
+
+await step("settings: reloading with unsaved text asks first", async () => {
+  await openSettings();
+  await page.press("#personal-text", "x");
+  const asked = page.waitForEvent("dialog", { timeout: 5000 });
+  await page.evaluate(() => {
+    setTimeout(() => location.reload(), 0);
+  });
+  const dialog = await asked;
+  must(dialog.type() === "beforeunload", "asked something else");
+  await dialog.dismiss();
+  must(await settingsOpen(), "reloaded anyway");
+  await page.click("#settings-second");
+});
+
 await step("settings: long text warns, and a narrow window fits", async () => {
   await openSettings();
   await page.fill("#personal-text", "x".repeat(4001));

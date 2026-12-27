@@ -407,7 +407,9 @@ export function personalGuidance():
   | undefined {
   const { file, text, ignored } = personalFile();
   if (ignored || text === undefined) return undefined;
-  return { file, content: text.slice(0, PERSONAL_CHARS), truncated: text.length > PERSONAL_CHARS };
+  // Some APIs refuse text that ends in half an emoji.
+  const content = text.slice(0, PERSONAL_CHARS).replace(/[\uD800-\uDBFF]$/, "");
+  return { file, content, truncated: text.length > PERSONAL_CHARS };
 }
 type Secret = (file: string) => boolean;
 export async function workspace(

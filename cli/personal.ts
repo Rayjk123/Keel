@@ -39,6 +39,7 @@ export function savePersonal(
   { text, version, on }: { text?: unknown; version?: unknown; on?: unknown },
 ) {
   if (typeof on !== "boolean") throw refuse("on must be true or false", 400);
+  const wasOn = usedIn(store); // Fails on a broken profile before anything is written.
   if (text !== undefined) {
     if (typeof text !== "string" || typeof version !== "string")
       throw refuse("text and version must be strings", 400);
@@ -50,7 +51,7 @@ export function savePersonal(
     if (now.locked) throw refuse(`Keel can't edit this file: ${now.locked}.`, 409);
     write(now.path, text);
   }
-  if (on !== usedIn(store)) {
+  if (on !== wasOn) {
     const file = store.file("profile.json");
     if (!fs.existsSync(file)) setUp(store);
     const saved = readJson(file) as { features?: object };
