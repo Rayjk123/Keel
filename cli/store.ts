@@ -5,6 +5,98 @@ import os from "node:os";
 import path from "node:path";
 import { settle, type Conversation, type Message } from "../messages.ts";
 
+// One token usage record written after each turn.
+// input/output/cacheRead/cacheWrite are null when the provider did not report
+// token counts (all four are zero despite one or more model requests being made).
+export type UsageRecord = {
+  at: string; // ISO timestamp of turn end
+  input: number | null;
+  output: number | null;
+  cacheRead: number | null;
+  cacheWrite: number | null;
+  model?: string;
+};
+
+// One bucket in the aggregated view. null means unknown (provider did not report).
+export type UsageBucket = {
+  // Sortable UTC key: "2026-12-27" (daily) or "2026-12-27T14" (hourly ISO hour).
+  key: string;
+  // Display label formatted in the user's local time zone.
+  label: string;
+  input: number | null;
+  output: number | null;
+  cacheRead: number | null;
+  cacheWrite: number | null;
+};
+
+export function appendUsage(record: UsageRecord) {
+  const file = path.join(home(), "usage.jsonl");
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    fs.appendFileSync(file, JSON.stringify(record) + "\n", { mode: 0o600 });
+  } catch {}
+}
+
+// Add two nullable token counts. null + any = null (unknown), number + number = sum.
+function addNullable(a: number | null, b: number | null): number | null {
+  if (a === null || b === null) return null;
+  return a + b;
+}
+
+export function readUsageBuckets(tz: string, period: "hourly" | "daily"): UsageBucket[] {
+  const file = path.join(home(), "usage.jsonl");
+  if (!fs.existsSync(file)) return [];
+  const lines = fs.readFileSync(file, "utf8").split("\n").filter(Boolean);
+  const map = new Map<string, UsageBucket>();
+  for (const line of lines) {
+    let rec: UsageRecord;
+    try {
+      rec = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (!rec.at) continue;
+    const d = new Date(rec.at);
+    if (isNaN(d.getTime())) continue;
+    // Use UTC-based sort key to avoid DST ambiguity (e.g. the repeated hour at fall-back).
+    // For hourly: key is the ISO hour string "2026-11-01T06" (UTC), which is unique.
+    // For daily: key is the local date "2026-12-27" (which is unambiguous — DST
+    // changes happen within a day, not across the date boundary).
+    let key: string;
+    let label: string;
+    try {
+      if (period === "daily") {
+        key = d.toLocaleDateString("sv", { timeZone: tz }); // "2026-12-27"
+        label = key; // refined into a friendly string on the client side
+      } else {
+        // UTC hour as sort key; ensures the fall-back repeated hour stays split.
+        key = d.toISOString().slice(0, 13); // "2026-11-01T06"
+        label = key; // also refined on the client side
+      }
+    } catch {
+      key =
+        period === "daily"
+          ? d.toISOString().slice(0, 10)
+          : d.toISOString().slice(0, 13);
+      label = key;
+    }
+    const input = typeof rec.input === "number" ? rec.input : null;
+    const output = typeof rec.output === "number" ? rec.output : null;
+    const cacheRead = typeof rec.cacheRead === "number" ? rec.cacheRead : null;
+    const cacheWrite = typeof rec.cacheWrite === "number" ? rec.cacheWrite : null;
+    const existing = map.get(key);
+    if (existing) {
+      existing.input = addNullable(existing.input, input);
+      existing.output = addNullable(existing.output, output);
+      existing.cacheRead = addNullable(existing.cacheRead, cacheRead);
+      existing.cacheWrite = addNullable(existing.cacheWrite, cacheWrite);
+    } else {
+      map.set(key, { key, label, input, output, cacheRead, cacheWrite });
+    }
+  }
+  return [...map.values()].sort((a, b) => b.key.localeCompare(a.key));
+}
+
 // What one message did to the project, as two snapshots.
 export type Change = { before: string; after: string; request: string };
 export type Saved = {

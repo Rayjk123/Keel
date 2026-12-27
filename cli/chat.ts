@@ -8,7 +8,7 @@ import type { Hook } from "../features/lifecycle.ts";
 import { say, type Conversation, type Message } from "../messages.ts";
 import { Halt } from "../trajectory.ts";
 import type { Snapshots } from "./snapshots.ts";
-import type { Change, Saved, Store } from "./store.ts";
+import { appendUsage, type Change, type Saved, type Store } from "./store.ts";
 
 export type Config = { model: string; features: Features; steps: number; options: Options };
 export type Turn = Awaited<ReturnType<typeof execute>> & { change?: Change; nested?: string[] };
@@ -130,6 +130,7 @@ export class Chat {
   async send(text: string): Promise<Turn> {
     if (this.running) throw Error("still working on the last message");
     const controller = (this.running = new AbortController());
+    let usageRecorded = false;
     this.saved.title ||= text.trim().split("\n")[0].slice(0, 80);
     this.saved.turns++;
     try {
@@ -186,8 +187,29 @@ export class Chat {
       this.spent.requests += turn.usage.steps;
       this.spent.input += turn.usage.input_tokens;
       this.spent.output += turn.usage.output_tokens;
+      // A provider that reports nothing leaves all counters at 0 despite real requests.
+      // Record null so the UI can show "unknown" rather than misleading zeros.
+      const hasMainTokenData =
+        turn.usage.steps === 0 ||
+        turn.usage.input_tokens > 0 ||
+        turn.usage.output_tokens > 0;
+      const reviewerInput = turn.graph?.reviews?.input_tokens ?? 0;
+      const reviewerOutput = turn.graph?.reviews?.output_tokens ?? 0;
+      const hasData = hasMainTokenData || reviewerInput > 0 || reviewerOutput > 0;
+      appendUsage({
+        at: new Date().toISOString(),
+        input: hasData ? turn.usage.input_tokens + reviewerInput : null,
+        output: hasData ? turn.usage.output_tokens + reviewerOutput : null,
+        cacheRead: hasMainTokenData ? turn.usage.cache_read_tokens : null,
+        cacheWrite: hasMainTokenData ? turn.usage.cache_write_tokens : null,
+        model: this.config.model,
+      });
+      usageRecorded = true;
       return turn;
     } finally {
+      // If execute() threw an unexpected exception, record null so the turn isn't silently lost.
+      if (!usageRecorded)
+        appendUsage({ at: new Date().toISOString(), input: null, output: null, cacheRead: null, cacheWrite: null, model: this.config.model });
       this.running = undefined;
     }
   }
