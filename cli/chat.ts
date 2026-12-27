@@ -188,28 +188,44 @@ export class Chat {
       this.spent.input += turn.usage.input_tokens;
       this.spent.output += turn.usage.output_tokens;
       // A provider that reports nothing leaves all counters at 0 despite real requests.
-      // Record null so the UI can show "unknown" rather than misleading zeros.
+      const mainModelCalled = turn.usage.steps > 0;
       const hasMainTokenData =
-        turn.usage.steps === 0 ||
-        turn.usage.input_tokens > 0 ||
-        turn.usage.output_tokens > 0;
+        !mainModelCalled || turn.usage.input_tokens > 0 || turn.usage.output_tokens > 0;
+      // partial = main model ran but didn't report counts; row is marked so the UI can annotate it.
+      const partial = !hasMainTokenData;
+      // Reviewer tokens are stored regardless: if the main model is silent, the reviewer's count
+      // is still real data; the partial flag tells the UI that the total may undercount.
       const reviewerInput = turn.graph?.reviews?.input_tokens ?? 0;
       const reviewerOutput = turn.graph?.reviews?.output_tokens ?? 0;
-      const hasData = hasMainTokenData || reviewerInput > 0 || reviewerOutput > 0;
+      const totalInput = hasMainTokenData
+        ? turn.usage.input_tokens + reviewerInput
+        : reviewerInput || null;
+      const totalOutput = hasMainTokenData
+        ? turn.usage.output_tokens + reviewerOutput
+        : reviewerOutput || null;
       appendUsage({
         at: new Date().toISOString(),
-        input: hasData ? turn.usage.input_tokens + reviewerInput : null,
-        output: hasData ? turn.usage.output_tokens + reviewerOutput : null,
+        input: totalInput,
+        output: totalOutput,
         cacheRead: hasMainTokenData ? turn.usage.cache_read_tokens : null,
         cacheWrite: hasMainTokenData ? turn.usage.cache_write_tokens : null,
         model: this.config.model,
+        partial,
       });
       usageRecorded = true;
       return turn;
     } finally {
       // If execute() threw an unexpected exception, record null so the turn isn't silently lost.
       if (!usageRecorded)
-        appendUsage({ at: new Date().toISOString(), input: null, output: null, cacheRead: null, cacheWrite: null, model: this.config.model });
+        appendUsage({
+          at: new Date().toISOString(),
+          input: null,
+          output: null,
+          cacheRead: null,
+          cacheWrite: null,
+          model: this.config.model,
+          partial: true,
+        });
       this.running = undefined;
     }
   }

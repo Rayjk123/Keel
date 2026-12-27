@@ -6,8 +6,9 @@ import path from "node:path";
 import { settle, type Conversation, type Message } from "../messages.ts";
 
 // One token usage record written after each turn.
-// input/output/cacheRead/cacheWrite are null when the provider did not report
-// token counts (all four are zero despite one or more model requests being made).
+// input/output/cacheRead/cacheWrite are null when no token data is available for that field.
+// partial is true when the main model ran but did not report counts (reviewer tokens may still
+// be recorded, so input/output can be non-null even when partial is true).
 export type UsageRecord = {
   at: string; // ISO timestamp of turn end
   input: number | null;
@@ -15,9 +16,12 @@ export type UsageRecord = {
   cacheRead: number | null;
   cacheWrite: number | null;
   model?: string;
+  partial?: boolean; // main model called but did not report counts
 };
 
-// One bucket in the aggregated view. null means unknown (provider did not report).
+// One bucket in the aggregated view.
+// input/output/cacheRead/cacheWrite are null only when every record in the bucket lacked data.
+// partial counts records where the main model ran but did not report counts.
 export type UsageBucket = {
   // Sortable UTC key: "2026-12-27" (daily) or "2026-12-27T14" (hourly ISO hour).
   key: string;
@@ -27,6 +31,7 @@ export type UsageBucket = {
   output: number | null;
   cacheRead: number | null;
   cacheWrite: number | null;
+  partial: number; // number of records where the main model did not report counts
 };
 
 export function appendUsage(record: UsageRecord) {
@@ -37,10 +42,10 @@ export function appendUsage(record: UsageRecord) {
   } catch {}
 }
 
-// Add two nullable token counts. null + any = null (unknown), number + number = sum.
-function addNullable(a: number | null, b: number | null): number | null {
-  if (a === null || b === null) return null;
-  return a + b;
+// Add two nullable token counts: sum the known values, null only when both are null.
+function addKnown(a: number | null, b: number | null): number | null {
+  if (a === null && b === null) return null;
+  return (a ?? 0) + (b ?? 0);
 }
 
 export function readUsageBuckets(tz: string, period: "hourly" | "daily"): UsageBucket[] {
@@ -74,24 +79,31 @@ export function readUsageBuckets(tz: string, period: "hourly" | "daily"): UsageB
         label = key; // also refined on the client side
       }
     } catch {
-      key =
-        period === "daily"
-          ? d.toISOString().slice(0, 10)
-          : d.toISOString().slice(0, 13);
+      key = period === "daily" ? d.toISOString().slice(0, 10) : d.toISOString().slice(0, 13);
       label = key;
     }
     const input = typeof rec.input === "number" ? rec.input : null;
     const output = typeof rec.output === "number" ? rec.output : null;
     const cacheRead = typeof rec.cacheRead === "number" ? rec.cacheRead : null;
     const cacheWrite = typeof rec.cacheWrite === "number" ? rec.cacheWrite : null;
+    const isPartial = rec.partial === true;
     const existing = map.get(key);
     if (existing) {
-      existing.input = addNullable(existing.input, input);
-      existing.output = addNullable(existing.output, output);
-      existing.cacheRead = addNullable(existing.cacheRead, cacheRead);
-      existing.cacheWrite = addNullable(existing.cacheWrite, cacheWrite);
+      existing.input = addKnown(existing.input, input);
+      existing.output = addKnown(existing.output, output);
+      existing.cacheRead = addKnown(existing.cacheRead, cacheRead);
+      existing.cacheWrite = addKnown(existing.cacheWrite, cacheWrite);
+      if (isPartial) existing.partial++;
     } else {
-      map.set(key, { key, label, input, output, cacheRead, cacheWrite });
+      map.set(key, {
+        key,
+        label,
+        input,
+        output,
+        cacheRead,
+        cacheWrite,
+        partial: isPartial ? 1 : 0,
+      });
     }
   }
   return [...map.values()].sort((a, b) => b.key.localeCompare(a.key));

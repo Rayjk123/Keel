@@ -78,7 +78,13 @@ function withHome<T>(fn: (home: string) => T): T {
 
 test("appendUsage creates usage.jsonl and readUsageBuckets returns a bucket", () => {
   withHome(() => {
-    appendUsage({ at: "2026-12-27T14:30:00Z", input: 500, output: 80, cacheRead: 200, cacheWrite: 0 });
+    appendUsage({
+      at: "2026-12-27T14:30:00Z",
+      input: 500,
+      output: 80,
+      cacheRead: 200,
+      cacheWrite: 0,
+    });
     const buckets = readUsageBuckets("UTC", "daily");
     assert.equal(buckets.length, 1);
     assert.equal(buckets[0].key, "2026-12-27");
@@ -116,8 +122,20 @@ test("readUsageBuckets skips malformed lines without crashing", () => {
 
 test("readUsageBuckets aggregates multiple records into one daily bucket", () => {
   withHome(() => {
-    appendUsage({ at: "2026-12-27T08:00:00Z", input: 300, output: 50, cacheRead: 100, cacheWrite: 0 });
-    appendUsage({ at: "2026-12-27T22:00:00Z", input: 400, output: 70, cacheRead: 150, cacheWrite: 0 });
+    appendUsage({
+      at: "2026-12-27T08:00:00Z",
+      input: 300,
+      output: 50,
+      cacheRead: 100,
+      cacheWrite: 0,
+    });
+    appendUsage({
+      at: "2026-12-27T22:00:00Z",
+      input: 400,
+      output: 70,
+      cacheRead: 150,
+      cacheWrite: 0,
+    });
     const buckets = readUsageBuckets("UTC", "daily");
     assert.equal(buckets.length, 1);
     assert.equal(buckets[0].input, 700);
@@ -128,8 +146,20 @@ test("readUsageBuckets aggregates multiple records into one daily bucket", () =>
 
 test("readUsageBuckets produces two daily buckets for two days", () => {
   withHome(() => {
-    appendUsage({ at: "2026-12-26T23:00:00Z", input: 100, output: 10, cacheRead: 0, cacheWrite: 0 });
-    appendUsage({ at: "2026-12-27T01:00:00Z", input: 200, output: 20, cacheRead: 0, cacheWrite: 0 });
+    appendUsage({
+      at: "2026-12-26T23:00:00Z",
+      input: 100,
+      output: 10,
+      cacheRead: 0,
+      cacheWrite: 0,
+    });
+    appendUsage({
+      at: "2026-12-27T01:00:00Z",
+      input: 200,
+      output: 20,
+      cacheRead: 0,
+      cacheWrite: 0,
+    });
     const buckets = readUsageBuckets("UTC", "daily");
     assert.equal(buckets.length, 2);
     // Sorted newest first.
@@ -141,7 +171,13 @@ test("readUsageBuckets produces two daily buckets for two days", () => {
 test("readUsageBuckets respects time zone — same UTC hour maps to different local days", () => {
   withHome(() => {
     // 2026-12-27T03:00:00Z is Dec 26 in America/New_York (UTC-5) but Dec 27 in UTC.
-    appendUsage({ at: "2026-12-27T03:00:00Z", input: 100, output: 10, cacheRead: 0, cacheWrite: 0 });
+    appendUsage({
+      at: "2026-12-27T03:00:00Z",
+      input: 100,
+      output: 10,
+      cacheRead: 0,
+      cacheWrite: 0,
+    });
     const utcBuckets = readUsageBuckets("UTC", "daily");
     assert.equal(utcBuckets[0].key, "2026-12-27");
     const nyBuckets = readUsageBuckets("America/New_York", "daily");
@@ -154,8 +190,20 @@ test("readUsageBuckets hourly — DST fall-back hour is not merged (two UTC keys
     // US Eastern fall-back 2026-11-01: clocks go back at 2 AM → 1 AM repeats.
     // 06:00 UTC = 01:00 EDT (summer, before fall-back).
     // 07:00 UTC = 01:00 EST (after fall-back — same local display but different UTC key).
-    appendUsage({ at: "2026-11-01T06:30:00Z", input: 100, output: 10, cacheRead: 0, cacheWrite: 0 });
-    appendUsage({ at: "2026-11-01T07:30:00Z", input: 200, output: 20, cacheRead: 0, cacheWrite: 0 });
+    appendUsage({
+      at: "2026-11-01T06:30:00Z",
+      input: 100,
+      output: 10,
+      cacheRead: 0,
+      cacheWrite: 0,
+    });
+    appendUsage({
+      at: "2026-11-01T07:30:00Z",
+      input: 200,
+      output: 20,
+      cacheRead: 0,
+      cacheWrite: 0,
+    });
     const buckets = readUsageBuckets("America/New_York", "hourly");
     // Two different UTC hours → two separate buckets, not merged.
     assert.equal(buckets.length, 2);
@@ -166,7 +214,13 @@ test("readUsageBuckets hourly — DST fall-back hour is not merged (two UTC keys
 
 test("appendUsage records null for unknown token counts", () => {
   withHome(() => {
-    appendUsage({ at: "2026-12-27T10:00:00Z", input: null, output: null, cacheRead: null, cacheWrite: null });
+    appendUsage({
+      at: "2026-12-27T10:00:00Z",
+      input: null,
+      output: null,
+      cacheRead: null,
+      cacheWrite: null,
+    });
     const buckets = readUsageBuckets("UTC", "daily");
     assert.equal(buckets.length, 1);
     assert.equal(buckets[0].input, null);
@@ -174,24 +228,137 @@ test("appendUsage records null for unknown token counts", () => {
   });
 });
 
-test("readUsageBuckets propagates null when any record in a bucket is unknown", () => {
+test("readUsageBuckets sums known counts and tracks partial when one record is unknown", () => {
   withHome(() => {
-    appendUsage({ at: "2026-12-27T08:00:00Z", input: 300, output: 50, cacheRead: 0, cacheWrite: 0 });
-    // Second record from same day with unknown counts.
-    appendUsage({ at: "2026-12-27T12:00:00Z", input: null, output: null, cacheRead: null, cacheWrite: null });
+    appendUsage({
+      at: "2026-12-27T08:00:00Z",
+      input: 300,
+      output: 50,
+      cacheRead: 0,
+      cacheWrite: 0,
+    });
+    // Second record with unknown counts, marked partial.
+    appendUsage({
+      at: "2026-12-27T12:00:00Z",
+      input: null,
+      output: null,
+      cacheRead: null,
+      cacheWrite: null,
+      partial: true,
+    });
     const buckets = readUsageBuckets("UTC", "daily");
     assert.equal(buckets.length, 1);
-    // null + number = null (unknown propagates through aggregation)
+    // Known counts are summed; null is treated as 0 in the sum (addKnown).
+    assert.equal(buckets[0].input, 300);
+    assert.equal(buckets[0].output, 50);
+    // partial count tracks the number of records that did not fully report.
+    assert.equal(buckets[0].partial, 1);
+  });
+});
+
+test("readUsageBuckets shows null only when ALL records in a bucket are null", () => {
+  withHome(() => {
+    appendUsage({
+      at: "2026-12-27T10:00:00Z",
+      input: null,
+      output: null,
+      cacheRead: null,
+      cacheWrite: null,
+      partial: true,
+    });
+    appendUsage({
+      at: "2026-12-27T14:00:00Z",
+      input: null,
+      output: null,
+      cacheRead: null,
+      cacheWrite: null,
+      partial: true,
+    });
+    const buckets = readUsageBuckets("UTC", "daily");
+    assert.equal(buckets.length, 1);
     assert.equal(buckets[0].input, null);
     assert.equal(buckets[0].output, null);
+    assert.equal(buckets[0].partial, 2);
+  });
+});
+
+test("readUsageBuckets partial aggregation: 5K + null + 7K = 12K, partial=1", () => {
+  withHome(() => {
+    appendUsage({
+      at: "2026-12-27T08:00:00Z",
+      input: 5000,
+      output: 400,
+      cacheRead: 2000,
+      cacheWrite: 0,
+    });
+    appendUsage({
+      at: "2026-12-27T12:00:00Z",
+      input: null,
+      output: null,
+      cacheRead: null,
+      cacheWrite: null,
+      partial: true,
+    });
+    appendUsage({
+      at: "2026-12-27T18:00:00Z",
+      input: 7000,
+      output: 600,
+      cacheRead: 3000,
+      cacheWrite: 0,
+    });
+    const buckets = readUsageBuckets("UTC", "daily");
+    assert.equal(buckets.length, 1);
+    assert.equal(buckets[0].input, 12000);
+    assert.equal(buckets[0].output, 1000);
+    assert.equal(buckets[0].cacheRead, 5000);
+    assert.equal(buckets[0].partial, 1);
+  });
+});
+
+test("readUsageBuckets reviewer-only partial: reviewer tokens stored, partial flagged", () => {
+  withHome(() => {
+    // Reviewer ran (50 input tokens) but main provider didn't report — recorded as partial.
+    appendUsage({
+      at: "2026-12-27T10:00:00Z",
+      input: 50,
+      output: 10,
+      cacheRead: null,
+      cacheWrite: null,
+      partial: true,
+    });
+    const buckets = readUsageBuckets("UTC", "daily");
+    assert.equal(buckets.length, 1);
+    // Reviewer tokens are shown (not null).
+    assert.equal(buckets[0].input, 50);
+    assert.equal(buckets[0].output, 10);
+    // But the row is flagged as partial (main model's contribution unknown).
+    assert.equal(buckets[0].partial, 1);
   });
 });
 
 test("readUsageBuckets hourly sorts newest first", () => {
   withHome(() => {
-    appendUsage({ at: "2026-12-27T08:00:00Z", input: 100, output: 10, cacheRead: 0, cacheWrite: 0 });
-    appendUsage({ at: "2026-12-27T10:00:00Z", input: 200, output: 20, cacheRead: 0, cacheWrite: 0 });
-    appendUsage({ at: "2026-12-27T09:00:00Z", input: 150, output: 15, cacheRead: 0, cacheWrite: 0 });
+    appendUsage({
+      at: "2026-12-27T08:00:00Z",
+      input: 100,
+      output: 10,
+      cacheRead: 0,
+      cacheWrite: 0,
+    });
+    appendUsage({
+      at: "2026-12-27T10:00:00Z",
+      input: 200,
+      output: 20,
+      cacheRead: 0,
+      cacheWrite: 0,
+    });
+    appendUsage({
+      at: "2026-12-27T09:00:00Z",
+      input: 150,
+      output: 15,
+      cacheRead: 0,
+      cacheWrite: 0,
+    });
     const buckets = readUsageBuckets("UTC", "hourly");
     assert.equal(buckets.length, 3);
     assert.equal(buckets[0].key, "2026-12-27T10");
@@ -262,7 +429,10 @@ test("chat.send() records input and output tokens in usage.jsonl", async () => {
     setUp(store);
     const profileFile = store.file("profile.json");
     const p = JSON.parse(fs.readFileSync(profileFile, "utf8"));
-    fs.writeFileSync(profileFile, JSON.stringify({ ...p, model: "test-model", connection: "openai" }));
+    fs.writeFileSync(
+      profileFile,
+      JSON.stringify({ ...p, model: "test-model", connection: "openai" }),
+    );
 
     const config = loadConfig(store);
     const chat = new Chat(config, store);
