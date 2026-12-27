@@ -2034,3 +2034,83 @@ test("personal instructions reach the model from a web session, before the proje
     fs.rmSync(project, { force: true });
   }
 });
+
+test("the settings API reads, saves and protects only the personal file", async () => {
+  const file = path.join(keelHome, "AGENTS.md");
+  const target = path.join(keelHome, "dotfiles.md");
+  const profileFile = new Store(tmp).file("profile.json");
+  const before = fs.readFileSync(profileFile, "utf8");
+  type Reply = {
+    status: number;
+    text: string;
+    on: boolean;
+    path: string;
+    limit: number;
+    locked?: string;
+    version: string;
+    current: { text: string; version: string };
+  };
+  const load = () => getWithToken("/api/personal").then((r) => r.json()) as Promise<Reply>;
+  const save = async (body: object) => {
+    const r = await post("/api/personal", body);
+    return { ...((await r.json()) as Reply), status: r.status };
+  };
+  try {
+    assert.equal((await get("/api/personal")).status, 403);
+    assert.equal((await post("/api/personal", { on: true }, { "X-Keel-Token": "no" })).status, 403);
+    const evil = { Origin: "http://evil.example" };
+    assert.equal((await post("/api/personal", { on: true }, evil)).status, 403);
+
+    // The first save creates the file, readable only by you, and turns the switch on.
+    let now = await load();
+    assert.deepEqual([now.text, now.on, now.path, now.limit], ["", false, file, 4000]);
+    now = await save({ text: "ONE", version: now.version, on: true });
+    assert.deepEqual([now.status, now.text, now.on], [200, "ONE", true]);
+    assert.equal(fs.readFileSync(file, "utf8"), "ONE");
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    const kept = JSON.parse(fs.readFileSync(profileFile, "utf8"));
+    assert.equal(kept.features.personal_instructions, true);
+    delete kept.features.personal_instructions;
+    assert.deepEqual(kept, JSON.parse(before));
+
+    // An edit made elsewhere is not overwritten, and the switch alone leaves the text as it is.
+    fs.writeFileSync(file, "ELSEWHERE");
+    const clash = await save({ text: "TWO", version: now.version, on: true });
+    assert.deepEqual([clash.status, clash.current.text], [409, "ELSEWHERE"]);
+    assert.equal((await save({ on: false })).on, false);
+    assert.equal(fs.readFileSync(file, "utf8"), "ELSEWHERE");
+    const replaced = await save({ text: "TWO", version: clash.current.version, on: false });
+    assert.equal(replaced.text, "TWO");
+
+    // A link stays a link, and its target keeps its permissions.
+    fs.rmSync(file);
+    fs.writeFileSync(target, "LINKED");
+    fs.chmodSync(target, 0o644);
+    fs.symlinkSync(target, file);
+    now = await load();
+    assert.equal((await save({ text: "THREE", version: now.version, on: false })).status, 200);
+    assert.ok(fs.lstatSync(file).isSymbolicLink());
+    assert.equal(fs.readFileSync(target, "utf8"), "THREE");
+    assert.equal(fs.statSync(target).mode & 0o777, 0o644);
+    fs.rmSync(target);
+    now = await load();
+    assert.equal((await save({ text: "FOUR", version: now.version, on: false })).status, 200);
+    assert.equal(fs.readFileSync(target, "utf8"), "FOUR");
+
+    // Files Keel would ignore cannot be replaced by accident.
+    const raw = Buffer.from([0x61, 0xff]);
+    fs.writeFileSync(target, raw);
+    now = await load();
+    assert.deepEqual([now.text, now.locked], ["", "not UTF-8 text"]);
+    assert.equal((await save({ text: "FIVE", version: now.version, on: false })).status, 409);
+    assert.deepEqual(fs.readFileSync(target), raw);
+    const { version } = now;
+    assert.equal((await save({ text: "a\0b", version, on: false })).status, 400);
+    assert.equal((await save({ text: "x".repeat(262145), version, on: false })).status, 413);
+    assert.equal((await save({ text: 5, version, on: false })).status, 400);
+    assert.equal((await save({ folder: "/no/such/folder", on: true })).status, 400);
+  } finally {
+    fs.writeFileSync(profileFile, before);
+    for (const f of [file, target]) fs.rmSync(f, { force: true });
+  }
+});

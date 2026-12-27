@@ -97,19 +97,16 @@ Both files live in `~/.keel/projects/<name>-<id>/`, outside the project, so a cl
 
 ## Personal instructions
 
-Create `~/.keel/AGENTS.md` to give the model personal preferences that apply to every project. The file is loaded at the start of each session, before project instructions. Project instructions take precedence where the two differ. The personal file may not grant permissions or override safety rules.
+Keel can follow your own preferences in every project, such as how long its explanations should be. If a project's instructions disagree, the project wins. Your preferences can't grant permissions or override safety rules.
+
+In `keel serve`, open Settings at the bottom of the sidebar (or press ⌘,). You can also edit the file yourself, because both use the same one:
 
 ```sh
 mkdir -p ~/.keel
 echo "Always explain your reasoning before making a change." >> ~/.keel/AGENTS.md
 ```
 
-`keel setup` shows whether the file was found. If it is not at `~/.keel/AGENTS.md`, set `KEEL_HOME` to point to a different folder:
-
-```sh
-KEEL_HOME=/path/to/mykeel keel
-```
-
-The `personal_instructions` switch is **off by default** in Keel's baselines. When you run `keel setup`, it turns the switch on in your project's `profile.json`. Benchmark and eval runs keep it off because they start from `DEFAULTS`, not from a saved profile.
-
-If you have an existing project that was set up before this feature was added, run `keel setup` again to add the switch to your `profile.json`. Projects set up for the first time now will have it on automatically.
+- Keel reads the file again for every message, and uses the first 4,000 characters. It ignores a file that is empty, over 256 KB or not UTF-8 text.
+- The file can be a link, for example into a dotfiles folder. If you set `KEEL_HOME`, Keel looks for `AGENTS.md` there instead.
+- Each project has its own switch, `personal_instructions`, in its `profile.json`. New projects start with it on. For a project you set up before this existed, turn it on in Settings or run `keel setup` again. The switch applies to new sessions.
+- Benchmark and eval runs don't use your file, because the switch is off unless something turns it on. `FEATURES=all` does turn it on.

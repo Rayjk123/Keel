@@ -418,7 +418,7 @@ test("setup says what will happen to your personal file, and a run does the same
   const p = setUp(store);
   const line = () => /^Personal: +(.*)$/m.exec(summary(store, p))![1];
   assert.equal(line(), "none found. Add an AGENTS.md at " + file);
-  assert.equal(await personalGuidance(), undefined);
+  assert.equal(personalGuidance(), undefined);
 
   const full = 256 * 1024;
   const cases: [
@@ -449,14 +449,18 @@ test("setup says what will happen to your personal file, and a run does the same
   for (const [name, content, status, expected] of cases) {
     fs.writeFileSync(file, content);
     assert.equal(line(), file + status, name);
-    const got = await personalGuidance();
+    const got = personalGuidance();
     assert.deepEqual(got && { size: got.content.length, truncated: got.truncated }, expected, name);
   }
+
+  fs.writeFileSync(file, "RULE");
+  p.features!.personal_instructions = false;
+  assert.equal(line(), file + " (switched off for this project)");
 
   fs.rmSync(file);
   fs.mkdirSync(file);
   assert.equal(line(), file + " (ignored: not a regular file)");
-  assert.equal(await personalGuidance(), undefined);
+  assert.equal(personalGuidance(), undefined);
 });
 
 test("a personal file can be a link, such as one into a dotfiles folder", async () => {
@@ -465,8 +469,12 @@ test("a personal file can be a link, such as one into a dotfiles folder", async 
   const target = path.join(dir, "dotfiles.md");
   fs.symlinkSync(target, file);
   assert.match(summary(store, p), /^Personal: +none found/m);
-  assert.equal(await personalGuidance(), undefined);
+  assert.equal(personalGuidance(), undefined);
   fs.writeFileSync(target, "LINKED_RULE");
   assert.ok(summary(store, p).includes(`Personal:      ${file}\n`));
-  assert.deepEqual(await personalGuidance(), { content: "LINKED_RULE", truncated: false });
+  assert.deepEqual(personalGuidance(), {
+    file,
+    content: "LINKED_RULE",
+    truncated: false,
+  });
 });

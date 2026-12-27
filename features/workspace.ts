@@ -370,27 +370,44 @@ export async function guidance(
 export function personalGuidancePath(): string {
   return path.join(process.env.KEEL_HOME || path.join(os.homedir(), ".keel"), "AGENTS.md");
 }
-// Returns the file content (possibly truncated), or undefined when absent or unreadable.
-// Follows symlinks; never returns binary or oversized content.
-export async function personalGuidance(
-  signal?: AbortSignal,
-  maxChars = 4000,
-): Promise<{ content: string; truncated: boolean } | undefined> {
+export const PERSONAL_CHARS = 4000;
+export const PERSONAL_BYTES = 256 * 1024;
+export type PersonalFile = {
+  file: string;
+  bytes?: Buffer;
+  text?: string;
+  ignored?:
+    | "missing"
+    | "empty"
+    | "over 256 KB"
+    | "not UTF-8 text"
+    | "not a regular file"
+    | "unreadable";
+};
+// Follows links, so the file can live in a dotfiles folder.
+export function personalFile(): PersonalFile {
   const file = personalGuidancePath();
-  signal?.throwIfAborted();
-  if (!fs.existsSync(file)) return undefined;
   try {
-    const st = fs.statSync(file); // follows symlinks
-    if (!st.isFile() || st.size > 256 * 1024) return undefined;
-    const b = fs.readFileSync(file);
-    const text = b.toString();
-    if (!text) return undefined;
-    if (b.includes(0) || !Buffer.from(text).equals(b)) return undefined;
-    const truncated = text.length > maxChars;
-    return { content: text.slice(0, maxChars), truncated };
+    const st = fs.statSync(file, { throwIfNoEntry: false });
+    if (!st) return { file, ignored: "missing" };
+    if (!st.isFile()) return { file, ignored: "not a regular file" };
+    if (st.size > PERSONAL_BYTES) return { file, ignored: "over 256 KB" };
+    const bytes = fs.readFileSync(file);
+    const text = bytes.toString();
+    if (bytes.includes(0) || !Buffer.from(text).equals(bytes))
+      return { file, bytes, ignored: "not UTF-8 text" };
+    return text.trim() ? { file, bytes, text } : { file, bytes, text, ignored: "empty" };
   } catch {
-    return undefined;
+    return { file, ignored: "unreadable" };
   }
+}
+// What the model gets, or undefined when the file is missing or ignored.
+export function personalGuidance():
+  | { file: string; content: string; truncated: boolean }
+  | undefined {
+  const { file, text, ignored } = personalFile();
+  if (ignored || text === undefined) return undefined;
+  return { file, content: text.slice(0, PERSONAL_CHARS), truncated: text.length > PERSONAL_CHARS };
 }
 type Secret = (file: string) => boolean;
 export async function workspace(

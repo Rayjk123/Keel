@@ -11,7 +11,6 @@ import { Verifier, type VerifierState } from "./verifier.ts";
 import {
   guidance,
   personalGuidance,
-  personalGuidancePath,
   string,
   workspace,
   clip,
@@ -76,7 +75,7 @@ export class Coding {
     return guard && ((file: string) => guard.secret(file));
   }
   get enabled() {
-    return Object.keys(this.policies).length > 0;
+    return Object.keys(this.policies).length > 0 || this.run.features.personal_instructions;
   }
   get identity() {
     return {
@@ -100,10 +99,9 @@ export class Coding {
       return;
     }
     if (this.run.features.personal_instructions) {
-      const result = await personalGuidance(this.run.signal);
+      const result = personalGuidance();
       if (result) {
-        const { content, truncated } = result;
-        const file = personalGuidancePath();
+        const { file, content, truncated } = result;
         const header =
           "personal_instructions\n" +
           "The user's personal preferences from " +

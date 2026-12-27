@@ -869,3 +869,12 @@ test("personal instructions do not make Keel repeat the project's before a write
   assert.equal(readFileSync("work", "utf8"), "abc");
   assert.equal(requests[1].messages[1].content.split("PROJECT_RULE").length, 2);
 });
+
+test("personal instructions work with no other coding feature on", async () => {
+  process.env.KEEL_HOME = join(root, "keel-home");
+  mkdirSync(process.env.KEEL_HOME);
+  writeFileSync(join(process.env.KEEL_HOME, "AGENTS.md"), "ALONE_RULE");
+  serve("done");
+  await run("+personal_instructions");
+  assert.match(requests[0].messages[1].content, /ALONE_RULE/);
+});

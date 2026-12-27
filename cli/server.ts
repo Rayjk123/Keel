@@ -17,6 +17,7 @@ import { loadConfig, loadSettings } from "./config.ts";
 import { KEEL_ENV, type Question } from "./guard.ts";
 import { detectConnections, readFolderModel, saveFolderModel } from "./models.ts";
 import { defaults as keelDefaults } from "./setup.ts";
+import { loadPersonal, savePersonal } from "./personal.ts";
 import { Store } from "./store.ts";
 
 // A live session: one child process per open session.
@@ -743,6 +744,24 @@ export async function startServer(
       // defaultModel is the system fallback when no folder profile is set.
       const defaultModel = keelDefaults().model;
       return json(res, { connections, current, defaultModel });
+    }
+
+    // GET and POST /api/personal — your personal instructions, and whether a folder uses them.
+    if (parts[0] === "api" && parts[1] === "personal" && parts.length === 2) {
+      if (method !== "GET" && method !== "POST") return notFound(res);
+      if (method === "GET" ? !tokenOkGet(url) : !tokenOk(req)) return forbidden(res);
+      try {
+        const body = method === "POST" ? JSON.parse(await readBody(req)) : {};
+        const folder = method === "POST" ? body.folder : url.searchParams.get("folder");
+        const folderStore = new Store(folder ? validateFolder(String(folder)) : store.root);
+        return json(
+          res,
+          method === "POST" ? savePersonal(folderStore, body) : loadPersonal(folderStore),
+        );
+      } catch (e) {
+        const { message, status = 400, more } = e as Error & { status?: number; more?: object };
+        return json(res, { error: message, ...more }, status);
+      }
     }
 
     // POST /api/sessions/:id/model — switch model for a live session.
