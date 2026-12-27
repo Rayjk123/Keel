@@ -345,13 +345,28 @@ test("renderMarkdown: backslash-escaped pipe in table cell is not a cell separat
 });
 
 // Bug 5: streaming table header showed as raw text until separator arrived
-test("renderMarkdown: lone table header row (streaming) renders as plain text, not raw pipes", () => {
+test("renderMarkdown: lone table header row (streaming) is suppressed until separator arrives", () => {
   const out = renderMarkdown("| A | B |");
-  // No <table> yet (separator hasn't arrived), but should not show raw pipe chars as table HTML
+  // No <table> yet (separator hasn't arrived); the partial header is hidden to
+  // avoid a brief flash of raw pipe text — it will render on the next frame.
   assert.ok(!out.includes("<table>"), `should not produce a table; got: ${out}`);
-  // Content should still be legible (not broken with stray pipe-rendered artifacts)
-  assert.ok(out.includes("A"), `header text must appear; got: ${out}`);
+  assert.ok(!out.includes("| A | B |"), `raw pipe line must not appear; got: ${out}`);
   assert.ok(typeof out === "string", "must return a string without throwing");
+});
+
+test("renderMarkdown: table header plus separator renders as full table (not suppressed)", () => {
+  const out = renderMarkdown("| A | B |\n|---|---|");
+  assert.ok(out.includes("<table>"), `header+sep must produce a table; got: ${out}`);
+  assert.ok(out.includes("<th>A</th>"), `header cells must appear; got: ${out}`);
+});
+
+test("renderMarkdown: text before streaming table header is rendered", () => {
+  const out = renderMarkdown("some text\n\n| A | B |");
+  assert.ok(out.includes("some text"), `preceding text must appear; got: ${out}`);
+  assert.ok(
+    !out.includes("| A | B |"),
+    `partial table header must not appear as raw text; got: ${out}`,
+  );
 });
 
 // Bug 6: bold containing italic produced raw asterisks
@@ -369,6 +384,40 @@ test("renderMarkdown: control characters in input do not throw", () => {
     const out = renderMarkdown("text \x02B9\x02 more");
     assert.ok(typeof out === "string", "must return a string");
   });
+});
+
+// ── Image renderer — no <img>, no dangerous src ───────────────────────────────
+
+test("renderMarkdown: image with https URL shows alt text as link, no <img>", () => {
+  const out = renderMarkdown("![screenshot](https://example.com/img.png)");
+  assert.ok(!out.includes("<img"), `must not produce an img tag; got: ${out}`);
+  assert.ok(
+    out.includes('href="https://example.com/img.png"'),
+    `must link to image URL; got: ${out}`,
+  );
+  assert.ok(out.includes("screenshot"), `alt text must appear; got: ${out}`);
+  assert.ok(out.includes('target="_blank"'), `link must open in new tab; got: ${out}`);
+});
+
+test("renderMarkdown: image with javascript: src shows plain alt text, no link", () => {
+  const out = renderMarkdown("![evil](javascript:alert(1))");
+  assert.ok(!out.includes("<img"), `must not produce an img tag; got: ${out}`);
+  assert.ok(!out.includes("javascript:"), `javascript: must not appear; got: ${out}`);
+  assert.ok(!out.includes("<a "), `must not produce an anchor; got: ${out}`);
+  assert.ok(out.includes("evil"), `alt text must appear as plain text; got: ${out}`);
+});
+
+test("renderMarkdown: image with data: src shows plain alt text, no link", () => {
+  const out = renderMarkdown("![x](data:image/png;base64,abc)");
+  assert.ok(!out.includes("<img"), `must not produce an img tag; got: ${out}`);
+  assert.ok(!out.includes("data:"), `data: src must not appear; got: ${out}`);
+  assert.ok(!out.includes("<a "), `must not produce an anchor; got: ${out}`);
+});
+
+test("renderMarkdown: image alt text is HTML-escaped", () => {
+  const out = renderMarkdown("![<script>evil</script>](https://example.com/x.png)");
+  assert.ok(!out.includes("<script>"), `script in alt must be escaped; got: ${out}`);
+  assert.ok(out.includes("&lt;script&gt;"), `must appear as entities; got: ${out}`);
 });
 
 // Bold link labels (related to bug 6)
@@ -411,6 +460,10 @@ test("markdown.js served by server matches TypeScript source output", async (t) 
     "<script>xss</script>",
     "**a *b* c**",
     "Name | Age\n-----|----\nAlice | 30",
+    "![img](https://example.com/x.png)",
+    "![evil](javascript:alert(1))",
+    "| A | B |",
+    "some text\n\n| A | B |",
   ];
 
   for (const md of cases) {
