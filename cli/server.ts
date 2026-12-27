@@ -783,12 +783,11 @@ export async function startServer(
       if (!tokenOkGet(url)) return forbidden(res);
       const id = parts[2];
       const stats = readSessionStats(id);
-      // Count turns that have no usage record. A partial record (stopped/failed
-      // turn) is still tracked. A turn written before tracking was added has no
-      // record at all, so saved.turns > totalRecords.
-      const totalRecords = stats.requests + stats.partial;
+      // Count turns that have no usage record. stats.records is one per message;
+      // stats.requests is the sum of model API calls across all records (many
+      // per message) and must not be used here.
       const saved = Store.loadRaw(id);
-      const untrackedTurns = Math.max(0, (saved?.turns ?? 0) - totalRecords);
+      const untrackedTurns = Math.max(0, (saved?.turns ?? 0) - stats.records);
       return json(res, { ...stats, untrackedTurns });
     }
 

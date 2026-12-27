@@ -118,7 +118,8 @@ export type SessionStats = {
   input: number | null;
   output: number | null;
   cacheRead: number | null;
-  requests: number; // total main-model API requests
+  records: number; // number of JSONL records for this session (one per message)
+  requests: number; // total main-model API requests (sum of steps per record)
   durationMs: number; // total working time in ms
   partial: number; // turns where the main model did not report counts
   byModel: Array<{
@@ -135,6 +136,7 @@ export function readSessionStats(sessionId: string): SessionStats {
     input: null,
     output: null,
     cacheRead: null,
+    records: 0,
     requests: 0,
     durationMs: 0,
     partial: 0,
@@ -145,6 +147,7 @@ export function readSessionStats(sessionId: string): SessionStats {
   let input: number | null = null;
   let output: number | null = null;
   let cacheRead: number | null = null;
+  let records = 0;
   let requests = 0;
   let durationMs = 0;
   let partial = 0;
@@ -160,6 +163,7 @@ export function readSessionStats(sessionId: string): SessionStats {
       continue;
     }
     if (!rec.at || rec.sessionId !== sessionId) continue;
+    records++;
     input = addKnown(input, typeof rec.input === "number" ? rec.input : null);
     output = addKnown(output, typeof rec.output === "number" ? rec.output : null);
     cacheRead = addKnown(cacheRead, typeof rec.cacheRead === "number" ? rec.cacheRead : null);
@@ -184,6 +188,7 @@ export function readSessionStats(sessionId: string): SessionStats {
     input,
     output,
     cacheRead,
+    records,
     requests,
     durationMs,
     partial,

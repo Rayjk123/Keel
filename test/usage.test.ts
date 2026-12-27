@@ -794,9 +794,11 @@ test("/api/sessions/:id/usage — all-partial session has untrackedTurns 0", asy
       assert.equal(r.status, 200);
       const data = (await r.json()) as {
         untrackedTurns: number;
+        records: number;
         requests: number;
         partial: number;
       };
+      assert.equal(data.records, 2);
       assert.equal(data.requests, 0);
       assert.equal(data.partial, 2);
       assert.equal(data.untrackedTurns, 0);
@@ -824,7 +826,9 @@ test("/api/sessions/:id/usage — mixed session shows untrackedTurns for pre-tra
     chat.saved.turns = 5;
     chat.save();
     const sessionId = chat.saved.id;
-    // Write 2 complete records for this session (3 turns have no record).
+    // Write 2 complete records for this session, each with 12 steps (3 turns have no
+    // record). Using steps=12 proves untrackedTurns is based on records (2), not
+    // sum-of-steps (24).
     for (let i = 0; i < 2; i++) {
       appendUsage({
         at: new Date().toISOString(),
@@ -833,7 +837,7 @@ test("/api/sessions/:id/usage — mixed session shows untrackedTurns for pre-tra
         cacheRead: 0,
         cacheWrite: 0,
         sessionId,
-        steps: 1,
+        steps: 12,
         durationMs: 500,
       });
     }
@@ -850,9 +854,14 @@ test("/api/sessions/:id/usage — mixed session shows untrackedTurns for pre-tra
     try {
       const r = await fetch(`${srv2.url}/api/sessions/${sessionId}/usage?token=${tok2}`);
       assert.equal(r.status, 200);
-      const data = (await r.json()) as { untrackedTurns: number; requests: number };
-      assert.equal(data.requests, 2);
-      assert.equal(data.untrackedTurns, 3);
+      const data = (await r.json()) as {
+        untrackedTurns: number;
+        records: number;
+        requests: number;
+      };
+      assert.equal(data.records, 2);
+      assert.equal(data.requests, 24); // 2 messages × 12 steps each
+      assert.equal(data.untrackedTurns, 3); // based on records (2), not requests (24)
     } finally {
       await srv2.close();
       process.env.KEEL_HOME = prevGlobalHome ?? globalKeelHome;
@@ -862,6 +871,109 @@ test("/api/sessions/:id/usage — mixed session shows untrackedTurns for pre-tra
       if (v === undefined) delete process.env[k];
       else process.env[k] = v;
     }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("/api/sessions/:id/usage — partial record with steps>0 counts as 1 record not steps+1", async () => {
+  // A partial turn where the main model ran (steps=5) but reported no counts.
+  // It must contribute 1 to records, not 6 (5+1).
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "keel-partial-steps-"));
+  const prevEnv: Record<string, string | undefined> = {};
+  for (const k of ["KEEL_HOME", "BASE_URL", "API_KEY", "MODEL"]) prevEnv[k] = process.env[k];
+  try {
+    const { store, config, keelHome } = makeChatEnv(tmpDir, modelPort);
+    const chat = new Chat(config, store);
+    chat.saved.turns = 1;
+    chat.save();
+    const sessionId = chat.saved.id;
+    appendUsage({
+      at: new Date().toISOString(),
+      input: null,
+      output: null,
+      cacheRead: null,
+      cacheWrite: null,
+      partial: true,
+      steps: 5, // main model ran 5 times but reported no counts
+      sessionId,
+    });
+
+    const proj2 = path.join(tmpDir, "proj2");
+    fs.mkdirSync(proj2, { recursive: true });
+    const prevGlobalHome = process.env.KEEL_HOME;
+    process.env.KEEL_HOME = keelHome;
+    const srv2 = await startServer(proj2, { testMode: true });
+    const html2 = await fetch(srv2.url + "/").then((r) => r.text());
+    const m2 = html2.match(/const TOKEN = "([0-9a-f]+)"/);
+    assert.ok(m2, "token not found");
+    const tok2 = m2![1];
+    try {
+      const r = await fetch(`${srv2.url}/api/sessions/${sessionId}/usage?token=${tok2}`);
+      assert.equal(r.status, 200);
+      const data = (await r.json()) as {
+        untrackedTurns: number;
+        records: number;
+        requests: number;
+        partial: number;
+      };
+      assert.equal(data.records, 1);
+      assert.equal(data.requests, 5);
+      assert.equal(data.partial, 1);
+      assert.equal(data.untrackedTurns, 0); // 1 record for 1 saved turn — none missed
+    } finally {
+      await srv2.close();
+      process.env.KEEL_HOME = prevGlobalHome ?? globalKeelHome;
+    }
+  } finally {
+    for (const [k, v] of Object.entries(prevEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("readSessionStats — records counts one per JSONL line, not sum of steps", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "keel-records-unit-"));
+  const prevKeelHome = process.env.KEEL_HOME;
+  try {
+    process.env.KEEL_HOME = tmpDir;
+    const sessionId = "unit-records-test";
+    // 3 messages: first has steps=10, second is partial with steps=4, third has steps=1.
+    appendUsage({
+      at: new Date().toISOString(),
+      input: 100,
+      output: 50,
+      cacheRead: 0,
+      cacheWrite: 0,
+      sessionId,
+      steps: 10,
+    });
+    appendUsage({
+      at: new Date().toISOString(),
+      input: null,
+      output: null,
+      cacheRead: null,
+      cacheWrite: null,
+      partial: true,
+      steps: 4,
+      sessionId,
+    });
+    appendUsage({
+      at: new Date().toISOString(),
+      input: 80,
+      output: 30,
+      cacheRead: 0,
+      cacheWrite: 0,
+      sessionId,
+      steps: 1,
+    });
+    const stats = readSessionStats(sessionId);
+    assert.equal(stats.records, 3); // one per message
+    assert.equal(stats.requests, 15); // sum of steps: 10+4+1
+    assert.equal(stats.partial, 1);
+  } finally {
+    process.env.KEEL_HOME = prevKeelHome;
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
