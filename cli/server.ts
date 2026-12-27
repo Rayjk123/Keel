@@ -783,14 +783,13 @@ export async function startServer(
       if (!tokenOkGet(url)) return forbidden(res);
       const id = parts[2];
       const stats = readSessionStats(id);
-      // If no usage records exist for this session, check whether it has turns
-      // saved on disk — that means it predates usage tracking.
-      let hasOlderTurns = false;
-      if (stats.requests === 0 && stats.input === null) {
-        const saved = Store.loadRaw(id);
-        hasOlderTurns = (saved?.turns ?? 0) > 0;
-      }
-      return json(res, { ...stats, hasOlderTurns });
+      // Count turns that have no usage record. A partial record (stopped/failed
+      // turn) is still tracked. A turn written before tracking was added has no
+      // record at all, so saved.turns > totalRecords.
+      const totalRecords = stats.requests + stats.partial;
+      const saved = Store.loadRaw(id);
+      const untrackedTurns = Math.max(0, (saved?.turns ?? 0) - totalRecords);
+      return json(res, { ...stats, untrackedTurns });
     }
 
     // POST /api/sessions/:id/model — switch model for a live session.

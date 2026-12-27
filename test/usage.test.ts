@@ -715,7 +715,7 @@ test("chat.addPausedMs reduces recorded durationMs — permission wait time is e
   }
 });
 
-test("/api/sessions/:id/usage — hasOlderTurns true for session with turns but no usage records", async () => {
+test("/api/sessions/:id/usage — untrackedTurns equals turns on disk with no usage records", async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "keel-older-turns-"));
   const prevEnv: Record<string, string | undefined> = {};
   for (const k of ["KEEL_HOME", "BASE_URL", "API_KEY", "MODEL"]) prevEnv[k] = process.env[k];
@@ -727,12 +727,8 @@ test("/api/sessions/:id/usage — hasOlderTurns true for session with turns but 
     chat.save();
     const sessionId = chat.saved.id;
 
-    // Server is running with globalKeelHome; switch it to our temp home for this request.
-    // We use the global server but point its KEEL_HOME env at our tmp dir via the endpoint.
-    // Instead: start a fresh server for this test.
     const proj2 = path.join(tmpDir, "proj2");
     fs.mkdirSync(proj2, { recursive: true });
-    // Point the fresh server at our keelHome so it can find the session.
     const prevGlobalHome = process.env.KEEL_HOME;
     process.env.KEEL_HOME = keelHome;
     const srv2 = await startServer(proj2, { testMode: true });
@@ -743,9 +739,120 @@ test("/api/sessions/:id/usage — hasOlderTurns true for session with turns but 
     try {
       const r = await fetch(`${srv2.url}/api/sessions/${sessionId}/usage?token=${tok2}`);
       assert.equal(r.status, 200);
-      const data = (await r.json()) as { hasOlderTurns: boolean; requests: number };
+      const data = (await r.json()) as { untrackedTurns: number; requests: number };
       assert.equal(data.requests, 0);
-      assert.equal(data.hasOlderTurns, true);
+      assert.equal(data.untrackedTurns, 2);
+    } finally {
+      await srv2.close();
+      process.env.KEEL_HOME = prevGlobalHome ?? globalKeelHome;
+    }
+  } finally {
+    for (const [k, v] of Object.entries(prevEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("/api/sessions/:id/usage — all-partial session has untrackedTurns 0", async () => {
+  // A session where every turn was stopped/failed writes partial records.
+  // These ARE tracked turns, so untrackedTurns must be 0.
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "keel-all-partial-"));
+  const prevEnv: Record<string, string | undefined> = {};
+  for (const k of ["KEEL_HOME", "BASE_URL", "API_KEY", "MODEL"]) prevEnv[k] = process.env[k];
+  try {
+    const { store, config, keelHome } = makeChatEnv(tmpDir, modelPort);
+    const chat = new Chat(config, store);
+    chat.saved.turns = 2;
+    chat.save();
+    const sessionId = chat.saved.id;
+    // Write 2 partial records for this session.
+    for (let i = 0; i < 2; i++) {
+      appendUsage({
+        at: new Date().toISOString(),
+        input: null,
+        output: null,
+        cacheRead: null,
+        cacheWrite: null,
+        partial: true,
+        sessionId,
+      });
+    }
+
+    const proj2 = path.join(tmpDir, "proj2");
+    fs.mkdirSync(proj2, { recursive: true });
+    const prevGlobalHome = process.env.KEEL_HOME;
+    process.env.KEEL_HOME = keelHome;
+    const srv2 = await startServer(proj2, { testMode: true });
+    const html2 = await fetch(srv2.url + "/").then((r) => r.text());
+    const m2 = html2.match(/const TOKEN = "([0-9a-f]+)"/);
+    assert.ok(m2, "token not found");
+    const tok2 = m2![1];
+    try {
+      const r = await fetch(`${srv2.url}/api/sessions/${sessionId}/usage?token=${tok2}`);
+      assert.equal(r.status, 200);
+      const data = (await r.json()) as {
+        untrackedTurns: number;
+        requests: number;
+        partial: number;
+      };
+      assert.equal(data.requests, 0);
+      assert.equal(data.partial, 2);
+      assert.equal(data.untrackedTurns, 0);
+    } finally {
+      await srv2.close();
+      process.env.KEEL_HOME = prevGlobalHome ?? globalKeelHome;
+    }
+  } finally {
+    for (const [k, v] of Object.entries(prevEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("/api/sessions/:id/usage — mixed session shows untrackedTurns for pre-tracking turns", async () => {
+  // Session with 5 turns on disk but only 2 usage records — 3 predate tracking.
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "keel-mixed-turns-"));
+  const prevEnv: Record<string, string | undefined> = {};
+  for (const k of ["KEEL_HOME", "BASE_URL", "API_KEY", "MODEL"]) prevEnv[k] = process.env[k];
+  try {
+    const { store, config, keelHome } = makeChatEnv(tmpDir, modelPort);
+    const chat = new Chat(config, store);
+    chat.saved.turns = 5;
+    chat.save();
+    const sessionId = chat.saved.id;
+    // Write 2 complete records for this session (3 turns have no record).
+    for (let i = 0; i < 2; i++) {
+      appendUsage({
+        at: new Date().toISOString(),
+        input: 100,
+        output: 50,
+        cacheRead: 0,
+        cacheWrite: 0,
+        sessionId,
+        steps: 1,
+        durationMs: 500,
+      });
+    }
+
+    const proj2 = path.join(tmpDir, "proj2");
+    fs.mkdirSync(proj2, { recursive: true });
+    const prevGlobalHome = process.env.KEEL_HOME;
+    process.env.KEEL_HOME = keelHome;
+    const srv2 = await startServer(proj2, { testMode: true });
+    const html2 = await fetch(srv2.url + "/").then((r) => r.text());
+    const m2 = html2.match(/const TOKEN = "([0-9a-f]+)"/);
+    assert.ok(m2, "token not found");
+    const tok2 = m2![1];
+    try {
+      const r = await fetch(`${srv2.url}/api/sessions/${sessionId}/usage?token=${tok2}`);
+      assert.equal(r.status, 200);
+      const data = (await r.json()) as { untrackedTurns: number; requests: number };
+      assert.equal(data.requests, 2);
+      assert.equal(data.untrackedTurns, 3);
     } finally {
       await srv2.close();
       process.env.KEEL_HOME = prevGlobalHome ?? globalKeelHome;
