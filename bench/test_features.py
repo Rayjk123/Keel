@@ -49,6 +49,28 @@ class Features(unittest.TestCase):
         self.assertEqual(features.harness(features.parse("-streaming,-cut_off_retry")), "native-tools-no-streaming-no-cut-off-retry")
         self.assertEqual(features.harness(features.parse("-native_tools,-reasoning_replay")), "baseline-no-reasoning-replay")
 
+    def test_harness_labels_off_by_default_features_when_on(self) -> None:
+        # Off-by-default features that are on should appear as with-<name>.
+        for name in features.OFF_BY_DEFAULT:
+            if name == "native_tools":
+                continue
+            label = features.harness(features.parse(f"+{name}"))
+            self.assertIn(f"with-{name.replace('_', '-')}", label, f"{name} on should add with-{name}")
+        # Every single-feature-on setup should have a unique label (benchmark distinguishability).
+        labels = {features.harness(features.parse(f"+{n}")) for n in features.OFF_BY_DEFAULT}
+        self.assertEqual(len(labels), len(features.OFF_BY_DEFAULT), "each off-by-default feature on should produce a distinct label")
+
+    def test_harness_includes_budget_when_set(self) -> None:
+        no_budget = features.harness(features.parse(""))
+        with_budget = features.harness(features.parse(""), budget_ms=120000)
+        self.assertNotEqual(no_budget, with_budget)
+        self.assertIn("budget-120000", with_budget)
+
+    def test_off_by_default_matches_typescript(self) -> None:
+        # OFF_BY_DEFAULT is derived from features/index.ts; verify every entry is a known feature name.
+        for name in features.OFF_BY_DEFAULT:
+            self.assertIn(name, features.NAMES, f"OFF_BY_DEFAULT contains {name!r} which is not in NAMES")
+
     def test_trial_follows_the_tool_format(self) -> None:
         self.assertEqual(features.trial(features.parse("")), "native-tools")
         self.assertEqual(features.trial(features.parse("-native_tools")), "text-and-bash")

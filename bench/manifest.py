@@ -39,10 +39,11 @@ def main() -> None:
         "started": datetime.now().astimezone().isoformat(timespec="seconds"),
         "model": model,
         "model_name": model.split("/", 1)[-1],
-        "harness": os.environ.get("HARNESS") or features.harness(chosen, features.profile_label(os.environ.get("KEEL_FEATURES", ""))),
+        "harness": os.environ.get("HARNESS") or features.harness(chosen, features.profile_label(os.environ.get("KEEL_FEATURES", "")), int(os.environ["KEEL_TIME_BUDGET_MS"]) if os.environ.get("KEEL_TIME_BUDGET_MS") else None),
         "features": chosen,
         "trace": os.environ.get("KEEL_TRACE") or settings.get("trace", "metrics"),
         "effort": os.environ.get("KEEL_EFFORT") or settings.get("effort", "default"),
+        **({"time_budget_ms": int(os.environ["KEEL_TIME_BUDGET_MS"])} if os.environ.get("KEEL_TIME_BUDGET_MS") else {}),
         "provider": os.environ.get("KEEL_PROVIDER") or settings.get("provider", "default"),
         "context_window": int(os.environ["KEEL_CONTEXT_WINDOW"]) if os.environ.get("KEEL_CONTEXT_WINDOW") else settings.get("contextWindow", "default"),
         **({"profile": {

@@ -10,17 +10,12 @@ from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 ROOT = Path(__file__).resolve().parent.parent
-NAMES = re.findall(r"^  (\w+):", (ROOT / "features" / "index.ts").read_text().split("} as const")[0], re.M)
-# Features that are off by default in TypeScript DEFAULTS (mirror features/index.ts).
-OFF_BY_DEFAULT = {
-    "skills_support",
-    "personal_instructions",
-    "starting_snapshot",
-    "time_awareness",
-    "check_before_finishing",
-    "change_of_approach",
-    "early_draft",
-}
+_index_ts = (ROOT / "features" / "index.ts").read_text()
+NAMES = re.findall(r"^  (\w+):", _index_ts.split("} as const")[0], re.M)
+# Read OFF_BY_DEFAULT from TypeScript DEFAULTS so it stays in sync automatically.
+# Looks for `  <name>: false,` lines in the DEFAULTS block.
+_defaults_block = _index_ts.split("const DEFAULTS")[1].split("};")[0]
+OFF_BY_DEFAULT: frozenset[str] = frozenset(re.findall(r"^\s+(\w+):\s+false", _defaults_block, re.M))
 
 
 CACHE = ROOT / "bench" / ".cache" / "profiles"
@@ -102,7 +97,7 @@ def profile_label(spec: str = "") -> str:
     own = {n: v.get("control") != "off" if isinstance(v, dict) else v for n, v in listed.items()}
     chosen = parse(spec, {"profile": True})
     extra = [f"{'with' if chosen.get(n) else 'without'}-{n.replace('_', '-')}" for n in sorted({*own, *chosen} - {*NAMES}) if bool(own.get(n)) != bool(chosen.get(n))]
-    extra += [f"{word}-{os.environ[key]}" for word, key in (("steps", "KEEL_MAX_STEPS"), ("window", "KEEL_CONTEXT_WINDOW"), ("provider", "KEEL_PROVIDER")) if os.environ.get(key)]
+    extra += [f"{word}-{os.environ[key]}" for word, key in (("steps", "KEEL_MAX_STEPS"), ("window", "KEEL_CONTEXT_WINDOW"), ("provider", "KEEL_PROVIDER"), ("budget", "KEEL_TIME_BUDGET_MS")) if os.environ.get(key)]
     if os.environ.get("KEEL_BASE_URL"):
         extra.append("server-" + hashlib.sha256(os.environ["KEEL_BASE_URL"].encode()).hexdigest()[:12])
     return "-".join([*extra, "profile", name, hashlib.sha256(path.read_bytes()).hexdigest()[:16]])
@@ -150,10 +145,26 @@ def parse(spec: str = "", settings: dict | None = None) -> dict[str, bool]:
     return features
 
 
-def harness(features: dict[str, bool], label: str = "") -> str:
+def harness(features: dict[str, bool], label: str = "", budget_ms: int | None = None) -> str:
     base = "native-tools" if features["native_tools"] else "baseline"
-    # Only label features that are off when they default to on (a deviation from default).
-    name = "-".join([base, *(f"no-{n.replace('_', '-')}" for n in NAMES if n != "native_tools" and not features[n] and n not in OFF_BY_DEFAULT), *([label] if label else [])])
+    parts: list[str] = [base]
+    for n in NAMES:
+        if n == "native_tools":
+            continue
+        on = features[n]
+        if n in OFF_BY_DEFAULT:
+            # Off-by-default: label it only when explicitly on.
+            if on:
+                parts.append(f"with-{n.replace('_', '-')}")
+        else:
+            # On-by-default: label it only when explicitly off.
+            if not on:
+                parts.append(f"no-{n.replace('_', '-')}")
+    if budget_ms is not None:
+        parts.append(f"budget-{budget_ms}")
+    if label:
+        parts.append(label)
+    name = "-".join(parts)
     if not label or len(name) <= 150:
         return name
     return "-".join([base, "settings", hashlib.sha256(name.encode()).hexdigest()[:16], label[label.rfind("profile-"):]])
