@@ -80,17 +80,24 @@ async function init(msg: InitMsg) {
 
   const pendingPermissions = new Map<
     string,
-    { question: Question; resolve: (a: Answer) => void }
+    { question: Question; resolve: (a: Answer) => void; pauseStart: number }
   >();
   let permCounter = 0;
+  // Forward reference so the ask() abort handler can pause the timer even though
+  // ask() is defined before chat is constructed.
+  const chatRef: { current: Chat | undefined } = { current: undefined };
 
   const ask = (q: Question, signal?: AbortSignal): Promise<Answer> => {
     const id = "p" + ++permCounter;
     emit({ type: "permission_request", id, question: q });
     return new Promise<Answer>((resolve, reject) => {
-      pendingPermissions.set(id, { question: q, resolve });
+      pendingPermissions.set(id, { question: q, resolve, pauseStart: Date.now() });
       signal?.addEventListener("abort", () => {
-        pendingPermissions.delete(id);
+        const entry = pendingPermissions.get(id);
+        if (entry) {
+          chatRef.current?.addPausedMs(Date.now() - entry.pauseStart);
+          pendingPermissions.delete(id);
+        }
         reject(signal.reason);
       });
     });
@@ -169,6 +176,7 @@ async function init(msg: InitMsg) {
   };
 
   const chat = new Chat(sessionConfig, store, listeners, saved, snapshots);
+  chatRef.current = chat;
   let undone: import("./store.ts").Change[] = [];
 
   // For new sessions (no prior saved data), persist immediately so the
@@ -231,6 +239,9 @@ async function init(msg: InitMsg) {
       const entry = pendingPermissions.get(msg.promptId);
       if (!entry) return;
       pendingPermissions.delete(msg.promptId);
+      // Credit the time the user spent reading and answering the prompt so it
+      // doesn't inflate the session's working-time metric.
+      chat.addPausedMs(Date.now() - entry.pauseStart);
       const answer: Answer = msg.allow
         ? { allow: true, always: msg.always }
         : { allow: false, message: msg.message };

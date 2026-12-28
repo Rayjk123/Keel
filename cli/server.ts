@@ -18,7 +18,7 @@ import { KEEL_ENV, type Question } from "./guard.ts";
 import { detectConnections, readFolderModel, saveFolderModel } from "./models.ts";
 import { defaults as keelDefaults } from "./setup.ts";
 import { loadPersonal, savePersonal } from "./personal.ts";
-import { Store } from "./store.ts";
+import { readUsageBuckets, readSessionStats, Store } from "./store.ts";
 
 // A live session: one child process per open session.
 export type ServerSession = {
@@ -762,6 +762,33 @@ export async function startServer(
         const { message, status = 400, more } = e as Error & { status?: number; more?: object };
         return json(res, { error: message, ...more }, status);
       }
+    }
+
+    // GET /api/usage?period=daily|hourly&tz=... — aggregated token usage.
+    if (method === "GET" && parts[0] === "api" && parts[1] === "usage" && parts.length === 2) {
+      if (!tokenOkGet(url)) return forbidden(res);
+      const period = url.searchParams.get("period") === "hourly" ? "hourly" : "daily";
+      const tz = url.searchParams.get("tz") ?? "UTC";
+      return json(res, { buckets: readUsageBuckets(tz, period) });
+    }
+
+    // GET /api/sessions/:id/usage — per-session token stats.
+    if (
+      method === "GET" &&
+      parts[0] === "api" &&
+      parts[1] === "sessions" &&
+      parts[3] === "usage" &&
+      parts.length === 4
+    ) {
+      if (!tokenOkGet(url)) return forbidden(res);
+      const id = parts[2];
+      const stats = readSessionStats(id);
+      // Count turns that have no usage record. stats.records is one per message;
+      // stats.requests is the sum of model API calls across all records (many
+      // per message) and must not be used here.
+      const saved = Store.loadRaw(id);
+      const untrackedTurns = Math.max(0, (saved?.turns ?? 0) - stats.records);
+      return json(res, { ...stats, untrackedTurns });
     }
 
     // POST /api/sessions/:id/model — switch model for a live session.

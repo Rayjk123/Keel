@@ -8,7 +8,7 @@ import type { Hook } from "../features/lifecycle.ts";
 import { say, type Conversation, type Message } from "../messages.ts";
 import { Halt } from "../trajectory.ts";
 import type { Snapshots } from "./snapshots.ts";
-import type { Change, Saved, Store } from "./store.ts";
+import { appendUsage, type Change, type Saved, type Store } from "./store.ts";
 
 export type Config = { model: string; features: Features; steps: number; options: Options };
 export type Turn = Awaited<ReturnType<typeof execute>> & { change?: Change; nested?: string[] };
@@ -28,6 +28,10 @@ export class Chat {
   readonly spent = { requests: 0, input: 0, output: 0 };
   private listeners: Listeners;
   private running?: AbortController;
+  private pausedMs = 0;
+  addPausedMs(ms: number): void {
+    this.pausedMs += ms;
+  }
 
   readonly changes: Change[];
   private snapshots?: Snapshots;
@@ -130,6 +134,9 @@ export class Chat {
   async send(text: string): Promise<Turn> {
     if (this.running) throw Error("still working on the last message");
     const controller = (this.running = new AbortController());
+    const sendStartMs = Date.now();
+    this.pausedMs = 0;
+    let usageRecorded = false;
     this.saved.title ||= text.trim().split("\n")[0].slice(0, 80);
     this.saved.turns++;
     try {
@@ -186,8 +193,50 @@ export class Chat {
       this.spent.requests += turn.usage.steps;
       this.spent.input += turn.usage.input_tokens;
       this.spent.output += turn.usage.output_tokens;
+      // A provider that reports nothing leaves all counters at 0 despite real requests.
+      const mainModelCalled = turn.usage.steps > 0;
+      const hasMainTokenData =
+        !mainModelCalled || turn.usage.input_tokens > 0 || turn.usage.output_tokens > 0;
+      // partial = main model ran but didn't report counts; row is marked so the UI can annotate it.
+      const partial = !hasMainTokenData;
+      // Reviewer tokens are stored regardless: if the main model is silent, the reviewer's count
+      // is still real data; the partial flag tells the UI that the total may undercount.
+      const reviewerInput = turn.graph?.reviews?.input_tokens ?? 0;
+      const reviewerOutput = turn.graph?.reviews?.output_tokens ?? 0;
+      const totalInput = hasMainTokenData
+        ? turn.usage.input_tokens + reviewerInput
+        : reviewerInput || null;
+      const totalOutput = hasMainTokenData
+        ? turn.usage.output_tokens + reviewerOutput
+        : reviewerOutput || null;
+      appendUsage({
+        at: new Date().toISOString(),
+        input: totalInput,
+        output: totalOutput,
+        cacheRead: hasMainTokenData ? turn.usage.cache_read_tokens : null,
+        cacheWrite: hasMainTokenData ? turn.usage.cache_write_tokens : null,
+        model: this.config.model,
+        partial,
+        sessionId: this.saved.id,
+        steps: turn.usage.steps,
+        durationMs: Math.max(0, Date.now() - sendStartMs - this.pausedMs),
+      });
+      usageRecorded = true;
       return turn;
     } finally {
+      // If execute() threw an unexpected exception, record null so the turn isn't silently lost.
+      if (!usageRecorded)
+        appendUsage({
+          at: new Date().toISOString(),
+          input: null,
+          output: null,
+          cacheRead: null,
+          cacheWrite: null,
+          model: this.config.model,
+          partial: true,
+          sessionId: this.saved.id,
+          durationMs: Math.max(0, Date.now() - sendStartMs - this.pausedMs),
+        });
       this.running = undefined;
     }
   }
