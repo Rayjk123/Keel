@@ -1,7 +1,9 @@
 // Safe markdown-to-HTML renderer for model output displayed in the UI.
-// Security contract: all literal text from the model goes through esc();
-// only fixed tags produced by this code appear in innerHTML.
-// Links are allowed only with http/https schemes.
+// Security contract: raw HTML from model output is escaped via the html renderer
+// override; links are allowed only with http/https schemes.
+// Served as /markdown.js by cli/server.ts (types stripped, marked UMD prepended).
+import { marked } from "marked";
+
 export function esc(s: unknown): string {
   return String(s ?? "")
     .replace(/&/g, "&amp;")
@@ -10,78 +12,103 @@ export function esc(s: unknown): string {
     .replace(/"/g, "&quot;");
 }
 
+// Configure marked once: custom renderers for security + Keel styling.
+marked.use({
+  gfm: true,
+  renderer: {
+    // Block and inline HTML from model output must be escaped, not passed through.
+    html(token) {
+      return esc(token.text);
+    },
+    // Render code blocks with a Copy button inside a .code-block div.
+    code(token) {
+      return `<div class="code-block"><button type="button" class="copy-btn" data-code="${esc(token.text)}">Copy</button><pre>${esc(token.text)}</pre></div>`;
+    },
+    // Wrap tables in a scrollable div; apply column alignment.
+    table(token) {
+      const align = token.align;
+      const hcells = token.header
+        .map((cell, i) => {
+          const a = align[i];
+          const style = a ? ` style="text-align:${a}"` : "";
+          return `<th${style}>${this.parser.parseInline(cell.tokens)}</th>`;
+        })
+        .join("");
+      const rows = token.rows
+        .map(
+          (row) =>
+            "<tr>" +
+            row
+              .map((cell, i) => {
+                const a = align[i];
+                const style = a ? ` style="text-align:${a}"` : "";
+                return `<td${style}>${this.parser.parseInline(cell.tokens)}</td>`;
+              })
+              .join("") +
+            "</tr>",
+        )
+        .join("");
+      return `<div class="table-wrap"><table><thead><tr>${hcells}</tr></thead><tbody>${rows}</tbody></table></div>`;
+    },
+    // Allow only http/https links; block javascript:, data:, vbscript:, etc.
+    link(token) {
+      const href = token.href;
+      const inner = this.parser.parseInline(token.tokens);
+      if (!href.startsWith("http://") && !href.startsWith("https://")) {
+        return inner;
+      }
+      return `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${inner}</a>`;
+    },
+    // Never emit <img>: show alt text as a link for http/https, plain text otherwise.
+    // Blocks javascript:, data: and other dangerous src schemes; avoids loading
+    // images from arbitrary URLs.
+    image(token) {
+      const alt = esc(token.text);
+      const href = token.href;
+      if (href.startsWith("http://") || href.startsWith("https://")) {
+        return `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${alt}</a>`;
+      }
+      return alt;
+    },
+  },
+});
+
+// Wrapper for inline Markdown processing (exposed for tests).
 export function inlineMd(raw: string): string {
-  const codes: string[] = [];
-  const links: string[] = [];
-  // Extract inline code spans before escaping.
-  raw = raw.replace(/`([^`\n]+)`/g, (_, c) => {
-    codes.push(esc(c));
-    return "\x02C" + (codes.length - 1) + "\x02";
-  });
-  // Extract links before HTML-escaping so & in URLs is never double-encoded.
-  raw = raw.replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s"<>]+)\)/g, (_, lbl, url) => {
-    links.push(`<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(lbl)}</a>`);
-    return "\x02L" + (links.length - 1) + "\x02";
-  });
-  let s = esc(raw);
-  // Bold (**text** or __text__)
-  s = s.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
-  s = s.replace(/__([^_\n]+)__/g, "<strong>$1</strong>");
-  // Restore links and inline code
-  s = s.replace(/\x02L(\d+)\x02/g, (_, i) => links[+i]);
-  s = s.replace(/\x02C(\d+)\x02/g, (_, i) => `<code>${codes[+i]}</code>`);
-  return s;
+  return String(marked.parseInline(raw));
+}
+
+// Find the character offset of an unclosed fenced code block in raw.
+// Returns -1 when every fence is closed.
+function findUnclosedFence(raw: string): number {
+  let inFence = false;
+  let fenceStart = -1;
+  let pos = 0;
+  for (const line of raw.split("\n")) {
+    if (!inFence && line.startsWith("```")) {
+      inFence = true;
+      fenceStart = pos;
+    } else if (inFence && line.startsWith("```")) {
+      inFence = false;
+      fenceStart = -1;
+    }
+    pos += line.length + 1;
+  }
+  return inFence ? fenceStart : -1;
 }
 
 export function renderMarkdown(raw: string): string {
-  // 1. Extract fenced code blocks first.
-  const blocks: { lang: string; code: string }[] = [];
-  raw = raw.replace(/```([^\n]*)\n([\s\S]*?)```/g, (_, lang, code) => {
-    blocks.push({ lang: lang.trim(), code });
-    return "\x02B" + (blocks.length - 1) + "\x02";
-  });
-
-  const lines = raw.split("\n");
-  const out: string[] = [];
-  let inList = false;
-
-  for (const line of lines) {
-    const bm = line.match(/^\x02B(\d+)\x02$/);
-    if (bm) {
-      if (inList) {
-        out.push("</ul>");
-        inList = false;
-      }
-      const { code } = blocks[+bm[1]];
-      const safe = esc(code.replace(/\n$/, ""));
-      out.push(
-        `<div class="code-block"><button type="button" class="copy-btn" data-code="${esc(code)}">Copy</button><pre>${safe}</pre></div>`,
-      );
-      continue;
-    }
-    if (/^[ \t]*[-*] /.test(line)) {
-      if (!inList) {
-        out.push("<ul>");
-        inList = true;
-      }
-      out.push("<li>" + inlineMd(line.replace(/^[ \t]*[-*] /, "")) + "</li>");
-      continue;
-    }
-    if (inList) {
-      out.push("</ul>");
-      inList = false;
-    }
-    if (line.trim() === "") {
-      // Blank lines are paragraph separators, not line breaks.
-      // Adjacent <p> elements already have margin; nothing extra needed.
-      continue;
-    }
-    out.push("<p>" + inlineMd(line) + "</p>");
+  // Handle streaming: when a fenced code block has opened but not yet closed,
+  // render the partial block ourselves rather than passing it to marked.
+  const fenceStart = findUnclosedFence(raw);
+  let mainRaw = raw;
+  let streamingHtml = "";
+  if (fenceStart !== -1) {
+    mainRaw = raw.slice(0, fenceStart);
+    const fenceContent = raw.slice(fenceStart);
+    const firstNewline = fenceContent.indexOf("\n");
+    const streamCode = firstNewline === -1 ? "" : fenceContent.slice(firstNewline + 1);
+    streamingHtml = `<div class="code-block code-block--streaming"><button type="button" class="copy-btn" data-code="${esc(streamCode)}">Copy</button><pre>${esc(streamCode.replace(/\n$/, ""))}</pre></div>`;
   }
-  if (inList) out.push("</ul>");
-
-  return out
-    .join("")
-    .replace(/(<br>)+/g, "<br>")
-    .replace(/^<br>|<br>$/g, "");
+  return String(marked.parse(mainRaw)) + streamingHtml;
 }
