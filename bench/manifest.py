@@ -43,6 +43,7 @@ def main() -> None:
         "features": chosen,
         "trace": os.environ.get("KEEL_TRACE") or settings.get("trace", "metrics"),
         "effort": os.environ.get("KEEL_EFFORT") or settings.get("effort", "default"),
+        "provider": os.environ.get("KEEL_PROVIDER") or settings.get("provider", "default"),
         "context_window": int(os.environ["KEEL_CONTEXT_WINDOW"]) if os.environ.get("KEEL_CONTEXT_WINDOW") else settings.get("contextWindow", "default"),
         **({"profile": {
             "name": path.name,

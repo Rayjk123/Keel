@@ -410,6 +410,7 @@ async function main() {
     "FEATURES",
     "MAX_STEPS",
     "EFFORT",
+    "PROVIDER",
     "KEEL_REVIEW_USAGE",
     ...Object.keys(process.env).filter((k) => k.startsWith("GIT_")),
   ])
@@ -417,6 +418,7 @@ async function main() {
   process.env.TRACE = "off";
   process.env.MODEL = settings.model;
   if (settings.effort) process.env.EFFORT = settings.effort;
+  if (settings.provider) process.env.PROVIDER = settings.provider;
   if (settings.baseUrl) process.env.BASE_URL = settings.baseUrl;
   if (settings.contextWindow) process.env.CONTEXT_WINDOW = String(settings.contextWindow);
   else if (settings.connection && settings.connection !== "openai" && !process.env.CONTEXT_WINDOW)

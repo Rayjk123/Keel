@@ -31,6 +31,7 @@ export const KEEL_ENV = [
   "BASE_URL",
   "API_KEY",
   "EFFORT",
+  "PROVIDER",
   "FEATURES",
   "MAX_STEPS",
   "CONTEXT_WINDOW",

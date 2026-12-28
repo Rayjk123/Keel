@@ -4,14 +4,19 @@ import { ModelError, type Usage } from "../model.ts";
 type Loaded = { name?: string; model?: string; context_length?: number };
 type OpenRouterEntry = { id?: string; context_length?: number };
 
-async function discoverOpenRouter(model: string, base: URL): Promise<number | undefined> {
+async function discoverOpenRouter(
+  model: string,
+  base: URL,
+  cancel?: AbortSignal,
+): Promise<number | undefined> {
   const apiKey = process.env.API_KEY;
   if (!apiKey) return undefined;
   try {
     const url = new URL("/api/v1/models", base);
+    const timeout = AbortSignal.timeout(3000);
     const res = await fetch(url, {
       headers: { Authorization: `Bearer ${apiKey}` },
-      signal: AbortSignal.timeout(3000),
+      signal: cancel ? AbortSignal.any([timeout, cancel]) : timeout,
       redirect: "error",
     });
     if (!res.ok) return undefined;
@@ -42,9 +47,12 @@ async function discover(model: string, usage: Usage) {
     return (usage.context_window = tokens);
   }
   if (usage.window_source === "ollama") return usage.context_window!;
+  if (usage.window_source === "openrouter" || usage.window_source === "openrouter-fallback")
+    return usage.context_window!;
   const base = new URL(process.env.BASE_URL ?? "http://localhost:8000/v1");
   if (isOpenRouter(base)) {
-    const size = await discoverOpenRouter(model, base);
+    const cancel = session(usage)?.signal;
+    const size = await discoverOpenRouter(model, base, cancel);
     if (size !== undefined) {
       usage.window_source = "openrouter";
       return (usage.context_window = size);

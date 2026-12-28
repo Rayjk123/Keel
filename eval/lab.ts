@@ -118,6 +118,7 @@ save("protocol.json", {
 for (const k of [
   "API_KEY",
   "EFFORT",
+  "PROVIDER",
   "USAGE_FILE",
   "TRACEPARENT",
   "KEEL_REVISION",

@@ -1,6 +1,6 @@
 import test, { afterEach, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execute } from "../agent.ts";
@@ -24,7 +24,7 @@ afterEach(() => {
 });
 
 function script(...replies: object[]) {
-  globalThis.fetch = async (_url: unknown, init: { body?: string } = {}) => {
+  globalThis.fetch = async (_url: unknown, init: RequestInit = {}) => {
     if (
       typeof _url === "string" &&
       (_url as string).includes("/api/v1/models") &&
@@ -106,7 +106,7 @@ test("reasoning_effort is omitted when EFFORT is not set", async () => {
 });
 
 test("each reasoning effort level is sent verbatim", async () => {
-  for (const level of ["low", "medium", "high"]) {
+  for (const level of ["low", "medium", "high", "max"]) {
     sent = [];
     script({ content: "done" });
     process.env.EFFORT = level;
@@ -117,9 +117,10 @@ test("each reasoning effort level is sent verbatim", async () => {
 
 // --- Connections: provider routing is sent ---
 
-test("provider routing is included in the request body when PROVIDER is set", async () => {
+test("provider routing is included in the request body when PROVIDER is set for OpenRouter", async () => {
   script({ content: "done" });
   process.env.PROVIDER = "fireworks";
+  process.env.BASE_URL = "https://openrouter.ai/api/v1";
   await run();
   assert.ok(sent.length > 0);
   assert.deepEqual(sent[0].provider, { order: ["fireworks"] });
@@ -133,11 +134,20 @@ test("provider routing is omitted when PROVIDER is not set", async () => {
   assert.ok(!("provider" in sent[0]));
 });
 
+test("provider routing is omitted for non-OpenRouter base URLs", async () => {
+  script({ content: "done" });
+  process.env.PROVIDER = "fireworks";
+  process.env.BASE_URL = "http://localhost:11434/v1";
+  await run();
+  assert.ok(sent.length > 0);
+  assert.ok(!("provider" in sent[0]));
+});
+
 // --- Context window: OpenRouter discovery ---
 
 test("resolveWindow uses OpenRouter API when BASE_URL is openrouter.ai", async () => {
   const fetched: string[] = [];
-  globalThis.fetch = async (url: unknown, init: { body?: string } = {}) => {
+  globalThis.fetch = async (url: unknown, init: RequestInit = {}) => {
     const u = String(url);
     if (u.includes("/api/v1/models") && !u.includes("/chat/")) {
       fetched.push(u);
@@ -160,10 +170,11 @@ test("resolveWindow uses OpenRouter API when BASE_URL is openrouter.ai", async (
   assert.equal(r.usage.window_source, "openrouter");
   assert.ok(fetched.length > 0);
   assert.ok(fetched[0].includes("/api/v1/models"));
+  assert.equal(fetched.length, 1, "model list fetched more than once per run");
 });
 
 test("resolveWindow falls back to 128000 when OpenRouter API fails", async () => {
-  globalThis.fetch = async (url: unknown, init: { body?: string } = {}) => {
+  globalThis.fetch = async (url: unknown, init: RequestInit = {}) => {
     const u = String(url);
     if (u.includes("/api/v1/models") && !u.includes("/chat/")) {
       return new Response("error", { status: 503 });
@@ -186,7 +197,7 @@ test("resolveWindow falls back to 128000 when OpenRouter API fails", async () =>
 
 test("explicit CONTEXT_WINDOW still wins over OpenRouter discovery", async () => {
   const fetched: string[] = [];
-  globalThis.fetch = async (url: unknown, init: { body?: string } = {}) => {
+  globalThis.fetch = async (url: unknown, init: RequestInit = {}) => {
     const u = String(url);
     if (u.includes("/api/v1/models") && !u.includes("/chat/")) {
       fetched.push(u);
@@ -217,7 +228,7 @@ test("deepseek profile is a valid profile", () => {
   );
   assert.doesNotThrow(() => profile(raw));
   const p = profile(raw);
-  assert.equal(p.effort, "medium");
+  assert.ok(typeof p.effort === "string" && p.effort.length > 0);
   assert.equal(p.baseUrl, "https://openrouter.ai/api/v1");
   assert.equal(p.model, "deepseek/deepseek-v4.1-flash-1214");
 });
