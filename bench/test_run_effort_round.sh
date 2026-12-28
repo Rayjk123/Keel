@@ -45,6 +45,14 @@ exit 0
 SH
 chmod +x "$FAKE_BIN/docker"
 
+# Fake df: always reports 100 GiB free (Linux df -g would fail without this)
+cat > "$FAKE_BIN/df" <<'SH'
+#!/usr/bin/env bash
+printf 'Filesystem     1G-blocks  Used Available Use%% Mounted on\n'
+printf '/dev/disk1       500       100       100   50%% /\n'
+SH
+chmod +x "$FAKE_BIN/df"
+
 # Fake harbor (default): writes a graded result.json so .done is created
 cat > "$FAKE_BIN/harbor" <<'SH'
 #!/usr/bin/env bash
@@ -237,6 +245,38 @@ check_exit "Fix4+Fix3: no TB 2.1 entry → exit 1" "$EXIT_E" "1"
 grep -qE "not ready|not graded|WARNING.*run" "$TMPDIR_T/out-erf-test-e.txt" \
   && ok "Fix4: missing run mentioned in output" \
   || fail "Fix4: no missing/not-graded text in output"
+
+# ===== Test F: complete round (all 3 arms graded) exits 0 (Fix 4 regression) =====
+# TB21 cache has an entry; default harbor writes graded result.json for all arms.
+cat > "$FAKE_BIN/harbor" <<'SH'
+#!/usr/bin/env bash
+OUT=""; TASK=""; JOBNAME=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -o) OUT="$2";       shift 2 ;;
+    -i) TASK="$2";      shift 2 ;;
+    --job-name) JOBNAME="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+if [[ -n "$OUT" && -n "$JOBNAME" ]]; then
+  TRIAL_DIR="$OUT/$JOBNAME/trial-0001"
+  mkdir -p "$TRIAL_DIR"
+  printf '{"reward_valid":true,"reward":1.0}\n' > "$TRIAL_DIR/result.json"
+fi
+exit 0
+SH
+chmod +x "$FAKE_BIN/harbor"
+cat > "$FAKE_BIN/curl" <<'SH'
+#!/usr/bin/env bash
+printf '{"data":{"usage":7.000000}}\n'
+SH
+chmod +x "$FAKE_BIN/curl"
+EXIT_F=$(run_script "erf-test-f" COST_LIMIT_USD=20.00)
+check_exit "Fix4: complete round (all graded) exits 0" "$EXIT_F" "0"
+grep -q "Graded runs: 3 / 3" "$TMPDIR_T/out-erf-test-f.txt" \
+  && ok "Fix4: 'Graded runs: 3 / 3' printed for complete round" \
+  || fail "Fix4: 'Graded runs: 3 / 3' not found in complete-round output"
 
 # ===== SUMMARY =====
 echo ""

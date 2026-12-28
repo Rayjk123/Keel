@@ -522,7 +522,7 @@ for TASK in "${TASKS[@]}"; do
 done
 MISSING_RUNS=$(( TOTAL_EXPECTED - TOTAL_GRADED ))
 echo "Graded runs: $TOTAL_GRADED / $TOTAL_EXPECTED"
-[ "$MISSING_RUNS" -gt 0 ] && echo "WARNING: $MISSING_RUNS run(s) not graded" >&2
+if [ "$MISSING_RUNS" -gt 0 ]; then echo "WARNING: $MISSING_RUNS run(s) not graded" >&2; fi
 
 echo "Final key scan of $OUT..."
 all_matched=$(grep -rl "$OPENROUTER_API_KEY" "$OUT" 2>/dev/null || true)
@@ -537,4 +537,4 @@ else
   echo "OK: API key not found in output."
 fi
 
-[ "$MISSING_RUNS" -gt 0 ] && exit 1
+if [ "$MISSING_RUNS" -gt 0 ]; then exit 1; fi
