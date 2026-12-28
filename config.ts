@@ -80,6 +80,7 @@ export type Profile = Pick<
   contextWindow?: number;
   trace?: "off" | "metrics" | "full";
   effort?: string;
+  provider?: string;
   features?: Partial<Omit<Features, "context_management" | CodingName>> &
     Partial<Record<CodingName, boolean | NonNullable<Policies[CodingName]>>> & {
       context_management?: boolean | ContextPolicy;
@@ -160,6 +161,7 @@ export function profile(value: unknown): Profile {
       "completionPolicy",
       "trace",
       "effort",
+      "provider",
       "features",
       "tools",
       "systemPrompt",
@@ -206,7 +208,7 @@ export function profile(value: unknown): Profile {
   }
   if ("completionPolicy" in p && !completionPolicies.includes(p.completionPolicy!))
     throw Error("invalid completionPolicy");
-  for (const key of ["model", "effort", "baseUrl"] as const)
+  for (const key of ["model", "effort", "provider", "baseUrl"] as const)
     if (key in p && (typeof p[key] !== "string" || !p[key]?.trim())) throw Error("invalid " + key);
   if (p.baseUrl) {
     const u = new URL(p.baseUrl);
@@ -464,6 +466,7 @@ export function configure(
   if (p.model) env.MODEL ??= p.model;
   if (p.baseUrl) env.BASE_URL ??= p.baseUrl;
   if (p.effort) env.EFFORT ??= p.effort;
+  if (p.provider) env.PROVIDER ??= p.provider;
   if (p.trace) env.TRACE ??= p.trace;
   if (p.contextWindow) env.CONTEXT_WINDOW ??= String(p.contextWindow);
   const steps = Number(env.MAX_STEPS ?? p.maxSteps ?? 200);

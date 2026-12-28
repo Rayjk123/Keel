@@ -58,6 +58,7 @@ export async function work(
   for (const k of [
     "MODEL",
     "EFFORT",
+    "PROVIDER",
     "FEATURES",
     "MAX_STEPS",
     "CONTEXT_WINDOW",

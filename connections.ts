@@ -28,6 +28,7 @@ export type Call = {
   baseUrl?: string;
   apiKey?: string;
   effort?: string;
+  provider?: string;
   maxOutputTokens?: number;
   signal: AbortSignal;
   alive: () => void;
@@ -40,7 +41,7 @@ export type Connection = {
 };
 
 const openai: Connection = {
-  send: ({ wire, features, baseUrl, apiKey, effort, signal }) =>
+  send: ({ wire, features, baseUrl, apiKey, effort, provider, signal }) =>
     fetch(`${baseUrl ?? "http://localhost:8000/v1"}/chat/completions`, {
       method: "POST",
       headers: {
@@ -52,6 +53,7 @@ const openai: Connection = {
         ...wire,
         ...streamFields(features),
         ...(effort ? { reasoning_effort: effort } : {}),
+        ...(provider ? { provider: { order: [provider] } } : {}),
       }),
       signal,
     }),

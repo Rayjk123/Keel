@@ -92,7 +92,7 @@ def profile_label(spec: str = "") -> str:
     own = {n: v.get("control") != "off" if isinstance(v, dict) else v for n, v in listed.items()}
     chosen = parse(spec, {"profile": True})
     extra = [f"{'with' if chosen.get(n) else 'without'}-{n.replace('_', '-')}" for n in sorted({*own, *chosen} - {*NAMES}) if bool(own.get(n)) != bool(chosen.get(n))]
-    extra += [f"{word}-{os.environ[key]}" for word, key in (("steps", "KEEL_MAX_STEPS"), ("window", "KEEL_CONTEXT_WINDOW")) if os.environ.get(key)]
+    extra += [f"{word}-{os.environ[key]}" for word, key in (("steps", "KEEL_MAX_STEPS"), ("window", "KEEL_CONTEXT_WINDOW"), ("provider", "KEEL_PROVIDER")) if os.environ.get(key)]
     if os.environ.get("KEEL_BASE_URL"):
         extra.append("server-" + hashlib.sha256(os.environ["KEEL_BASE_URL"].encode()).hexdigest()[:12])
     return "-".join([*extra, "profile", name, hashlib.sha256(path.read_bytes()).hexdigest()[:16]])
@@ -117,6 +117,7 @@ def overrides(settings: dict) -> dict[str, str]:
         "MAX_STEPS": os.environ.get("KEEL_MAX_STEPS"),
         "EFFORT": os.environ.get("KEEL_EFFORT"),
         "CONTEXT_WINDOW": os.environ.get("KEEL_CONTEXT_WINDOW"),
+        "PROVIDER": os.environ.get("KEEL_PROVIDER"),
     }
     return {name: value for name, value in found.items() if value}
 

@@ -28,6 +28,7 @@ export type Usage = {
   calibration?: { chars: number; tokens: number };
   context_window?: number;
   window_source?: string;
+  openrouter_lookup_failures?: number;
   emergency_trims?: number;
   overflow_retries?: number;
   failed_compactions?: number;
@@ -88,6 +89,16 @@ export function estimate(
   );
 }
 
+function isOpenRouterUrl(baseUrl: string | undefined): boolean {
+  if (!baseUrl) return false;
+  try {
+    const h = new URL(baseUrl).hostname;
+    return h === "openrouter.ai" || h === "eu.openrouter.ai";
+  } catch {
+    return false;
+  }
+}
+
 export function saveUsage(usage: Usage) {
   const { calibration, ...counts } = usage;
   if (process.env.USAGE_FILE) writeFileSync(process.env.USAGE_FILE, JSON.stringify(counts) + "\n");
@@ -133,7 +144,8 @@ export async function chat(
   purpose: Purpose = "agent",
 ): Promise<Message> {
   const connection = connections[adapter.connection ?? "openai"];
-  const { EFFORT: effort, BASE_URL: baseUrl, API_KEY: apiKey } = process.env;
+  const { EFFORT: effort, PROVIDER: rawProvider, BASE_URL: baseUrl, API_KEY: apiKey } = process.env;
+  const provider = isOpenRouterUrl(baseUrl) ? rawProvider : undefined;
   const retryDelayMs = Number(process.env.RETRY_DELAY_MS ?? 2000);
   const idleTimeoutMs = Number(process.env.IDLE_TIMEOUT_MS ?? 300_000);
   const stalled = `no data from the model server for ${idleTimeoutMs / 1000} seconds`;
@@ -239,6 +251,7 @@ export async function chat(
         baseUrl,
         apiKey,
         effort,
+        provider,
         maxOutputTokens: adapter.maxOutputTokens,
         alive: onData,
         note,
@@ -325,6 +338,7 @@ export async function chat(
           cache_read_tokens: reply.usage?.prompt_tokens_details?.cached_tokens,
           cache_write_tokens: reply.usage?.prompt_tokens_details?.cache_write_tokens,
           calls: calls.length,
+          serving_provider: reply.provider,
           ...(rec.full ? { response: redact(textOf(message.parts)) } : {}),
         });
         if (message.finish === "length")

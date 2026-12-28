@@ -39,6 +39,8 @@ MODELS=openrouter/deepseek/deepseek-v4.1-flash bench/baseline.sh
 
 Open models are served by several hosts on OpenRouter, and some handle tool calls better than others. If a run shows malformed tool calls, try pinning a host in your OpenRouter settings.
 
+Set `KEEL_PROVIDER` (or `provider` in a profile) to prefer a specific OpenRouter provider — for example, `KEEL_PROVIDER=Ionstream`. This sets a preference, not a lock: if the named provider is unavailable, OpenRouter falls back to others. The serving provider is recorded in traces as `serving_provider` for each request.
+
 ## Claude
 
 The `anthropic` connection speaks Claude's own Messages API, so prompt caching, effort levels and Claude's reasoning all carry through a long task. Create a key in the [Claude Console](https://platform.claude.com), then use the Sonnet profile:

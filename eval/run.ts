@@ -78,6 +78,7 @@ for (const key of [
   "API_KEY",
   "FEATURES",
   "EFFORT",
+  "PROVIDER",
   "USAGE_FILE",
   "MAX_STEPS",
   "CONTEXT_WINDOW",

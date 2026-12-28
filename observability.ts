@@ -293,6 +293,8 @@ export async function begin(
       loop_repeats: session(usage)?.options.loopRepeats ?? 4,
       stale_steps: session(usage)?.options.staleSteps ?? 8,
       mode,
+      effort: process.env.EFFORT,
+      openrouter_provider: process.env.PROVIDER,
       revision: process.env.KEEL_REVISION,
       provider: process.env.TRACE_PROVIDER,
       ...(recorder.full ? { task: redact(task) } : {}),

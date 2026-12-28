@@ -18,6 +18,7 @@ export type Review = {
   baseUrl?: string;
   apiKeyEnv?: string; // The variable that holds the key
   effort?: string;
+  provider?: string;
   contextWindow?: number;
   steps?: number;
   instructions?: string;
@@ -169,6 +170,7 @@ export function parseReview(v: unknown, where: string): Review {
       "baseUrl",
       "apiKeyEnv",
       "effort",
+      "provider",
       "contextWindow",
       "steps",
       "instructions",
@@ -176,7 +178,7 @@ export function parseReview(v: unknown, where: string): Review {
     where,
   );
   if (!("model" in r)) fail(where, "needs a model");
-  for (const k of ["model", "effort", "instructions"])
+  for (const k of ["model", "effort", "provider", "instructions"])
     if (
       k in r &&
       (typeof r[k] !== "string" || !r[k].trim() || r[k].length > 4000 || r[k].includes("\0"))

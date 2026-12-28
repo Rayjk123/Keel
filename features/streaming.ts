@@ -11,6 +11,7 @@ export type WireReply = {
   choices?: { message: object; finish_reason?: string }[];
   usage?: WireUsage | null;
   error?: WireError;
+  provider?: string;
 };
 type Delta = {
   content?: string | null;
@@ -27,6 +28,7 @@ type Chunk = {
   choices?: { delta?: Delta; finish_reason?: string | null }[];
   usage?: WireUsage | null;
   error?: WireError;
+  provider?: string;
 };
 
 const JOINED = ["text", "summary", "signature", "data"];
@@ -47,6 +49,7 @@ export async function readReply(res: Response, alive: () => void = () => {}): Pr
   let reasoning = "";
   let finish: string | undefined;
   let usage: WireUsage | null | undefined;
+  let provider: string | undefined;
   const calls: { id: string; type: string; function: { name: string; arguments: string } }[] = [];
   const details: Record<string, unknown>[] = [];
   let error: WireError | undefined;
@@ -56,6 +59,7 @@ export async function readReply(res: Response, alive: () => void = () => {}): Pr
     if (done || !data) return;
     const chunk = data === "[DONE]" ? {} : (JSON.parse(data) as Chunk);
     error = chunk.error;
+    provider = chunk.provider ?? provider;
     done = data === "[DONE]" || !!error;
     usage = chunk.usage ?? usage;
     const choice = chunk.choices?.[0];
@@ -103,5 +107,5 @@ export async function readReply(res: Response, alive: () => void = () => {}): Pr
     ...(reasoning ? { reasoning } : {}),
     ...(details.length ? { reasoning_details: details.filter(Boolean) } : {}),
   };
-  return { choices: [{ message, finish_reason: finish }], usage };
+  return { choices: [{ message, finish_reason: finish }], usage, provider };
 }
