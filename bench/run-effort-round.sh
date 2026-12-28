@@ -15,6 +15,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.local/bin:$PATH"
+# Allow tests to override the harbor executable without fighting PATH ordering
+HARBOR_CMD="${HARBOR_CMD:-harbor}"
 export PYTHONPATH="$PWD/bench"
 
 DRY_RUN=false
@@ -38,6 +40,8 @@ source "$KEY_FILE"
 [ -n "${OPENROUTER_API_KEY:-}" ] || { echo "ERROR: OPENROUTER_API_KEY not set in $KEY_FILE" >&2; exit 1; }
 export KEEL_API_KEY="$OPENROUTER_API_KEY"
 export KEEL_BASE_URL="https://openrouter.ai/api/v1"
+# Unset env vars that could silently override the per-arm profiles
+unset KEEL_EFFORT KEEL_CONTEXT_WINDOW KEEL_PROVIDER KEEL_FEATURES KEEL_MAX_STEPS KEEL_TIME_BUDGET_MS
 
 MODEL="${MODELS:-openrouter/deepseek/deepseek-v4.1-flash-1214}"
 RUN="${RUN:-effort-round}"
@@ -53,8 +57,8 @@ for p in "$PROFILE_NONE" "$PROFILE_HIGH" "$PROFILE_MAX"; do
   [ -f "$p" ] || { echo "ERROR: profile $p not found" >&2; exit 1; }
 done
 
-TUNING_LIST="bench/subsets/terminal-bench-2.0-tuning.txt"
-HELD_OUT_LIST="bench/subsets/terminal-bench-2.0-held-out.txt"
+TUNING_LIST="${TUNING_LIST:-bench/subsets/terminal-bench-2.0-tuning.txt}"
+HELD_OUT_LIST="${HELD_OUT_LIST:-bench/subsets/terminal-bench-2.0-held-out.txt}"
 [ -f "$TUNING_LIST" ] || { echo "ERROR: $TUNING_LIST not found" >&2; exit 1; }
 [ -f "$HELD_OUT_LIST" ] || { echo "ERROR: $HELD_OUT_LIST not found" >&2; exit 1; }
 
@@ -98,14 +102,26 @@ check_limit() {
     echo "ERROR: key-info endpoint unreachable after 3 retries; stopping to avoid runaway spend" >&2
     return 1
   fi
-  python3 -c "exit(0 if float('$spend') < float('$COST_LIMIT_USD') else 1)" 2>/dev/null
+  python3 -c "
+start = float('$ROUND_START_SPEND')
+current = float('$spend')
+limit = float('$COST_LIMIT_USD')
+round_spend = current - start
+print(f'  round spend \${round_spend:.4f} (all-time \${current:.6f}, start \${start:.6f})')
+import sys; sys.exit(0 if round_spend < limit else 1)" 2>/dev/null
 }
+
+TB21_TASK_CACHE="${TB21_TASK_CACHE:-$HOME/.cache/harbor/tasks/packages/terminal-bench}"
+ROUND_START_SPEND="${ROUND_START_SPEND:-0}"
 
 docker_image_for_task() {
   local task="$1"
-  find ~/.cache/harbor/tasks -name "task.toml" -path "*/$task/task.toml" \
-    -exec grep -h "docker_image" {} \; 2>/dev/null \
-    | head -1 | sed "s/.*= *\"//;s/\".*//"
+  # Only use the TB 2.1 package cache; old-style (TB 2.0) entries are ignored.
+  # Returns empty if no TB 2.1 task.toml is cached yet — treat that as not ready.
+  # || true: find exits non-zero when path doesn't exist; don't let set -e fire.
+  find "${TB21_TASK_CACHE}/${task}" -name "task.toml" \
+    -exec grep -h "^docker_image" {} \; 2>/dev/null \
+    | head -1 | sed "s/.*= *\"//;s/\".*//" || true
 }
 
 ensure_image() {
@@ -136,7 +152,7 @@ run_one_arm() {
   echo "  arm $ARM: starting (profile: $ARM_PROFILE)"
   HARBOR_OUT_TMP=$(mktemp)
   HARBOR_EXIT=0
-  KEEL_PROFILE="$ARM_PROFILE" harbor run \
+  KEEL_PROFILE="$ARM_PROFILE" $HARBOR_CMD run \
     -d terminal-bench@2.1 \
     -a keel_agent:KeelAgent \
     -m "$MODEL" \
@@ -235,7 +251,7 @@ print('no')
       echo "  arm $ARM: Docker infra failure — renamed job dir, retrying once" >&2
       HARBOR_RETRY_TMP=$(mktemp)
       HARBOR_RETRY_EXIT=0
-      KEEL_PROFILE="$ARM_PROFILE" harbor run \
+      KEEL_PROFILE="$ARM_PROFILE" $HARBOR_CMD run \
         -d terminal-bench@2.1 \
         -a keel_agent:KeelAgent \
         -m "$MODEL" \
@@ -286,6 +302,7 @@ export PROFILE_NONE PROFILE_HIGH PROFILE_MAX TUNING_LIST HELD_OUT_LIST
 export OUT NOT_RUN_LOG ENV_NOT_READY_LOG INTERRUPTED_LOG
 export COST_LIMIT_USD PER_RUN_FLAG_USD MODEL BENCH_PYTHON
 export KEEL_API_KEY KEEL_BASE_URL OPENROUTER_API_KEY
+export TB21_TASK_CACHE ROUND_START_SPEND HARBOR_CMD
 
 if "$DRY_RUN"; then
   echo "=== DRY RUN (effort-round) ==="
@@ -322,6 +339,27 @@ mkdir -p "$(dirname "$NOT_RUN_LOG")"
 echo $$ > "$OUT/run.pid"
 PAUSE_FILE="$OUT/pause"
 
+# Relative cost limit: compare round spend (current minus starting usage) against the limit.
+# The starting usage is saved on first start so restarts reuse the same baseline.
+START_SPEND_FILE="$OUT/round-start-spend.txt"
+if [ -f "$START_SPEND_FILE" ]; then
+  ROUND_START_SPEND=$(cat "$START_SPEND_FILE")
+  if ! [[ "$ROUND_START_SPEND" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+    echo "ERROR: $START_SPEND_FILE is unreadable or corrupt — cannot restart safely; stopping" >&2
+    exit 2
+  fi
+  echo "Resuming — round start spend: \$$ROUND_START_SPEND (all-time key usage at first start)"
+else
+  ROUND_START_SPEND=$(real_spend_usd)
+  if [[ "$ROUND_START_SPEND" == "error" ]]; then
+    echo "ERROR: cannot read initial spend from key endpoint — stopping" >&2
+    exit 2
+  fi
+  printf '%s\n' "$ROUND_START_SPEND" > "$START_SPEND_FILE"
+  echo "Round start spend saved: \$$ROUND_START_SPEND (all-time key usage)"
+fi
+export ROUND_START_SPEND
+
 GIT_COMMIT=$(git -C "$(dirname "$0")/.." rev-parse HEAD 2>/dev/null || echo "unknown")
 echo "Keel commit: $GIT_COMMIT"
 echo "{\"keel_commit\":\"$GIT_COMMIT\",\"model\":\"$MODEL\",\"run_mode\":\"parallel\",\"started_at\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}" \
@@ -330,9 +368,6 @@ echo "{\"keel_commit\":\"$GIT_COMMIT\",\"model\":\"$MODEL\",\"run_mode\":\"paral
 TASKS=()
 while IFS= read -r line; do TASKS+=("$line"); done < "$TUNING_LIST"
 echo "Tasks to run: ${#TASKS[@]}"
-
-SPEND_BEFORE_RUN=$(real_spend_usd)
-echo "Spend at start: \$$SPEND_BEFORE_RUN"
 
 FIRST_TRIPLET=true
 
@@ -370,16 +405,19 @@ for i in "${!TASKS[@]}"; do
   fi
 
   TASK_IMG=$(docker_image_for_task "$TASK")
-  IMAGE_READY=true
-  if [ -n "$TASK_IMG" ]; then
-    if ! ensure_image "$TASK_IMG"; then
-      IMAGE_READY=false
-      echo "  image not cached for $TASK — marking all 3 arms image-not-cached" >&2
-      for ARM in none high max; do
-        [ -f "$OUT/$TASK/$ARM/.done" ] || echo "$TASK/$ARM" >> "$ENV_NOT_READY_LOG"
-      done
-      continue
-    fi
+  if [ -z "$TASK_IMG" ]; then
+    echo "  no TB 2.1 package entry for $TASK — not ready, skipping" >&2
+    for ARM in none high max; do
+      [ -f "$OUT/$TASK/$ARM/.done" ] || echo "$TASK/$ARM" >> "$ENV_NOT_READY_LOG"
+    done
+    continue
+  fi
+  if ! ensure_image "$TASK_IMG"; then
+    echo "  image $TASK_IMG not in local Docker cache for $TASK — marking all 3 arms image-not-cached" >&2
+    for ARM in none high max; do
+      [ -f "$OUT/$TASK/$ARM/.done" ] || echo "$TASK/$ARM" >> "$ENV_NOT_READY_LOG"
+    done
+    continue
   fi
 
   if ! docker info >/dev/null 2>&1; then
@@ -466,12 +504,25 @@ for i in "${!TASKS[@]}"; do
 done
 
 SPEND_FINAL=$(real_spend_usd)
+ROUND_SPEND_FINAL=$(python3 -c "print(f'{float(\"$SPEND_FINAL\") - float(\"$ROUND_START_SPEND\"):.6f}')" 2>/dev/null || echo "unknown")
 echo ""
 echo "=== TB 2.1 effort-round parallel run complete ==="
-echo "Real spend: \$$SPEND_FINAL (started at: \$$SPEND_BEFORE_RUN)"
-[ -s "$NOT_RUN_LOG" ]     && echo "Not-run log:"        && cat "$NOT_RUN_LOG"
-[ -s "$ENV_NOT_READY_LOG" ] && echo "Image-not-cached:" && cat "$ENV_NOT_READY_LOG"
-[ -s "$INTERRUPTED_LOG" ] && echo "Interrupted:"        && cat "$INTERRUPTED_LOG"
+echo "Real spend this round: \$$ROUND_SPEND_FINAL (all-time: \$$SPEND_FINAL, started at: \$$ROUND_START_SPEND)"
+[ -s "$NOT_RUN_LOG" ]       && echo "Not-run log:"       && cat "$NOT_RUN_LOG"
+[ -s "$ENV_NOT_READY_LOG" ] && echo "Image-not-cached:"  && cat "$ENV_NOT_READY_LOG"
+[ -s "$INTERRUPTED_LOG" ]   && echo "Interrupted:"       && cat "$INTERRUPTED_LOG"
+
+# Count graded vs expected; exit non-zero if any are missing
+TOTAL_EXPECTED=$(( ${#TASKS[@]} * 3 ))
+TOTAL_GRADED=0
+for TASK in "${TASKS[@]}"; do
+  for ARM in none high max; do
+    [ -f "$OUT/$TASK/$ARM/.done" ] && TOTAL_GRADED=$((TOTAL_GRADED+1))
+  done
+done
+MISSING_RUNS=$(( TOTAL_EXPECTED - TOTAL_GRADED ))
+echo "Graded runs: $TOTAL_GRADED / $TOTAL_EXPECTED"
+[ "$MISSING_RUNS" -gt 0 ] && echo "WARNING: $MISSING_RUNS run(s) not graded" >&2
 
 echo "Final key scan of $OUT..."
 all_matched=$(grep -rl "$OPENROUTER_API_KEY" "$OUT" 2>/dev/null || true)
@@ -485,3 +536,5 @@ if [ -n "$all_matched" ]; then
 else
   echo "OK: API key not found in output."
 fi
+
+[ "$MISSING_RUNS" -gt 0 ] && exit 1
