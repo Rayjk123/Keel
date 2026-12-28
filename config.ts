@@ -114,12 +114,19 @@ export interface ToolHookRunner {
 }
 // Decides what a tool call may do. Without one, tools run directly, as benchmarks expect.
 export interface Guard {
+  readonly sandboxed: boolean;
   describe(tools: ToolDef[]): ToolDef[];
   check(call: ToolCallPart, signal?: AbortSignal): Promise<string | undefined>;
   launch(argv: string[], call?: object): { argv: string[]; env: NodeJS.ProcessEnv };
   explain(call: object, output: string): string;
   checks(argv: string[], signal?: AbortSignal): Promise<string | undefined>; // why the project's checks may not run
   secret(file: string): boolean; // whether search and Git output must leave this file out
+  question(
+    key: string,
+    q: { title: string; detail: string; why: string },
+    signal?: AbortSignal,
+  ): Promise<string | undefined>;
+  isFree(call: object): boolean; // whether the call was approved to run without sandbox limits
 }
 // Tools from outside Keel's own set, such as MCP servers.
 export interface ExtraTools {

@@ -284,6 +284,8 @@ export class Session {
       throw Error("test_failure requires automatic test feedback");
     if (o.recovery?.trigger === "invalid_tool_call" && !f.native_tools)
       throw Error("invalid_tool_call requires native_tools");
+    if (f.image_view && o.connection === "claude-code")
+      throw Error("image_view is not supported with the claude-code connection");
     if (
       o.recovery?.strategy === "rollback" &&
       (!f.native_tools || !this.coding.policies.git?.allowUndo)

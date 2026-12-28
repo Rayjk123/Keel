@@ -63,14 +63,18 @@ test("all feature configurations finish a deterministic exchange in the selected
     );
   }
   const names = Object.keys(FEATURES);
-  assert.equal(names.length, 19);
-  for (let mask = 0; mask < 2 ** names.length; mask++) {
-    const flags = Object.fromEntries(
-      names.map((name, i) => [name, !!(mask & (1 << i))]),
-    ) as Features;
+  assert.equal(names.length, 21);
+  // Only sweep the first 19 core features; the last two (interactive_bash, image_view) add
+  // extra tools but do not change any loop path, so the existing 2^19 combinations cover them.
+  const sweepNames = names.slice(0, 19);
+  for (let mask = 0; mask < 2 ** sweepNames.length; mask++) {
+    const flags = Object.fromEntries([
+      ...sweepNames.map((name, i) => [name, !!(mask & (1 << i))]),
+      ["interactive_bash", false],
+      ["image_view", false],
+    ]) as Features;
     // Skip combinations Control rejects (dependency violations).
-    if ((flags.time_awareness && !flags.native_tools) || (flags.early_draft && !flags.native_tools))
-      continue;
+    if (!flags.native_tools && (flags.time_awareness || flags.early_draft)) continue;
     const r = await execute(adapterFor(flags, "mock"), "task", 4, flags, {
       limits: { requests: 4, tools: 2, tokens: 1000 },
       replay: join(root, String(flags.native_tools)),

@@ -4,6 +4,8 @@ import type { Message, Part, ToolCallPart } from "../messages.ts";
 import { say, textOf } from "../messages.ts";
 import { trace } from "../observability.ts";
 import { TOOLS, type ToolDef } from "../tools.ts";
+import { BACKGROUND_TOOLS } from "./interactive-bash.ts";
+import { IMAGE_VIEW_TOOL } from "./image-view.ts";
 
 type Result = Extract<Part, { type: "tool_result" }>;
 export type ControlState = { next: number; loaded: string[]; active?: string[] };
@@ -28,6 +30,9 @@ export class Control {
       throw Error("tools.native requires native_tools");
     if (!f.native_tools && f.time_awareness) throw Error("time_awareness requires native_tools");
     if (!f.native_tools && f.early_draft) throw Error("early_draft requires native_tools");
+    if (!f.native_tools && f.interactive_bash)
+      throw Error("interactive_bash requires native_tools");
+    if (!f.native_tools && f.image_view) throw Error("image_view requires native_tools");
   }
   get settings() {
     return {
@@ -46,8 +51,13 @@ export class Control {
     return this.run.options.tools?.exposure !== undefined;
   }
   get builtins(): ToolDef[] {
-    const tools =
+    const base =
       this.run.options.tools?.native === "bash" ? TOOLS.filter((t) => t.name === "bash") : TOOLS;
+    const extra: ToolDef[] = [
+      ...(this.run.features.interactive_bash ? BACKGROUND_TOOLS : []),
+      ...(this.run.features.image_view ? [IMAGE_VIEW_TOOL] : []),
+    ];
+    const tools = extra.length ? [...base, ...extra] : base;
     return this.run.options.guard?.describe(tools) ?? tools;
   }
   hides(name: string) {

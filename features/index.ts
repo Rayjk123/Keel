@@ -29,6 +29,10 @@ export const FEATURES = {
     "when loop or no-progress detection would stop the run, tell the model what it is repeating and ask for a different approach, up to two times before stopping normally",
   early_draft:
     "ask the model to produce a rough first draft of the required output early in the task, so it can be improved rather than starting from scratch at the end",
+  interactive_bash:
+    "add bash_background, bash_read, bash_send and bash_stop tools so the model can run long-lived or interactive commands and read their output incrementally",
+  image_view:
+    "add a view_image tool so the model can read and interpret image files from the working directory",
 } as const;
 
 export type Feature = keyof typeof FEATURES;
@@ -37,8 +41,7 @@ export type Features = Record<Feature, boolean> & Partial<Record<CodingName, boo
 const NAMES = Object.keys(FEATURES) as Feature[];
 const every = (on: boolean) => Object.fromEntries(NAMES.map((n) => [n, on])) as Features;
 
-// skills_support, personal_instructions and starting_snapshot are off by default.
-// Enable explicitly with KEEL_FEATURES=+skills_support or +personal_instructions, etc.
+// Several features are off by default; enable with KEEL_FEATURES=+<name>.
 const DEFAULTS: Features = {
   ...every(true),
   skills_support: false,
@@ -48,6 +51,8 @@ const DEFAULTS: Features = {
   check_before_finishing: false,
   change_of_approach: false,
   early_draft: false,
+  interactive_bash: false,
+  image_view: false,
 };
 export const ALL: Features = DEFAULTS;
 

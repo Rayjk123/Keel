@@ -265,24 +265,27 @@ export class Guard {
   }
   describe(tools: ToolDef[]): ToolDef[] {
     if (!this.sandboxed) return tools;
+    const sandboxNote =
+      " Commands can change files only in the project and $TMPDIR" +
+      (this.settings.network ? "" : ", can't use the network beyond localhost") +
+      ", and can't write to .git. Set unrestricted when a command needs more, such as installing packages or committing. The developer is asked first.";
+    const unrestrictedProp = {
+      unrestricted: {
+        type: "boolean",
+        description: "Ask the developer to run this command without those limits",
+      },
+    };
     return tools.map((tool) => {
-      if (tool.name !== "bash") return tool;
+      if (tool.name !== "bash" && tool.name !== "bash_background") return tool;
       const parameters = tool.parameters as { properties: object };
       return {
         ...tool,
-        description:
-          tool.description +
-          " Commands can change files only in the project and $TMPDIR" +
-          (this.settings.network ? "" : ", can't use the network beyond localhost") +
-          ", and can't write to .git. Set unrestricted when a command needs more, such as installing packages or committing. The developer is asked first.",
+        description: tool.description + sandboxNote,
         parameters: {
           ...parameters,
           properties: {
             ...parameters.properties,
-            unrestricted: {
-              type: "boolean",
-              description: "Ask the developer to run this command without those limits",
-            },
+            ...unrestrictedProp,
           },
         },
       };
@@ -319,7 +322,7 @@ export class Guard {
   // Undefined lets the call run. Text is the reason it did not.
   async check(call: ToolCallPart, signal?: AbortSignal): Promise<string | undefined> {
     const a = (call.args ?? {}) as Record<string, unknown>;
-    if (call.name === "bash") {
+    if (call.name === "bash" || call.name === "bash_background") {
       if (typeof a.command !== "string") return;
       const command = a.command;
       if (this.allowed(command)) return void this.free.add(call);
@@ -341,23 +344,28 @@ export class Guard {
       this.free.add(call);
       return;
     }
-    if (!["read", "write", "edit", "patch"].includes(call.name)) return;
-    for (const file of this.paths(call.name, a)) {
-      const refused = await this.file(call.name === "read" ? "read" : "change", file, signal);
+    if (!["read", "write", "edit", "patch", "view_image"].includes(call.name)) return;
+    const fileNames = call.name === "view_image" ? ["path"] : undefined;
+    for (const file of this.paths(call.name, a, fileNames)) {
+      const action = call.name === "read" || call.name === "view_image" ? "read" : "change";
+      const refused = await this.file(action, file, signal);
       if (refused) return refused;
     }
   }
-  private paths(name: string, a: Record<string, unknown>): string[] {
-    if (name !== "patch") return typeof a.path === "string" ? [a.path] : [];
-    if (typeof a.patch !== "string") return [];
-    try {
-      return parsePatch(a.patch).flatMap((op) => [
-        op.path,
-        ...(op.kind === "move" ? [op.to] : op.kind === "update" && op.moveTo ? [op.moveTo] : []),
-      ]);
-    } catch {
-      return []; // The tool rejects the same patch before it touches a file.
+  private paths(name: string, a: Record<string, unknown>, fields?: string[]): string[] {
+    if (name === "patch") {
+      if (typeof a.patch !== "string") return [];
+      try {
+        return parsePatch(a.patch).flatMap((op) => [
+          op.path,
+          ...(op.kind === "move" ? [op.to] : op.kind === "update" && op.moveTo ? [op.moveTo] : []),
+        ]);
+      } catch {
+        return []; // The tool rejects the same patch before it touches a file.
+      }
     }
+    const keys = fields ?? ["path"];
+    return keys.flatMap((k) => (typeof a[k] === "string" ? [a[k] as string] : []));
   }
   private async file(action: "read" | "change", file: string, signal?: AbortSignal) {
     const at = real(path.resolve(this.root, file));
@@ -382,6 +390,9 @@ export class Guard {
       { title: `Let Keel ${action} this file?`, detail: at, why },
       signal,
     );
+  }
+  isFree(call: object): boolean {
+    return this.free.has(call);
   }
   secret(file: string) {
     return isSecretFile(file);

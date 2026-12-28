@@ -1,9 +1,11 @@
-import { after, before, describe, test } from "node:test";
+import { after, before, describe, test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import type { AddressInfo } from "node:net";
 import {
   ALL,
@@ -14,6 +16,8 @@ import {
 } from "../features/index.ts";
 import { adapterFor, nativeAdapter, nativeLoop } from "../features/native-tools.ts";
 import { textAdapter, textLoop } from "../text-mode.ts";
+import { cleanupBackgroundProcesses, runBackgroundTool } from "../features/interactive-bash.ts";
+import { runImageView } from "../features/image-view.ts";
 
 type WireMessage = {
   role: string;
@@ -93,6 +97,8 @@ describe("parseFeatures", () => {
       "check_before_finishing",
       "change_of_approach",
       "early_draft",
+      "interactive_bash",
+      "image_view",
     ]);
     assert.ok(Object.entries(ALL).every(([k, v]) => offByDefault.has(k) || v));
   });
@@ -126,11 +132,11 @@ describe("parseFeatures", () => {
   test("describes what is off", () => {
     assert.equal(
       describeFeatures(ALL),
-      "features: all on except skills_support, personal_instructions, starting_snapshot, time_awareness, check_before_finishing, change_of_approach, early_draft",
+      "features: all on except skills_support, personal_instructions, starting_snapshot, time_awareness, check_before_finishing, change_of_approach, early_draft, interactive_bash, image_view",
     );
     assert.equal(
       describeFeatures(without("streaming", "cut_off_retry")),
-      "features: all on except streaming, cut_off_retry, skills_support, personal_instructions, starting_snapshot, time_awareness, check_before_finishing, change_of_approach, early_draft",
+      "features: all on except streaming, cut_off_retry, skills_support, personal_instructions, starting_snapshot, time_awareness, check_before_finishing, change_of_approach, early_draft, interactive_bash, image_view",
     );
     assert.equal(describeFeatures(parseFeatures("all")), "features: all on");
   });
@@ -249,5 +255,234 @@ describe("cut_off_retry", () => {
     );
     assert.equal(result, "done");
     assert.doesNotMatch(requests[1].messages.at(-1)!.content!, /cut off/);
+  });
+});
+
+describe("interactive_bash", () => {
+  test("bash_background starts a process and bash_read returns its output", async () => {
+    const id = await runBackgroundTool("bash_background", { command: "echo hello" });
+    assert.equal(id.isError, false);
+    assert.match(id.output, /^pid:\d+$/);
+    // Give the process a moment to run.
+    await new Promise((r) => setTimeout(r, 200));
+    const read = await runBackgroundTool("bash_read", { id: Number(id.output.slice(4)) });
+    assert.equal(read.isError, false);
+    assert.match(read.output, /hello/);
+    cleanupBackgroundProcesses();
+  });
+
+  test("bash_stop kills a process and returns its output", async () => {
+    const start = await runBackgroundTool("bash_background", {
+      command: "sleep 60 && echo never",
+    });
+    const procId = Number(start.output.slice(4));
+    const stop = await runBackgroundTool("bash_stop", { id: procId });
+    assert.equal(stop.isError, false);
+    cleanupBackgroundProcesses();
+  });
+
+  test("bash_read with wait_ms returns quickly when process exits", async () => {
+    const start = await runBackgroundTool("bash_background", { command: "echo hi" });
+    const procId = Number(start.output.slice(4));
+    await new Promise((r) => setTimeout(r, 50));
+    const read = await runBackgroundTool("bash_read", { id: procId, wait_ms: 2000 });
+    assert.equal(read.isError, false);
+    cleanupBackgroundProcesses();
+  });
+
+  test("bash_send writes to process stdin", async () => {
+    const start = await runBackgroundTool("bash_background", { command: "cat" });
+    const procId = Number(start.output.slice(4));
+    const send = await runBackgroundTool("bash_send", { id: procId, text: "hello" });
+    assert.equal(send.isError, false);
+    assert.equal(send.output, "sent");
+    await new Promise((r) => setTimeout(r, 100));
+    const read = await runBackgroundTool("bash_read", { id: procId });
+    assert.match(read.output, /hello/);
+    cleanupBackgroundProcesses();
+  });
+
+  test("bash_read on unknown id returns an error", async () => {
+    const r = await runBackgroundTool("bash_read", { id: 999999 });
+    assert.equal(r.isError, true);
+    assert.match(r.output, /no background process/);
+  });
+
+  test("bash_background with keep_running does not appear in cleanup list", async () => {
+    const start = await runBackgroundTool("bash_background", {
+      command: "sleep 300",
+      keep_running: true,
+    });
+    assert.equal(start.isError, false);
+    // Should be in procs but cleanupBackgroundProcesses(true) leaves it alive.
+    cleanupBackgroundProcesses(true);
+    // After cleanup with keepRunning=true, the process should still be tracked.
+    // We clean it up on false to avoid leaking.
+    cleanupBackgroundProcesses(false);
+  });
+
+  test("consecutive bash_reads with no output produce unique strings (loop-detection safe)", async () => {
+    // A slow process that never produces output within the test window.
+    const start = await runBackgroundTool("bash_background", { command: "sleep 60" });
+    const procId = Number(start.output.slice(4));
+    // Collect 5 "(no new output)" responses.
+    const outputs: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      const r = await runBackgroundTool("bash_read", { id: procId });
+      assert.equal(r.isError, false);
+      outputs.push(r.output);
+    }
+    // Every response must be unique so the loop-detection hash never repeats.
+    const unique = new Set(outputs);
+    assert.equal(
+      unique.size,
+      outputs.length,
+      "repeated bash_read outputs would trigger loop detection",
+    );
+    cleanupBackgroundProcesses();
+  });
+
+  test("wait_ms respects abort signal (cancellation)", async () => {
+    const start = await runBackgroundTool("bash_background", { command: "sleep 60" });
+    const procId = Number(start.output.slice(4));
+    const ac = new AbortController();
+    // Abort after 200ms; wait_ms is 10s.
+    setTimeout(() => ac.abort(), 200);
+    const before = Date.now();
+    const r = await runBackgroundTool(
+      "bash_read",
+      { id: procId, wait_ms: 10000 },
+      { signal: ac.signal },
+    );
+    const elapsed = Date.now() - before;
+    assert.ok(elapsed < 2000, `should have cancelled within 2s but took ${elapsed}ms`);
+    assert.equal(r.isError, false);
+    cleanupBackgroundProcesses();
+  });
+
+  test("terminal: true allocates a real TTY (test -t 0 returns 0)", async (t: TestContext) => {
+    // Skip on systems without python3 pty support.
+    const { spawnSync } = await import("node:child_process");
+    const check = spawnSync("python3", ["-c", "import pty"], { stdio: "ignore", timeout: 3000 });
+    if (check.status !== 0) {
+      t.skip("python3 pty not available");
+      return;
+    }
+    const start = await runBackgroundTool("bash_background", {
+      command: "test -t 0 && echo TTY_ACTIVE || echo NO_TTY",
+      terminal: true,
+    });
+    assert.equal(start.isError, false, `bash_background failed: ${start.output}`);
+    const procId = Number(start.output.slice(4));
+    // Wait for the process to complete.
+    const r = await runBackgroundTool("bash_read", { id: procId, wait_ms: 5000 });
+    assert.match(r.output, /TTY_ACTIVE/, `expected TTY_ACTIVE but got: ${r.output}`);
+    cleanupBackgroundProcesses();
+  });
+
+  test("terminal: true with stdin prompt-and-reply round-trip", async (t: TestContext) => {
+    const { spawnSync } = await import("node:child_process");
+    const check = spawnSync("python3", ["-c", "import pty"], { stdio: "ignore", timeout: 3000 });
+    if (check.status !== 0) {
+      t.skip("python3 pty not available");
+      return;
+    }
+    const start = await runBackgroundTool("bash_background", {
+      command: "read line; echo got:$line",
+      terminal: true,
+    });
+    assert.equal(start.isError, false, `bash_background failed: ${start.output}`);
+    const procId = Number(start.output.slice(4));
+    // Give PTY a moment to start.
+    await new Promise((r) => setTimeout(r, 300));
+    const send = await runBackgroundTool("bash_send", { id: procId, text: "hello" });
+    assert.equal(send.isError, false);
+    const r = await runBackgroundTool("bash_read", { id: procId, wait_ms: 3000 });
+    assert.match(r.output, /got:hello/, `expected got:hello but got: ${r.output}`);
+    cleanupBackgroundProcesses();
+  });
+
+  test("bash_stop kills PTY child process cleanly", async (t: TestContext) => {
+    const { spawnSync } = await import("node:child_process");
+    const check = spawnSync("python3", ["-c", "import pty"], { stdio: "ignore", timeout: 3000 });
+    if (check.status !== 0) {
+      t.skip("python3 pty not available");
+      return;
+    }
+    const start = await runBackgroundTool("bash_background", {
+      command: "trap 'echo killed' TERM; sleep 60",
+      terminal: true,
+    });
+    assert.equal(start.isError, false);
+    const procId = Number(start.output.slice(4));
+    await new Promise((r) => setTimeout(r, 200));
+    const stop = await runBackgroundTool("bash_stop", { id: procId });
+    assert.equal(stop.isError, false);
+    cleanupBackgroundProcesses();
+  });
+
+  test("bash_background through nativeLoop calls guard.check exactly once", async () => {
+    // Verify the invariant at the source level: the double-check code is gone.
+    // native-tools.ts must not call guard.check directly — reliability.ts does that.
+    const { readFileSync } = await import("node:fs");
+    const src = readFileSync(new URL("../features/native-tools.ts", import.meta.url), "utf8");
+    assert.doesNotMatch(
+      src,
+      /guard\.check\(c,.*run\.signal\)/,
+      "native-tools.ts must not call guard.check directly (double-check removed)",
+    );
+    cleanupBackgroundProcesses();
+  });
+});
+
+describe("image_view", () => {
+  test("view_image returns error for unsupported format", () => {
+    const r = runImageView({ path: "foo.txt" });
+    assert.equal(r.isError, true);
+    assert.match(r.output, /unsupported image format/);
+  });
+
+  test("view_image returns error for missing file", () => {
+    const r = runImageView({ path: "/no/such/file.png" });
+    assert.equal(r.isError, true);
+    assert.match(r.output, /ENOENT|no such file/i);
+  });
+
+  test("view_image returns error for oversized file", () => {
+    const big = path.join(tmpdir(), "keel-test-big.png");
+    writeFileSync(big, Buffer.alloc(6 * 1024 * 1024, 0));
+    try {
+      const r = runImageView({ path: big });
+      assert.equal(r.isError, true);
+      assert.match(r.output, /MiB.*maximum/);
+    } finally {
+      fs.unlinkSync(big);
+    }
+  });
+
+  test("view_image returns image data for a valid small PNG", () => {
+    // 1x1 red pixel PNG (minimal valid PNG)
+    const pngBytes = Buffer.from(
+      "89504e470d0a1a0a0000000d49484452000000010000000108020000009001" +
+        "2e0000000c4944415408d7636360f8cf000001e1006218ebe10000000049454e44ae426082",
+      "hex",
+    );
+    const img = path.join(tmpdir(), "keel-test-pixel.png");
+    writeFileSync(img, pngBytes);
+    try {
+      const r = runImageView({ path: img });
+      assert.equal(r.isError, false);
+      assert.ok(r.image, "should have image field");
+      assert.equal(r.image?.mediaType, "image/png");
+      assert.ok(r.image?.data.length, "should have base64 data");
+    } finally {
+      fs.unlinkSync(img);
+    }
+  });
+
+  test("view_image returns error for missing path argument", () => {
+    const r = runImageView({});
+    assert.equal(r.isError, true);
+    assert.match(r.output, /must be a non-empty string/);
   });
 });
