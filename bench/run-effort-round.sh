@@ -114,14 +114,87 @@ import sys; sys.exit(0 if round_spend < limit else 1)" 2>/dev/null
 TB21_TASK_CACHE="${TB21_TASK_CACHE:-$HOME/.cache/harbor/tasks/packages/terminal-bench}"
 ROUND_START_SPEND="${ROUND_START_SPEND:-0}"
 
+# Pinned dataset: terminal-bench/terminal-bench-2-1 version 2.0.2
+# Content hash: 7d7bdc1cbedad549fc1140404bd4dc45e5fd0ea7c4186773687d177ad3a0699a
+TB21_DATASET="terminal-bench/terminal-bench-2-1"
+TB21_DS_VERSION="2.0.2"
+TB21_DS_HASH="sha256:7d7bdc1cbedad549fc1140404bd4dc45e5fd0ea7c4186773687d177ad3a0699a"
+
+# Hash map for the pinned dataset (terminal-bench/terminal-bench-2-1 @ version 2.0.2).
+# Stored as "task:hash" lines; a helper function looks up the exact version-pinned path.
+# Associative arrays are not used here for bash 3.2 compatibility.
+TB21_TASK_HASH_MAP="break-filter-js-from-html:678008d1a4fd1e6e1b9b3cc9a327219fe4b410a31eafc52e9099bbf947eea600
+build-cython-ext:35dc561790e73f13e59837828ac0863c0893edc6b71d42cf7d58656c843adf12
+build-pmars:63f0449b276f081986740c941ea9372068b310a02b062c1e5e3400f575241893
+build-pov-ray:4f08dab602fe2e9e2f42051cc6aef684a88cf2822e8b499b3ca19e670759fddb
+cancel-async-tasks:a3d048d351136e48070696cda8bb79660dfd74db1fea3b6da88559f0332699c1
+cobol-modernization:e03aa03965eee48c9f772d566ff9bcd741fceeac9693123f82a13fdd46be0d88
+code-from-image:ef2907bb300d9b3352410c2a75dbf831278c187c073298371870ea9c83526f78
+compile-compcert:22bde2a73d62fa46f5ab96f710561a72e8d1aa4266f008605a17f174622ad785
+crack-7z-hash:99cbb2269f6bd112d3387fd01cb6900118fe4aded3f75a8d656580a8296a1ae5
+custom-memory-heap-crash:61e021e0304c9818a9be2c9173c8a0938ce5d136e95c5422e099f1fdb2dc080e
+db-wal-recovery:07e9193513bfce038b9f9d84962ecc85683eee0a642d14ee6fb7104b086ddab4
+dna-insert:37fc023970e3464c1acc31f43e04a0b4b94758130d340788f261f00764d9e530
+extract-elf:1ef31d566be4fe3459d5368621ae7ef7a31b23ef675737e473bbc43c8c7b3fce
+extract-moves-from-video:168e2b9168511b8f8d32b1697f4703b08626203e7949ad396658f4bef7dee66e
+feal-differential-cryptanalysis:8ea56995fcc43fb94f0e4e15adb12dd28836bf3e9c766b2cc7ae78a7ce90341f
+filter-js-from-html:2d1496b6fc62adeccdba7a56f4bc24e5ef265840434d2011234ed20b6c240759
+fix-git:16948b980df9d96de616a205f5acca1c5d395de83ff4f8ffabcafacb93226f2e
+fix-ocaml-gc:2031f3d5224b891fe443a31526b569eb756be2f88b663cb025448af9c4f97e2c
+git-leak-recovery:22a9ec10dbd4cd8b99477b70e1944103775ca41de9b9e0025ec4898cd17bd334
+git-multibranch:7759a92a373c967dd31535975bad8659410644025673fe62385444fd2605c5fa
+gpt2-codegolf:fe42af8e9c5aa927c3b680acd08e43032c84088fa9d770b03ce63dbc66fea4e7
+headless-terminal:203953871ebdae4efbf163af9499849368dab5e219b70d447e5ee9701ad382d9
+install-windows-3.11:1f1361b0012e1ad24054e7cfc039829459e8ab0631b3573d9b93499bf6b3563e
+large-scale-text-editing:1f1cddc3df15e452fe2d3c6928f6b1e5b5330a7ae67cab373a0d089ea7d334a2
+llm-inference-batching-scheduler:a3bf47589118daec5124fe3689b4439802c805b2f4ed9d402a48ae73ca2fea67
+log-summary-date-ranges:27b074a2f10fff7606e096f3abd8dced418ad8fda0f53d88acbe477f2d9ceaf6
+mailman:831b3ed00807153963c05f91599443e4839099521d1d56db811c5547ab280dbe
+make-doom-for-mips:2d83dd3dee8e0f055e09973934cf0d7e3169a9cd90704cba5c8940b170be9498
+make-mips-interpreter:41a55da0abec5d7b32a0c2321f8b18e84000ca8074ae62c6874d6ed4a3a1cd3c
+mcmc-sampling-stan:443cd2b94ed797944793e97a56527a5dc0f8ad40f78ed418fe1b2e367cf22546
+model-extraction-relu-logits:1ae5045ad68b5d34c3398b612066a07c4a08b6dc330d28868ec4021e17c94b17
+modernize-scientific-stack:67a9952aca67df9c70510acf62faea336644a0e9d379f3aaf9df79f14c8fcb12
+mteb-leaderboard:484f6d7008a05b5b8640fc6618a384b8c9447cd76f85416c8a595028d29bff9c
+mteb-retrieve:fa7c777df6ed8987a2bb144b4b73a1200935bbea69da03a2aaa1dc8aa9bd9dc9
+multi-source-data-merger:70367c38732e1beda7b229968a48d60242277c2fa4db91339c3f064c4c230d49
+nginx-request-logging:9d1b8bebd989ea0bc8080c3b159480068caf183c5fd61385868b2574b206e097
+openssl-selfsigned-cert:d4afa2bd2a9ba1420db8d6cfde42ffdb4873ae2d955c35014e8da94444c83302
+overfull-hbox:3c3b16e4b2de5fea90ca98db242b155a6843f9cc4dfd00be3479985a34bab4f7
+path-tracing:cf56094c881a488b27e9f204a638a7e78ed7d55e12dc3064108c93357190314c
+path-tracing-reverse:035880d7ef5554b217e53a75ce5e87e43193b7a44c30ad17226a6ab10fc11a6c
+polyglot-c-py:25570ccacf63f573a252eaa2a9c62ee8b55f5aa228cc803b5beb39dd6d8afeb7
+protein-assembly:c491d45acce234e1aa1d44dcc6778c55fcf875e9eb254b8dd3ae5ef58119621b
+prove-plus-comm:d5ae25720df1f7cd619ed8408cda4b87b79a3d8b0ff4f1919e2c96e9547339c2
+pypi-server:1a1e0542f58e2d3362fec17a9bbb98667717d9a4a3e9a4c8413d3150a4fa0ff1
+pytorch-model-cli:6f11544dcc81a380dc4611902961f5520259c462d9fceb413419d66ab9a96c79
+pytorch-model-recovery:2e628841cff93290919172398e573e794f34c95d9382b7425adde4364022decc
+qemu-startup:8e58263747da7dc688ad470688fb72825c4ba2c1c40443fa0f52963645bbd999
+query-optimize:169496ea6843cb403b0860132675baf7aa0df0ac8b86221068e27d86395260f4
+raman-fitting:97ca4025332b20739da553cab0658f2ead925d1b5b3b9b7664dc9eb5e7fbeab7
+regex-chess:e763e0ac1c9759081af0a4a82ba51b8cf9ae5485a93de3bbe42d7d344597bd78
+regex-log:802c16cfd132e6c457529cb864be5a757c1b23b6cadc57f2d01983cb0110292a
+reshard-c4-data:a402bbfede73dd04168d697de9b9146026f69e14c8cd333b6a91fc87e44ecd4b
+sanitize-git-repo:6e86297715fae62cd499fbdd27013e11a38d05d7e05b7f661cb50b4ecead128f
+sqlite-db-truncate:956f038b479cc3b9b493553b57a60a8ff4154526386c3914c0b99e93e1ab6e87
+sqlite-with-gcov:9f9bd57fbf9f4831e9031755e83aea6b9d60d2b2d54e8a12d48cff4dca3c231d
+torch-pipeline-parallelism:db605337c749a872cea7b5b413429b3915bb4c3efe0f7875f0c46ce81bd8c4fb
+torch-tensor-parallelism:f32ce74a5aeb6638480247ab799fe46127bbee631acdd0921b0f394ec49b3684
+train-fasttext:460fc0818971ec83545a76805267b65459128fad52e68c26a199a0d74022badb
+vulnerable-secret:d76dfa9e256487c5542905b892156f694137aeef784e1abf3f41e15a8c946eac
+write-compressor:d9ddd9a8e925e2c566b37b2492cbf995afecefe58874e4043ef78d7f3c892c7e"
+
 docker_image_for_task() {
   local task="$1"
-  # Only use the TB 2.1 package cache; old-style (TB 2.0) entries are ignored.
-  # Returns empty if no TB 2.1 task.toml is cached yet — treat that as not ready.
-  # || true: find exits non-zero when path doesn't exist; don't let set -e fire.
-  find "${TB21_TASK_CACHE}/${task}" -name "task.toml" \
-    -exec grep -h "^docker_image" {} \; 2>/dev/null \
-    | head -1 | sed "s/.*= *\"//;s/\".*//" || true
+  # Look up the exact content hash for this task in the pinned dataset.
+  # Returns empty if the task is not in the pinned dataset or its package
+  # has not been downloaded to the local cache yet.
+  local hash
+  hash=$(printf '%s\n' "$TB21_TASK_HASH_MAP" | awk -F: -v t="$task" '$1==t{print $2;exit}')
+  if [ -z "$hash" ]; then return 0; fi
+  local toml="${TB21_TASK_CACHE}/${task}/${hash}/task.toml"
+  if [ ! -f "$toml" ]; then return 0; fi
+  grep "^docker_image" "$toml" | head -1 | sed 's/.*= *"//;s/".*//'
 }
 
 ensure_image() {
@@ -153,11 +226,11 @@ run_one_arm() {
   HARBOR_OUT_TMP=$(mktemp)
   HARBOR_EXIT=0
   KEEL_PROFILE="$ARM_PROFILE" $HARBOR_CMD run \
-    -d terminal-bench@2.1 \
+    -d "${TB21_DATASET}@${TB21_DS_HASH}" \
     -a keel_agent:KeelAgent \
     -m "$MODEL" \
     -n 1 \
-    -i "$TASK" \
+    -i "terminal-bench/$TASK" \
     -o "$ARM_OUT" \
     --job-name "tb21-effort-$TASK-$ARM" 2>&1 | tee "$HARBOR_OUT_TMP" || HARBOR_EXIT=$?
 
@@ -252,11 +325,11 @@ print('no')
       HARBOR_RETRY_TMP=$(mktemp)
       HARBOR_RETRY_EXIT=0
       KEEL_PROFILE="$ARM_PROFILE" $HARBOR_CMD run \
-        -d terminal-bench@2.1 \
+        -d "${TB21_DATASET}@${TB21_DS_HASH}" \
         -a keel_agent:KeelAgent \
         -m "$MODEL" \
         -n 1 \
-        -i "$TASK" \
+        -i "terminal-bench/$TASK" \
         -o "$ARM_OUT" \
         --job-name "tb21-effort-$TASK-$ARM" 2>&1 | tee "$HARBOR_RETRY_TMP" || HARBOR_RETRY_EXIT=$?
       if grep -q "$OPENROUTER_API_KEY" "$HARBOR_RETRY_TMP" 2>/dev/null; then
@@ -302,7 +375,7 @@ export PROFILE_NONE PROFILE_HIGH PROFILE_MAX TUNING_LIST HELD_OUT_LIST
 export OUT NOT_RUN_LOG ENV_NOT_READY_LOG INTERRUPTED_LOG
 export COST_LIMIT_USD PER_RUN_FLAG_USD MODEL BENCH_PYTHON
 export KEEL_API_KEY KEEL_BASE_URL OPENROUTER_API_KEY
-export TB21_TASK_CACHE ROUND_START_SPEND HARBOR_CMD
+export TB21_TASK_CACHE TB21_DATASET TB21_DS_VERSION TB21_DS_HASH TB21_TASK_HASH_MAP ROUND_START_SPEND HARBOR_CMD
 
 if "$DRY_RUN"; then
   echo "=== DRY RUN (effort-round) ==="
@@ -362,7 +435,7 @@ export ROUND_START_SPEND
 
 GIT_COMMIT=$(git -C "$(dirname "$0")/.." rev-parse HEAD 2>/dev/null || echo "unknown")
 echo "Keel commit: $GIT_COMMIT"
-echo "{\"keel_commit\":\"$GIT_COMMIT\",\"model\":\"$MODEL\",\"run_mode\":\"parallel\",\"started_at\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}" \
+echo "{\"keel_commit\":\"$GIT_COMMIT\",\"model\":\"$MODEL\",\"run_mode\":\"parallel\",\"dataset\":\"$TB21_DATASET\",\"dataset_version\":\"$TB21_DS_VERSION\",\"dataset_hash\":\"$TB21_DS_HASH\",\"started_at\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}" \
   > "$OUT/run-metadata.json"
 
 TASKS=()

@@ -32,8 +32,8 @@ printf 'OPENROUTER_API_KEY=sk-or-test-xxxxxxxxxxxxxxxx\n' > "$TMPDIR_T/key.env"
 
 # TB 2.1 cache dir with a package entry for cancel-async-tasks
 TB21_CACHE="$TMPDIR_T/tb21-cache"
-mkdir -p "$TB21_CACHE/cancel-async-tasks/abc123"
-cat > "$TB21_CACHE/cancel-async-tasks/abc123/task.toml" <<'TOML'
+mkdir -p "$TB21_CACHE/cancel-async-tasks/a3d048d351136e48070696cda8bb79660dfd74db1fea3b6da88559f0332699c1"
+cat > "$TB21_CACHE/cancel-async-tasks/a3d048d351136e48070696cda8bb79660dfd74db1fea3b6da88559f0332699c1/task.toml" <<'TOML'
 name = "terminal-bench/cancel-async-tasks"
 docker_image = "alexgshaw/cancel-async-tasks:test"
 TOML
