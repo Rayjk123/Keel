@@ -888,3 +888,27 @@ test("personal instructions work with no other coding feature on", async () => {
   await run("+personal_instructions");
   assert.match(requests[0].messages[1].content, /ALONE_RULE/);
 });
+
+test("starting_snapshot injects directory listing and tools into the task message", async () => {
+  serve("done");
+  await run("+starting_snapshot");
+  const ctx = requests[0].messages[1].content;
+  assert.match(ctx, /starting_snapshot/);
+  assert.match(ctx, /Working directory:/);
+  assert.match(ctx, /Contents of files are not shown/);
+  assert.match(ctx, /starting_snapshot\n/);
+});
+
+test("starting_snapshot is absent when the feature is off", async () => {
+  serve("done");
+  await run("-starting_snapshot");
+  assert.doesNotMatch(requests[0].messages[1].content, /starting_snapshot/);
+  assert.doesNotMatch(requests[0].messages[1].content, /Working directory:/);
+});
+
+test("starting_snapshot appears without any other coding feature", async () => {
+  serve("done");
+  await run("+starting_snapshot");
+  assert.match(requests[0].messages[1].content, /starting_snapshot/);
+  assert.doesNotMatch(requests[0].messages[1].content, /personal_instructions/);
+});

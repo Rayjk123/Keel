@@ -19,6 +19,8 @@ export const FEATURES = {
     "read the SKILL.md files from the task's skills directory and append them to the task message",
   personal_instructions:
     "load personal preferences from the Keel home AGENTS.md and inject them before project guidance",
+  starting_snapshot:
+    "add a short, size-capped view of the working folder and available tools at the start of every task",
 } as const;
 
 export type Feature = keyof typeof FEATURES;
@@ -27,9 +29,14 @@ export type Features = Record<Feature, boolean> & Partial<Record<CodingName, boo
 const NAMES = Object.keys(FEATURES) as Feature[];
 const every = (on: boolean) => Object.fromEntries(NAMES.map((n) => [n, on])) as Features;
 
-// skills_support and personal_instructions are off by default: baselines were run without them.
-// Enable explicitly with KEEL_FEATURES=+skills_support or +personal_instructions.
-const DEFAULTS: Features = { ...every(true), skills_support: false, personal_instructions: false };
+// skills_support, personal_instructions and starting_snapshot are off by default.
+// Enable explicitly with KEEL_FEATURES=+skills_support or +personal_instructions, etc.
+const DEFAULTS: Features = {
+  ...every(true),
+  skills_support: false,
+  personal_instructions: false,
+  starting_snapshot: false,
+};
 export const ALL: Features = DEFAULTS;
 
 export function parseFeatures(spec = ""): Features {

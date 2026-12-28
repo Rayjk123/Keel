@@ -8,6 +8,7 @@ import { command } from "../subprocess.ts";
 import { Halt } from "../trajectory.ts";
 import { codingNames, policy, type CodingName, type Policies } from "./policies.ts";
 import { Verifier, type VerifierState } from "./verifier.ts";
+import { captureStartingSnapshot } from "./starting-snapshot.ts";
 import {
   guidance,
   personalGuidance,
@@ -75,7 +76,11 @@ export class Coding {
     return guard && ((file: string) => guard.secret(file));
   }
   get enabled() {
-    return Object.keys(this.policies).length > 0 || this.run.features.personal_instructions;
+    return (
+      Object.keys(this.policies).length > 0 ||
+      this.run.features.personal_instructions ||
+      this.run.features.starting_snapshot
+    );
   }
   get identity() {
     return {
@@ -113,6 +118,15 @@ export class Coding {
         if (this.run.tape) this.run.tape.data.project = this.initial;
         this.event("instructions", "personal", { chars: content.length });
       }
+    }
+    if (this.run.features.starting_snapshot) {
+      const content = captureStartingSnapshot();
+      const header =
+        "starting_snapshot\n" +
+        "Current working folder and available tools at task start. Contents of files are not shown.";
+      this.initial.push(header + "\n" + content);
+      if (this.run.tape) this.run.tape.data.project = this.initial;
+      this.event("instructions", "snapshot", { bytes: Buffer.byteLength(content) });
     }
     for (const name of ["instructions", "repository_map"] as const) {
       if (this.policies[name]?.control === "harness") {
@@ -309,6 +323,8 @@ export class Coding {
             ? "planning"
             : note.startsWith("repository_map\n")
               ? "repository_map"
+              : note.startsWith("starting_snapshot\n")
+              ? "starting_snapshot"
               : note.startsWith("For built-ins")
                 ? "tool_discovery"
                 : "instructions";
