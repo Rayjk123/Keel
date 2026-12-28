@@ -96,6 +96,23 @@ function asText(m: WireMessage): Block[] {
 export const flattened = (wire: Wire) =>
   !wire.tools?.length && wire.messages.some((m) => !!m.tool_calls?.length);
 
+// Convert OpenAI-style image_url items in a tool_result content array to Anthropic format.
+function toolResultContent(raw: unknown): string | object[] {
+  if (!Array.isArray(raw)) return (raw as string | null) ?? "";
+  return (raw as Array<Record<string, unknown>>).map((item) => {
+    if (item.type === "image_url") {
+      const url = (item.image_url as { url?: string } | undefined)?.url ?? "";
+      const comma = url.indexOf(",");
+      if (comma >= 0) {
+        const mediaType = url.slice(5, url.indexOf(";"));
+        const data = url.slice(comma + 1);
+        return { type: "image", source: { type: "base64", media_type: mediaType, data } };
+      }
+    }
+    return item;
+  });
+}
+
 export function toClaude(wire: Wire) {
   const plain = flattened(wire);
   const system = wire.messages.flatMap((m) =>
@@ -110,7 +127,13 @@ export function toClaude(wire: Wire) {
       : m.role === "assistant"
         ? assistantBlocks(m)
         : m.role === "tool"
-          ? [{ type: "tool_result", tool_use_id: m.tool_call_id, content: m.content ?? "" }]
+          ? [
+              {
+                type: "tool_result",
+                tool_use_id: m.tool_call_id,
+                content: toolResultContent(m.content),
+              },
+            ]
           : m.content
             ? [{ type: "text", text: m.content }]
             : [];

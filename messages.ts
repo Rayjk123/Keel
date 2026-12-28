@@ -15,6 +15,7 @@ export type Part =
       output: string;
       isError?: boolean;
       observation?: { id: number; tool: string; original?: string };
+      image?: { mediaType: string; data: string };
     }
   | { type: "reasoning"; text?: string; opaque?: unknown };
 

@@ -65,7 +65,14 @@ function trim(messages: Message[], target: number, size: Size) {
     if (size(messages) <= target) return;
     m.parts = m.parts.filter((p) => p.type !== "reasoning");
   }
+  // Drop image payloads from old tool results first — they can dominate the count.
   const older = messages.filter((m) => m.role === "tool").slice(0, -KEEP_RECENT);
+  for (const p of results(older)) {
+    if (size(messages) <= target) return;
+    if ("image" in p && p.image) {
+      delete (p as { image?: unknown }).image;
+    }
+  }
   for (const p of results(older).sort((a, b) => b.output.length - a.output.length)) {
     if (size(messages) <= target) return;
     const lines = p.output.split("\n");
@@ -98,6 +105,12 @@ function makeRoom(messages: Message[], limit: number, size: Size, usage: Usage) 
   for (const m of messages) {
     if (size(messages) <= limit) break;
     m.parts = m.parts.filter((p) => p.type !== "reasoning");
+  }
+  for (const p of results(messages)) {
+    if (size(messages) <= limit) break;
+    if ("image" in p && p.image) {
+      delete (p as { image?: unknown }).image;
+    }
   }
   for (const p of results(messages)) {
     while (size(messages) > limit && p.output.length > 96) {

@@ -68,6 +68,17 @@ export function payload(
   return wire;
 }
 
+// base64 at ~1.33 chars/byte wildly inflates the estimate; replace each image with a fixed
+// token cost that is a reasonable upper bound for a medium-sized image.
+const IMAGE_TOKEN_ESTIMATE = 1500;
+// 1500 tokens * 3 chars/token * 1.33 (base64 overhead) ≈ 6000 chars
+const IMAGE_PLACEHOLDER = "X".repeat(IMAGE_TOKEN_ESTIMATE * 3);
+const IMAGE_DATA_RE = /"data:[^;]+;base64,[^"]{200,}"/g;
+
+function stripImageData(json: string): string {
+  return json.replace(IMAGE_DATA_RE, `"${IMAGE_PLACEHOLDER}"`);
+}
+
 export function estimate(
   adapter: Adapter,
   messages: Message[],
@@ -76,7 +87,7 @@ export function estimate(
   purpose: Purpose = "agent",
 ) {
   const wire = payload(adapter, messages, features, purpose, usage);
-  const chars = JSON.stringify(wire.messages).length;
+  const chars = stripImageData(JSON.stringify(wire.messages)).length;
   const fixed = wire.tools ? JSON.stringify(wire.tools).length : 0;
   const last = purpose === "agent" ? usage.calibration : undefined;
   if (!last) return Math.ceil((chars + fixed) / 3);
