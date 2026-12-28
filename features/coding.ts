@@ -28,6 +28,7 @@ export type CodingState = {
   failures: number;
   graph?: VerifierState;
   reviewed?: boolean; // Legacy text checkpoints stored this before pending was shared.
+  preSubmitCheckDone?: boolean;
 };
 const str = { type: "string" },
   num = { type: "integer", minimum: 1 };
@@ -46,6 +47,8 @@ function schema(
 }
 const review =
   "Review the proposed solution against the original requirements. Check for regressions, missing tests and unsupported claims. Fix concrete issues with tools, or return your final answer including any unresolved gaps.";
+const checkBeforeFinishing =
+  "Before submitting, re-read the original task. Test your result against each requirement and fix anything that does not hold. Then submit your final answer.";
 export class Coding {
   run: Session;
   policies: Policies = {};
@@ -587,6 +590,13 @@ export class Coding {
     const mode = this.run.completion;
     // biome-ignore lint/suspicious/useGetterReturn: intentional undefined return for "none" mode; callers check for undefined
     if (mode === "none") return;
+    if (this.run.features.check_before_finishing && !this.state.preSubmitCheckDone) {
+      this.state.preSubmitCheckDone = true;
+      this.run.nextRequestOwner = "completion";
+      this.run.lifecycle.emit("decision", "completion", "check_before_finishing");
+      trace(this.run.usage)?.event("check_before_finishing", { action: "request" });
+      return checkBeforeFinishing;
+    }
     this.run.nextRequestOwner = mode === "self_review" ? "self_review" : "completion";
     this.run.lifecycle.emit("decision", this.run.nextRequestOwner, mode);
     trace(this.run.usage)?.event("completion.request", { policy: mode });

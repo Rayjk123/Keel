@@ -940,3 +940,39 @@ test("time_awareness without a budget shows elapsed time note after the first mi
   const result = await run("+time_awareness");
   assert.ok(result.termination !== "exception");
 });
+
+test("check_before_finishing is off by default: single confirmation round", async () => {
+  serve("done");
+  await run("", {});
+  // With default policy (summary mode), model gets one CONFIRM_DONE message then finishes
+  const doneMsg = requests.find((r) =>
+    r.messages.some((m) => typeof m.content === "string" && m.content.includes("reply once more")),
+  );
+  assert.ok(doneMsg, "confirm-done message should appear");
+  // No pre-submit check message
+  const checkMsg = requests.find((r) =>
+    r.messages.some((m) => typeof m.content === "string" && m.content.includes("re-read the original task")),
+  );
+  assert.ok(!checkMsg, "check_before_finishing message should NOT appear without the feature");
+});
+
+test("check_before_finishing injects a requirements check before the final confirmation", async () => {
+  serve("done");
+  await run("+check_before_finishing", {});
+  // The check message should appear in one of the requests
+  const checkMsg = requests.find((r) =>
+    r.messages.some((m) => typeof m.content === "string" && m.content.includes("re-read the original task")),
+  );
+  assert.ok(checkMsg, "check_before_finishing message should appear");
+});
+
+test("check_before_finishing fires only once even if the model claims done twice", async () => {
+  // "done" twice simulates the model replying without tool calls twice in a row
+  serve("done", "done", "done");
+  const r = await run("+check_before_finishing", {});
+  const checkMessages = requests.filter((req) =>
+    req.messages.some((m) => typeof m.content === "string" && m.content.includes("re-read the original task")),
+  );
+  assert.equal(checkMessages.length, 1, "check message should appear exactly once");
+  assert.ok(r.termination !== "exception");
+});

@@ -77,12 +77,13 @@ describe("parseFeatures", () => {
   test("applies defaults when nothing is set", () => {
     assert.deepEqual(parseFeatures(), ALL);
     assert.deepEqual(parseFeatures(""), ALL);
-    // skills_support, personal_instructions, starting_snapshot and time_awareness are off by default
+    // skills_support, personal_instructions, starting_snapshot, time_awareness and check_before_finishing are off by default
     assert.equal(ALL.skills_support, false);
     assert.equal(ALL.personal_instructions, false);
     assert.equal(ALL.starting_snapshot, false);
     assert.equal(ALL.time_awareness, false);
-    const offByDefault = new Set(["skills_support", "personal_instructions", "starting_snapshot", "time_awareness"]);
+    assert.equal(ALL.check_before_finishing, false);
+    const offByDefault = new Set(["skills_support", "personal_instructions", "starting_snapshot", "time_awareness", "check_before_finishing"]);
     assert.ok(Object.entries(ALL).every(([k, v]) => offByDefault.has(k) || v));
   });
 
@@ -115,11 +116,11 @@ describe("parseFeatures", () => {
   test("describes what is off", () => {
     assert.equal(
       describeFeatures(ALL),
-      "features: all on except skills_support, personal_instructions, starting_snapshot, time_awareness",
+      "features: all on except skills_support, personal_instructions, starting_snapshot, time_awareness, check_before_finishing",
     );
     assert.equal(
       describeFeatures(without("streaming", "cut_off_retry")),
-      "features: all on except streaming, cut_off_retry, skills_support, personal_instructions, starting_snapshot, time_awareness",
+      "features: all on except streaming, cut_off_retry, skills_support, personal_instructions, starting_snapshot, time_awareness, check_before_finishing",
     );
     assert.equal(describeFeatures(parseFeatures("all")), "features: all on");
   });

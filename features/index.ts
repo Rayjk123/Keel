@@ -23,6 +23,8 @@ export const FEATURES = {
     "add a short, size-capped view of the working folder and available tools at the start of every task",
   time_awareness:
     "tell the model how much time it has used and how much remains, at sensible intervals, so it can pace its work",
+  check_before_finishing:
+    "once per task, when the model first claims done, ask it to re-read the original requirements, test each one, and fix what fails before submitting",
 } as const;
 
 export type Feature = keyof typeof FEATURES;
@@ -39,6 +41,7 @@ const DEFAULTS: Features = {
   personal_instructions: false,
   starting_snapshot: false,
   time_awareness: false,
+  check_before_finishing: false,
 };
 export const ALL: Features = DEFAULTS;
 
