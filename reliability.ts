@@ -74,6 +74,32 @@ export class Session {
       ? Math.max(0, Math.floor(this.deadline - performance.now()))
       : undefined;
   }
+  timeNote(): string | undefined {
+    if (!this.features.time_awareness) return undefined;
+    const budget = this.options.timeBudgetMs;
+    const elapsedMs = performance.now() - this.startedAt;
+    if (!budget) {
+      if (elapsedMs < 60_000 || this.lastTimeNote) return undefined;
+      this.lastTimeNote = "low";
+      const mins = Math.round(elapsedMs / 60_000);
+      return `[Elapsed: ${mins === 1 ? "1 minute" : `${mins} minutes`}]`;
+    }
+    const pct = elapsedMs / budget;
+    const remMs = Math.max(0, budget - elapsedMs);
+    const remMin = Math.round(remMs / 60_000);
+    const remStr = remMin <= 1 ? "less than a minute" : `about ${remMin} minute${remMin === 1 ? "" : "s"}`;
+    if (pct >= 0.8 && this.lastTimeNote !== "low") {
+      this.lastTimeNote = "low";
+      trace(this.usage)?.event("time_awareness", { pct: Math.round(pct * 100), remaining_ms: remMs });
+      return `[Time: ${remStr} remaining — wrap up and produce your final answer.]`;
+    }
+    if (pct >= 0.5 && !this.lastTimeNote) {
+      this.lastTimeNote = "half";
+      trace(this.usage)?.event("time_awareness", { pct: Math.round(pct * 100), remaining_ms: remMs });
+      return `[Time: about half your time has passed. ${remStr} remaining.]`;
+    }
+    return undefined;
+  }
   options: Options;
   features: Features;
   usage: Usage;
@@ -95,6 +121,8 @@ export class Session {
   private path?: string;
   private deadline = Infinity;
   private checkpoint?: State;
+  private startedAt: number;
+  private lastTimeNote?: "half" | "low";
 
   constructor(u: Usage, f: Features, o: Options, task: string, model: string) {
     this.usage = u;
@@ -154,6 +182,7 @@ export class Session {
       throw Error("completionPolicy conflicts with self_review");
     this.options = o;
     this.features = f;
+    this.startedAt = o._startedAtMs ?? performance.now();
     this.coding = new Coding(this);
     if (this.tape?.replay) {
       const recorded = this.tape.data;

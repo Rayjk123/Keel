@@ -174,6 +174,8 @@ export async function nativeLoop(
   for (let step = run.restored?.step ?? 0; step < maxSteps; step++) {
     run.save({ messages, step, pending });
     run.check();
+    const timeNote = run.timeNote();
+    if (timeNote) messages.push(say("user", timeNote, true));
     if (rec) rec.step = step + 1;
     let msg: Message;
     try {

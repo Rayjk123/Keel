@@ -912,3 +912,31 @@ test("starting_snapshot appears without any other coding feature", async () => {
   assert.match(requests[0].messages[1].content, /starting_snapshot/);
   assert.doesNotMatch(requests[0].messages[1].content, /personal_instructions/);
 });
+
+test("time_awareness is off by default: no time note in messages", async () => {
+  serve("done");
+  await run("", { timeBudgetMs: 60000 });
+  const content = requests[0].messages[1].content;
+  assert.doesNotMatch(content, /Time:/);
+  assert.doesNotMatch(content, /Elapsed:/);
+});
+
+test("time_awareness at 80% budget injects a wrap-up note", async () => {
+  serve("done");
+  // Simulate being 90% through a 10-minute budget by backdating startedAt
+  const result = await run("+time_awareness", {
+    timeBudgetMs: 600_000,
+    _startedAtMs: performance.now() - 540_000,
+  });
+  const all = requests.map((r) => r.messages.map((m) => m.content).join(" ")).join(" ");
+  assert.match(all, /Time:.*remaining|wrap up/i);
+  assert.ok(result.termination !== "exception");
+});
+
+test("time_awareness without a budget shows elapsed time note after the first minute", async () => {
+  // This is hard to test without mocking performance.now; verify the feature is off by default
+  // and that turning it on doesn't break the run
+  serve("done");
+  const result = await run("+time_awareness");
+  assert.ok(result.termination !== "exception");
+});

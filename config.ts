@@ -91,6 +91,7 @@ export type Profile = Pick<
   hookDefs?: string | HookDef[]; // path to a project hooks file, or an inline array
   loopRepeats?: number;
   staleSteps?: number;
+  timeBudgetMs?: number;
 };
 // A before-tool hook can block a call; an after-tool hook can report a problem to the model.
 export type HookDef = {
@@ -126,7 +127,7 @@ export interface ExtraTools {
   run(call: ToolCallPart, signal?: AbortSignal): Promise<{ output: string; isError: boolean }>;
 }
 export type Options = Controls &
-  Pick<Profile, "limits" | "verify" | "loopRepeats" | "staleSteps"> & {
+  Pick<Profile, "limits" | "verify" | "loopRepeats" | "staleSteps" | "timeBudgetMs"> & { _startedAtMs?: number; } & {
     record?: string;
     replay?: string;
     checkpoint?: string;
@@ -176,6 +177,7 @@ export function profile(value: unknown): Profile {
       "hookDefs",
       "loopRepeats",
       "staleSteps",
+      "timeBudgetMs",
     ],
     "profile",
   );
@@ -305,6 +307,7 @@ export function profile(value: unknown): Profile {
     "maxOutputTokens",
     "loopRepeats",
     "staleSteps",
+    "timeBudgetMs",
   ] as const)
     if (key in p && (!Number.isSafeInteger(p[key]) || p[key]! < (key === "loopRepeats" ? 2 : 1)))
       throw Error("invalid " + key);
@@ -507,6 +510,7 @@ export function configure(
         p.hookDefs !== undefined ? loadHookDefs(p.hookDefs, file ? dirname(file) : ".") : undefined,
       loopRepeats: p.loopRepeats,
       staleSteps: p.staleSteps,
+      timeBudgetMs: p.timeBudgetMs,
     },
   };
 }

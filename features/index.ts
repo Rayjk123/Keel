@@ -21,6 +21,8 @@ export const FEATURES = {
     "load personal preferences from the Keel home AGENTS.md and inject them before project guidance",
   starting_snapshot:
     "add a short, size-capped view of the working folder and available tools at the start of every task",
+  time_awareness:
+    "tell the model how much time it has used and how much remains, at sensible intervals, so it can pace its work",
 } as const;
 
 export type Feature = keyof typeof FEATURES;
@@ -36,6 +38,7 @@ const DEFAULTS: Features = {
   skills_support: false,
   personal_instructions: false,
   starting_snapshot: false,
+  time_awareness: false,
 };
 export const ALL: Features = DEFAULTS;
 
