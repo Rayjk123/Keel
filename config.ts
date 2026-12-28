@@ -475,6 +475,12 @@ export function configure(
   if (p.trace) env.TRACE ??= p.trace;
   if (p.contextWindow) env.CONTEXT_WINDOW ??= String(p.contextWindow);
   const steps = Number(env.MAX_STEPS ?? p.maxSteps ?? 200);
+  const timeBudgetFromEnv = env.TIME_BUDGET_MS ? Number(env.TIME_BUDGET_MS) : undefined;
+  if (
+    timeBudgetFromEnv !== undefined &&
+    (!Number.isFinite(timeBudgetFromEnv) || timeBudgetFromEnv <= 0)
+  )
+    throw Error("invalid TIME_BUDGET_MS");
   if (!Number.isSafeInteger(steps) || steps < 1) throw Error("invalid maxSteps");
   return {
     rest,
@@ -512,7 +518,7 @@ export function configure(
         p.hookDefs !== undefined ? loadHookDefs(p.hookDefs, file ? dirname(file) : ".") : undefined,
       loopRepeats: p.loopRepeats,
       staleSteps: p.staleSteps,
-      timeBudgetMs: p.timeBudgetMs,
+      timeBudgetMs: timeBudgetFromEnv ?? p.timeBudgetMs,
     },
   };
 }

@@ -11,6 +11,16 @@ from urllib.parse import urlsplit, urlunsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 NAMES = re.findall(r"^  (\w+):", (ROOT / "features" / "index.ts").read_text().split("} as const")[0], re.M)
+# Features that are off by default in TypeScript DEFAULTS (mirror features/index.ts).
+OFF_BY_DEFAULT = {
+    "skills_support",
+    "personal_instructions",
+    "starting_snapshot",
+    "time_awareness",
+    "check_before_finishing",
+    "change_of_approach",
+    "early_draft",
+}
 
 
 CACHE = ROOT / "bench" / ".cache" / "profiles"
@@ -118,6 +128,7 @@ def overrides(settings: dict) -> dict[str, str]:
         "EFFORT": os.environ.get("KEEL_EFFORT"),
         "CONTEXT_WINDOW": os.environ.get("KEEL_CONTEXT_WINDOW"),
         "PROVIDER": os.environ.get("KEEL_PROVIDER"),
+        "TIME_BUDGET_MS": os.environ.get("KEEL_TIME_BUDGET_MS"),
     }
     return {name: value for name, value in found.items() if value}
 
@@ -125,7 +136,7 @@ def overrides(settings: dict) -> dict[str, str]:
 def parse(spec: str = "", settings: dict | None = None) -> dict[str, bool]:
     if settings:
         return dict(resolve(profile_path(), spec, tuple(overrides({}).items())))
-    features = dict.fromkeys(NAMES, True)
+    features = {n: n not in OFF_BY_DEFAULT for n in NAMES}
     for token in re.split(r"[\s,]+", spec.strip()):
         if not token:
             continue
@@ -141,7 +152,8 @@ def parse(spec: str = "", settings: dict | None = None) -> dict[str, bool]:
 
 def harness(features: dict[str, bool], label: str = "") -> str:
     base = "native-tools" if features["native_tools"] else "baseline"
-    name = "-".join([base, *(f"no-{n.replace('_', '-')}" for n in NAMES if n != "native_tools" and not features[n]), *([label] if label else [])])
+    # Only label features that are off when they default to on (a deviation from default).
+    name = "-".join([base, *(f"no-{n.replace('_', '-')}" for n in NAMES if n != "native_tools" and not features[n] and n not in OFF_BY_DEFAULT), *([label] if label else [])])
     if not label or len(name) <= 150:
         return name
     return "-".join([base, "settings", hashlib.sha256(name.encode()).hexdigest()[:16], label[label.rfind("profile-"):]])

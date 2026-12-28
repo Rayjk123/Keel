@@ -174,10 +174,13 @@ export async function nativeLoop(
   for (let step = run.restored?.step ?? 0; step < maxSteps; step++) {
     run.save({ messages, step, pending });
     run.check();
-    const timeNote = run.timeNote();
-    if (timeNote) messages.push(say("user", timeNote, true));
-    const draftNote = run.earlyDraftNote(step);
-    if (draftNote) messages.push(say("user", draftNote, true));
+    // Skip guidance injections while a finish confirmation is pending.
+    if (pending === undefined) {
+      const timeNote = run.timeNote();
+      if (timeNote) messages.push(say("user", timeNote, true));
+      const draftNote = run.earlyDraftNote(step);
+      if (draftNote) messages.push(say("user", draftNote, true));
+    }
     if (rec) rec.step = step + 1;
     let msg: Message;
     try {
@@ -234,6 +237,12 @@ export async function nativeLoop(
       continue;
     }
     if (pending !== undefined || run.completion === "none") {
+      const preCheck = run.coding.preFinishCheck();
+      if (preCheck) {
+        messages.push(say("user", preCheck, true));
+        pending = undefined;
+        continue;
+      }
       if (await run.coding.finish(messages, textOf(msg.parts) || pending))
         return textOf(msg.parts) || pending || "finished without a summary";
       pending = undefined;

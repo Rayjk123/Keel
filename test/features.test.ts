@@ -85,7 +85,15 @@ describe("parseFeatures", () => {
     assert.equal(ALL.check_before_finishing, false);
     assert.equal(ALL.change_of_approach, false);
     assert.equal(ALL.early_draft, false);
-    const offByDefault = new Set(["skills_support", "personal_instructions", "starting_snapshot", "time_awareness", "check_before_finishing", "change_of_approach", "early_draft"]);
+    const offByDefault = new Set([
+      "skills_support",
+      "personal_instructions",
+      "starting_snapshot",
+      "time_awareness",
+      "check_before_finishing",
+      "change_of_approach",
+      "early_draft",
+    ]);
     assert.ok(Object.entries(ALL).every(([k, v]) => offByDefault.has(k) || v));
   });
 

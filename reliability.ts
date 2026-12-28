@@ -17,6 +17,18 @@ import { completionPolicies, profile, type CompletionPolicy, type Options } from
 import { refreshFileAfterHook } from "./tools.ts";
 import { fileArgs } from "./file-args.ts";
 
+function briefCall(c: ToolCallPart): string {
+  if (c.args && typeof c.args === "object" && !Array.isArray(c.args)) {
+    const a = c.args as Record<string, unknown>;
+    const val =
+      c.name === "bash"
+        ? String(a.command ?? "").slice(0, 60)
+        : String(Object.values(a)[0] ?? "").slice(0, 40);
+    if (val) return `${c.name}(${val})`;
+  }
+  return c.name;
+}
+
 const sessions = new WeakMap<Usage, Session>();
 export const session = (u: Usage) => sessions.get(u);
 export function failureClass(reason: string) {
@@ -61,6 +73,10 @@ type Snapshot = State & {
   history: string[];
   observed: string[];
   stale: number;
+  elapsedMs?: number;
+  lastTimeNote?: "half" | "low" | number;
+  earlyDraftSent?: boolean;
+  approachChanges?: number;
 };
 export class Session {
   lifecycle: Lifecycle;
@@ -79,9 +95,13 @@ export class Session {
     const budget = this.options.timeBudgetMs;
     const elapsedMs = performance.now() - this.startedAt;
     if (!budget) {
-      if (elapsedMs < 60_000 || this.lastTimeNote) return undefined;
-      this.lastTimeNote = "low";
+      const ONE_MIN = 60_000;
+      const prevMs = typeof this.lastTimeNote === "number" ? this.lastTimeNote : 0;
+      const nextMs = prevMs === 0 ? ONE_MIN : prevMs * 2;
+      if (elapsedMs < nextMs) return undefined;
+      this.lastTimeNote = elapsedMs;
       const mins = Math.round(elapsedMs / 60_000);
+      trace(this.usage)?.event("time_awareness", { elapsed_ms: Math.round(elapsedMs) });
       return `[Elapsed: ${mins === 1 ? "1 minute" : `${mins} minutes`}]`;
     }
     const pct = elapsedMs / budget;
@@ -97,7 +117,7 @@ export class Session {
       });
       return `[Time: ${remStr} remaining — wrap up and produce your final answer.]`;
     }
-    if (pct >= 0.5 && !this.lastTimeNote) {
+    if (pct >= 0.5 && this.lastTimeNote !== "half" && this.lastTimeNote !== "low") {
       this.lastTimeNote = "half";
       trace(this.usage)?.event("time_awareness", {
         pct: Math.round(pct * 100),
@@ -129,7 +149,7 @@ export class Session {
   private deadline = Infinity;
   private checkpoint?: State;
   private startedAt: number;
-  private lastTimeNote?: "half" | "low";
+  private lastTimeNote?: "half" | "low" | number;
   private approachChanges = 0;
   static readonly MAX_APPROACH_CHANGES = 2;
   private earlyDraftSent = false;
@@ -276,7 +296,13 @@ export class Session {
       // A plan that Keel enforces belongs to the message it was made for.
       const stale =
         this.coding.policies.planning?.control === "harness" && old?.steps.some((s) => !s.done);
-      if (old) this.coding.state = { ...old, failures: 0, ...(stale ? { steps: [] } : {}) };
+      if (old)
+        this.coding.state = {
+          ...old,
+          failures: 0,
+          preSubmitCheckDone: false,
+          ...(stale ? { steps: [] } : {}),
+        };
       o.conversation.coding = this.coding.state;
     }
     this.control = new Control(this);
@@ -372,6 +398,10 @@ export class Session {
         this.history = saved.history;
         this.observed = new Set(saved.observed);
         this.stale = saved.stale;
+        if (saved.elapsedMs !== undefined) this.startedAt = performance.now() - saved.elapsedMs;
+        if (saved.lastTimeNote !== undefined) this.lastTimeNote = saved.lastTimeNote;
+        if (saved.earlyDraftSent !== undefined) this.earlyDraftSent = saved.earlyDraftSent;
+        if (saved.approachChanges !== undefined) this.approachChanges = saved.approachChanges;
       } else writeFileSync(this.path!, '{"busy":true}', { flag: "wx", mode: 0o600 });
     }
     const signals: AbortSignal[] = [];
@@ -450,6 +480,10 @@ export class Session {
       requests: this.requests,
       tools: this.tools,
       usage: this.usage,
+      elapsedMs: performance.now() - this.startedAt,
+      lastTimeNote: this.lastTimeNote,
+      earlyDraftSent: this.earlyDraftSent,
+      approachChanges: this.approachChanges,
       messages: state.messages.map(({ role, parts, finish }) => ({
         role,
         finish,
@@ -521,16 +555,22 @@ export class Session {
     trace(this.usage)?.event("early_draft", { step });
     return "[Draft] Create a rough first draft of the final output now. You will improve it in subsequent steps — do not submit it yet.";
   }
-  changeApproach(trigger: "loop" | "stale", period: number, messages: Message[]) {
+  changeApproach(
+    trigger: "loop" | "stale",
+    period: number,
+    messages: Message[],
+    calls?: ToolCallPart[],
+  ) {
     if (!this.features.change_of_approach) return false;
     if (this.approachChanges >= Session.MAX_APPROACH_CHANGES) return false;
     this.approachChanges++;
     this.history = [];
     this.stale = 0;
+    const example = calls?.length ? ` (e.g. ${briefCall(calls[0])})` : "";
     const description =
       trigger === "loop"
-        ? `You have been repeating the same ${period}-step cycle.`
-        : `Your last several steps have not changed the state.`;
+        ? `You have been repeating the same ${period}-step cycle${example}.`
+        : `Your last several steps have not changed the state${example}.`;
     this.nextRequestOwner = "recovery";
     this.lifecycle.emit("decision", "change_of_approach", trigger);
     trace(this.usage)?.event("change_of_approach", { trigger, attempt: this.approachChanges });
@@ -770,7 +810,7 @@ export class Session {
       if (
         (loopFired || staleFired) &&
         (this.intervene("stall", messages) ||
-          this.changeApproach(loopFired ? "loop" : "stale", period ?? 0, messages))
+          this.changeApproach(loopFired ? "loop" : "stale", period ?? 0, messages, calls))
       )
         return;
       if (outputs.some((p) => p?.[0]) && this.intervene("tool_error", messages)) return;

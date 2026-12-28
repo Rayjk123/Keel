@@ -951,7 +951,9 @@ test("check_before_finishing is off by default: single confirmation round", asyn
   assert.ok(doneMsg, "confirm-done message should appear");
   // No pre-submit check message
   const checkMsg = requests.find((r) =>
-    r.messages.some((m) => typeof m.content === "string" && m.content.includes("re-read the original task")),
+    r.messages.some(
+      (m) => typeof m.content === "string" && m.content.includes("re-read the original task"),
+    ),
   );
   assert.ok(!checkMsg, "check_before_finishing message should NOT appear without the feature");
 });
@@ -961,7 +963,9 @@ test("check_before_finishing injects a requirements check before the final confi
   await run("+check_before_finishing", {});
   // The check message should appear in one of the requests
   const checkMsg = requests.find((r) =>
-    r.messages.some((m) => typeof m.content === "string" && m.content.includes("re-read the original task")),
+    r.messages.some(
+      (m) => typeof m.content === "string" && m.content.includes("re-read the original task"),
+    ),
   );
   assert.ok(checkMsg, "check_before_finishing message should appear");
 });
@@ -971,7 +975,9 @@ test("check_before_finishing fires only once even if the model claims done twice
   serve("done", "done", "done");
   const r = await run("+check_before_finishing", {});
   const checkMessages = requests.filter((req) =>
-    req.messages.some((m) => typeof m.content === "string" && m.content.includes("re-read the original task")),
+    req.messages.some(
+      (m) => typeof m.content === "string" && m.content.includes("re-read the original task"),
+    ),
   );
   assert.equal(checkMessages.length, 1, "check message should appear exactly once");
   assert.ok(r.termination !== "exception");
@@ -981,30 +987,50 @@ test("early_draft is off by default: no draft message in first few steps", async
   serve("done");
   await run("", {});
   const draftMsg = requests.find((r) =>
-    r.messages.some((m) => typeof m.content === "string" && m.content.includes("rough first draft")),
+    r.messages.some(
+      (m) => typeof m.content === "string" && m.content.includes("rough first draft"),
+    ),
   );
   assert.ok(!draftMsg, "draft message should NOT appear without the feature");
 });
 
 test("early_draft injects a draft prompt at step 2", async () => {
   // Need at least 3 steps: tool call, tool call, then step 2 prompt fires
-  const call0 = { id: "c0", type: "function", function: { name: "bash", arguments: JSON.stringify({ command: "ls" }) } };
+  const call0 = {
+    id: "c0",
+    type: "function",
+    function: { name: "bash", arguments: JSON.stringify({ command: "ls" }) },
+  };
   serve({ tool_calls: [call0] }, { tool_calls: [call0] }, "done");
   await run("+early_draft", {});
   const draftMsg = requests.find((r) =>
-    r.messages.some((m) => typeof m.content === "string" && m.content.includes("rough first draft")),
+    r.messages.some(
+      (m) => typeof m.content === "string" && m.content.includes("rough first draft"),
+    ),
   );
   assert.ok(draftMsg, "draft prompt should appear at step 2");
 });
 
 test("early_draft fires only once", async () => {
-  const call0 = { id: "c0", type: "function", function: { name: "bash", arguments: JSON.stringify({ command: "ls" }) } };
-  serve({ tool_calls: [call0] }, { tool_calls: [call0] }, { tool_calls: [call0] }, { tool_calls: [call0] }, "done");
+  const call0 = {
+    id: "c0",
+    type: "function",
+    function: { name: "bash", arguments: JSON.stringify({ command: "ls" }) },
+  };
+  serve(
+    { tool_calls: [call0] },
+    { tool_calls: [call0] },
+    { tool_calls: [call0] },
+    { tool_calls: [call0] },
+    "done",
+  );
   await run("+early_draft", {});
   // Count distinct injections by looking at the last request's messages
   const last = requests.at(-1);
   const draftCount = last
-    ? last.messages.filter((m) => typeof m.content === "string" && m.content.includes("rough first draft")).length
+    ? last.messages.filter(
+        (m) => typeof m.content === "string" && m.content.includes("rough first draft"),
+      ).length
     : 0;
   assert.equal(draftCount, 1, "draft prompt should appear exactly once in conversation");
 });

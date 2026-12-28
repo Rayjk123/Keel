@@ -26,6 +26,8 @@ export class Control {
       throw Error("progressive tool exposure requires native_tools");
     if (!f.native_tools && o.tools?.native === "bash")
       throw Error("tools.native requires native_tools");
+    if (!f.native_tools && f.time_awareness) throw Error("time_awareness requires native_tools");
+    if (!f.native_tools && f.early_draft) throw Error("early_draft requires native_tools");
   }
   get settings() {
     return {

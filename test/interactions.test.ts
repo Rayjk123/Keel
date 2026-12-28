@@ -68,6 +68,12 @@ test("all feature configurations finish a deterministic exchange in the selected
     const flags = Object.fromEntries(
       names.map((name, i) => [name, !!(mask & (1 << i))]),
     ) as Features;
+    // Skip combinations Control rejects (dependency violations).
+    if (
+      (flags.time_awareness && !flags.native_tools) ||
+      (flags.early_draft && !flags.native_tools)
+    )
+      continue;
     const r = await execute(adapterFor(flags, "mock"), "task", 4, flags, {
       limits: { requests: 4, tools: 2, tokens: 1000 },
       replay: join(root, String(flags.native_tools)),

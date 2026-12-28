@@ -304,6 +304,8 @@ test("pairs that only work after two other changes are still covered", () => {
     'completionPolicy="summary" with features.self_review=true',
     'completionPolicy="preserve_format" with features.self_review=true',
     'completionPolicy="self_review" with features.self_review=false',
+    'features.early_draft=true with features.native_tools=false',
+    'features.native_tools=false with features.time_awareness=true',
     'features.native_tools=false with tools.exposure="progressive"',
     'features.native_tools=false with tools.native="bash"',
   ]);

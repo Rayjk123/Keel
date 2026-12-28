@@ -18,12 +18,20 @@ class Features(unittest.TestCase):
 
     def test_names_match_features_ts(self) -> None:
         source = (features.ROOT / "features" / "index.ts").read_text()
-        self.assertEqual(features.NAMES, ["native_tools", "streaming", "reasoning_replay", "cut_off_retry", "context_management", "loop_detection", "progress_detection", "execution_budgets", "completion_verification", "checkpoints", "cancellation", "adaptive_retry", "skills_support", "personal_instructions"])
+        self.assertEqual(features.NAMES, ["native_tools", "streaming", "reasoning_replay", "cut_off_retry", "context_management", "loop_detection", "progress_detection", "execution_budgets", "completion_verification", "checkpoints", "cancellation", "adaptive_retry", "skills_support", "personal_instructions", "starting_snapshot", "time_awareness", "check_before_finishing", "change_of_approach", "early_draft"])
         for name in features.NAMES:
             self.assertRegex(source, rf"\n  {re.escape(name)}:")
 
-    def test_everything_is_on_by_default(self) -> None:
-        self.assertTrue(all(features.parse("").values()))
+    def test_on_by_default(self) -> None:
+        defaults = features.parse("")
+        # These are on by default and should stay on when no spec is given.
+        for name in features.NAMES:
+            if name not in features.OFF_BY_DEFAULT:
+                self.assertTrue(defaults[name], f"{name} should be on by default")
+        # These are off by default.
+        for name in features.OFF_BY_DEFAULT:
+            if name in defaults:
+                self.assertFalse(defaults[name], f"{name} should be off by default")
 
     def test_switches_apply_in_order(self) -> None:
         chosen = features.parse("none,+native_tools,+streaming")
