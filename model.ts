@@ -133,7 +133,7 @@ export async function chat(
   purpose: Purpose = "agent",
 ): Promise<Message> {
   const connection = connections[adapter.connection ?? "openai"];
-  const { EFFORT: effort, BASE_URL: baseUrl, API_KEY: apiKey } = process.env;
+  const { EFFORT: effort, PROVIDER: provider, BASE_URL: baseUrl, API_KEY: apiKey } = process.env;
   const retryDelayMs = Number(process.env.RETRY_DELAY_MS ?? 2000);
   const idleTimeoutMs = Number(process.env.IDLE_TIMEOUT_MS ?? 300_000);
   const stalled = `no data from the model server for ${idleTimeoutMs / 1000} seconds`;
@@ -239,6 +239,7 @@ export async function chat(
         baseUrl,
         apiKey,
         effort,
+        provider,
         maxOutputTokens: adapter.maxOutputTokens,
         alive: onData,
         note,

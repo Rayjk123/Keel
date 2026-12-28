@@ -117,6 +117,7 @@ def overrides(settings: dict) -> dict[str, str]:
         "MAX_STEPS": os.environ.get("KEEL_MAX_STEPS"),
         "EFFORT": os.environ.get("KEEL_EFFORT"),
         "CONTEXT_WINDOW": os.environ.get("KEEL_CONTEXT_WINDOW"),
+        "PROVIDER": os.environ.get("KEEL_PROVIDER"),
     }
     return {name: value for name, value in found.items() if value}
 
