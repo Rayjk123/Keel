@@ -176,6 +176,8 @@ export async function nativeLoop(
     run.check();
     const timeNote = run.timeNote();
     if (timeNote) messages.push(say("user", timeNote, true));
+    const draftNote = run.earlyDraftNote(step);
+    if (draftNote) messages.push(say("user", draftNote, true));
     if (rec) rec.step = step + 1;
     let msg: Message;
     try {

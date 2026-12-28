@@ -327,10 +327,10 @@ export class Coding {
             : note.startsWith("repository_map\n")
               ? "repository_map"
               : note.startsWith("starting_snapshot\n")
-              ? "starting_snapshot"
-              : note.startsWith("For built-ins")
-                ? "tool_discovery"
-                : "instructions";
+                ? "starting_snapshot"
+                : note.startsWith("For built-ins")
+                  ? "tool_discovery"
+                  : "instructions";
         charge(feature, Buffer.byteLength(note));
       }
     const decorated = [...messages];

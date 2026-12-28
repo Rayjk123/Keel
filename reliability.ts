@@ -87,15 +87,22 @@ export class Session {
     const pct = elapsedMs / budget;
     const remMs = Math.max(0, budget - elapsedMs);
     const remMin = Math.round(remMs / 60_000);
-    const remStr = remMin <= 1 ? "less than a minute" : `about ${remMin} minute${remMin === 1 ? "" : "s"}`;
+    const remStr =
+      remMin <= 1 ? "less than a minute" : `about ${remMin} minute${remMin === 1 ? "" : "s"}`;
     if (pct >= 0.8 && this.lastTimeNote !== "low") {
       this.lastTimeNote = "low";
-      trace(this.usage)?.event("time_awareness", { pct: Math.round(pct * 100), remaining_ms: remMs });
+      trace(this.usage)?.event("time_awareness", {
+        pct: Math.round(pct * 100),
+        remaining_ms: remMs,
+      });
       return `[Time: ${remStr} remaining — wrap up and produce your final answer.]`;
     }
     if (pct >= 0.5 && !this.lastTimeNote) {
       this.lastTimeNote = "half";
-      trace(this.usage)?.event("time_awareness", { pct: Math.round(pct * 100), remaining_ms: remMs });
+      trace(this.usage)?.event("time_awareness", {
+        pct: Math.round(pct * 100),
+        remaining_ms: remMs,
+      });
       return `[Time: about half your time has passed. ${remStr} remaining.]`;
     }
     return undefined;
@@ -125,6 +132,7 @@ export class Session {
   private lastTimeNote?: "half" | "low";
   private approachChanges = 0;
   static readonly MAX_APPROACH_CHANGES = 2;
+  private earlyDraftSent = false;
 
   constructor(u: Usage, f: Features, o: Options, task: string, model: string) {
     this.usage = u;
@@ -506,6 +514,12 @@ export class Session {
       ),
     );
     return true;
+  }
+  earlyDraftNote(step: number): string | undefined {
+    if (!this.features.early_draft || this.earlyDraftSent || step !== 2) return undefined;
+    this.earlyDraftSent = true;
+    trace(this.usage)?.event("early_draft", { step });
+    return "[Draft] Create a rough first draft of the final output now. You will improve it in subsequent steps — do not submit it yet.";
   }
   changeApproach(trigger: "loop" | "stale", period: number, messages: Message[]) {
     if (!this.features.change_of_approach) return false;

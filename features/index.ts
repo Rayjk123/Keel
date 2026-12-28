@@ -27,6 +27,8 @@ export const FEATURES = {
     "once per task, when the model first claims done, ask it to re-read the original requirements, test each one, and fix what fails before submitting",
   change_of_approach:
     "when loop or no-progress detection would stop the run, tell the model what it is repeating and ask for a different approach, up to two times before stopping normally",
+  early_draft:
+    "ask the model to produce a rough first draft of the required output early in the task, so it can be improved rather than starting from scratch at the end",
 } as const;
 
 export type Feature = keyof typeof FEATURES;
@@ -45,6 +47,7 @@ const DEFAULTS: Features = {
   time_awareness: false,
   check_before_finishing: false,
   change_of_approach: false,
+  early_draft: false,
 };
 export const ALL: Features = DEFAULTS;
 

@@ -40,7 +40,9 @@ export function captureStartingSnapshot(): string {
     const r = spawnSync("which", [tool], { encoding: "utf8", timeout: 2000 });
     if (!r.status) found.push(r.stdout.trim());
   }
-  const tools = found.length ? "Available tools:\n" + found.join("\n") : "No common tools found on PATH.";
+  const tools = found.length
+    ? "Available tools:\n" + found.join("\n")
+    : "No common tools found on PATH.";
   const full = `Working directory:\n${ls}\n\n${tools}`;
   if (Buffer.byteLength(full) <= MAX_BYTES) return full;
   // Trim ls output to fit

@@ -127,7 +127,9 @@ export interface ExtraTools {
   run(call: ToolCallPart, signal?: AbortSignal): Promise<{ output: string; isError: boolean }>;
 }
 export type Options = Controls &
-  Pick<Profile, "limits" | "verify" | "loopRepeats" | "staleSteps" | "timeBudgetMs"> & { _startedAtMs?: number; } & {
+  Pick<Profile, "limits" | "verify" | "loopRepeats" | "staleSteps" | "timeBudgetMs"> & {
+    _startedAtMs?: number;
+  } & {
     record?: string;
     replay?: string;
     checkpoint?: string;
