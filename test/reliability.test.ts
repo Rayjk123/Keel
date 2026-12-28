@@ -436,3 +436,50 @@ test("interrupted shell leaves a busy checkpoint that cannot be resumed", async 
     clearTimeout(timer);
   }
 });
+
+test("change_of_approach is off by default: loop still halts normally", async () => {
+  const actions = (values: string[]) =>
+    values.flatMap((value, i) => [
+      { kind: "model", purpose: "agent", reply: bash("command" + (i % 2)) },
+      { kind: "tool", name: "bash", args: { command: "command" + (i % 2) }, output: value },
+    ]);
+  const repeated = fixture(actions(["a", "b", "a", "b"]));
+  const r = await run({ replay: repeated, loopRepeats: 2 });
+  assert.equal(r.termination, "loop_detected");
+});
+
+test("change_of_approach injects a prompt instead of stopping on the first loop", async () => {
+  const actions = [
+    { kind: "model", purpose: "agent", reply: bash("cmd0") },
+    { kind: "tool", name: "bash", args: { command: "cmd0" }, output: "a" },
+    { kind: "model", purpose: "agent", reply: bash("cmd1") },
+    { kind: "tool", name: "bash", args: { command: "cmd1" }, output: "b" },
+    { kind: "model", purpose: "agent", reply: bash("cmd0") },
+    { kind: "tool", name: "bash", args: { command: "cmd0" }, output: "a" },
+    { kind: "model", purpose: "agent", reply: bash("cmd1") },
+    { kind: "tool", name: "bash", args: { command: "cmd1" }, output: "b" },
+    { kind: "model", purpose: "agent", reply: answer },
+    answer,
+  ];
+  const r = await run({ replay: fixture(actions), loopRepeats: 2 }, 20, {
+    ...ALL,
+    change_of_approach: true,
+  });
+  // Should NOT halt as loop_detected; instead gets a prompt and continues
+  assert.notEqual(r.termination, "loop_detected");
+});
+
+test("change_of_approach stops after MAX_APPROACH_CHANGES attempts", async () => {
+  const actions = (values: string[]) =>
+    values.flatMap((value, i) => [
+      { kind: "model", purpose: "agent", reply: bash("command" + (i % 2)) },
+      { kind: "tool", name: "bash", args: { command: "command" + (i % 2) }, output: value },
+    ]);
+  // 3 sets of 2 loops: first 2 loops → changeApproach #1, next 2 → changeApproach #2, next 2 → Halt
+  const repeated = fixture(actions(["a", "b", "a", "b", "a", "b", "a", "b", "a", "b", "a", "b"]));
+  const r = await run({ replay: repeated, loopRepeats: 2 }, 30, {
+    ...ALL,
+    change_of_approach: true,
+  });
+  assert.equal(r.termination, "loop_detected");
+});

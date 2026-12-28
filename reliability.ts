@@ -123,6 +123,8 @@ export class Session {
   private checkpoint?: State;
   private startedAt: number;
   private lastTimeNote?: "half" | "low";
+  private approachChanges = 0;
+  static readonly MAX_APPROACH_CHANGES = 2;
 
   constructor(u: Usage, f: Features, o: Options, task: string, model: string) {
     this.usage = u;
@@ -505,6 +507,28 @@ export class Session {
     );
     return true;
   }
+  changeApproach(trigger: "loop" | "stale", period: number, messages: Message[]) {
+    if (!this.features.change_of_approach) return false;
+    if (this.approachChanges >= Session.MAX_APPROACH_CHANGES) return false;
+    this.approachChanges++;
+    this.history = [];
+    this.stale = 0;
+    const description =
+      trigger === "loop"
+        ? `You have been repeating the same ${period}-step cycle.`
+        : `Your last several steps have not changed the state.`;
+    this.nextRequestOwner = "recovery";
+    this.lifecycle.emit("decision", "change_of_approach", trigger);
+    trace(this.usage)?.event("change_of_approach", { trigger, attempt: this.approachChanges });
+    messages.push(
+      say(
+        "user",
+        `${description} Try a completely different approach to make progress. Do not repeat what has not worked.`,
+        true,
+      ),
+    );
+    return true;
+  }
   recoverInvalidCall(text: string, messages: Message[]) {
     const policy = this.options.recovery;
     if (policy?.trigger !== "invalid_tool_call" || !policy.protocol) return false;
@@ -726,10 +750,13 @@ export class Session {
       cycle_length: period,
     });
     if (messages) {
+      const loopFired = this.features.loop_detection && period;
+      const staleFired =
+        this.features.progress_detection && this.stale >= (this.options.staleSteps ?? 8);
       if (
-        ((this.features.loop_detection && period) ||
-          (this.features.progress_detection && this.stale >= (this.options.staleSteps ?? 8))) &&
-        this.intervene("stall", messages)
+        (loopFired || staleFired) &&
+        (this.intervene("stall", messages) ||
+          this.changeApproach(loopFired ? "loop" : "stale", period ?? 0, messages))
       )
         return;
       if (outputs.some((p) => p?.[0]) && this.intervene("tool_error", messages)) return;

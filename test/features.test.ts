@@ -83,7 +83,8 @@ describe("parseFeatures", () => {
     assert.equal(ALL.starting_snapshot, false);
     assert.equal(ALL.time_awareness, false);
     assert.equal(ALL.check_before_finishing, false);
-    const offByDefault = new Set(["skills_support", "personal_instructions", "starting_snapshot", "time_awareness", "check_before_finishing"]);
+    assert.equal(ALL.change_of_approach, false);
+    const offByDefault = new Set(["skills_support", "personal_instructions", "starting_snapshot", "time_awareness", "check_before_finishing", "change_of_approach"]);
     assert.ok(Object.entries(ALL).every(([k, v]) => offByDefault.has(k) || v));
   });
 
@@ -116,11 +117,11 @@ describe("parseFeatures", () => {
   test("describes what is off", () => {
     assert.equal(
       describeFeatures(ALL),
-      "features: all on except skills_support, personal_instructions, starting_snapshot, time_awareness, check_before_finishing",
+      "features: all on except skills_support, personal_instructions, starting_snapshot, time_awareness, check_before_finishing, change_of_approach",
     );
     assert.equal(
       describeFeatures(without("streaming", "cut_off_retry")),
-      "features: all on except streaming, cut_off_retry, skills_support, personal_instructions, starting_snapshot, time_awareness, check_before_finishing",
+      "features: all on except streaming, cut_off_retry, skills_support, personal_instructions, starting_snapshot, time_awareness, check_before_finishing, change_of_approach",
     );
     assert.equal(describeFeatures(parseFeatures("all")), "features: all on");
   });
