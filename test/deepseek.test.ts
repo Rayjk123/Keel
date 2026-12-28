@@ -7,6 +7,8 @@ import { execute } from "../agent.ts";
 import { configure, profile } from "../config.ts";
 import { adapterFor } from "../features/native-tools.ts";
 import { parseFeatures } from "../features/index.ts";
+import { newUsage } from "../model.ts";
+import { resolveWindow } from "../features/context-window.ts";
 
 const realFetch = globalThis.fetch;
 const env = { ...process.env };
@@ -218,6 +220,48 @@ test("explicit CONTEXT_WINDOW still wins over OpenRouter discovery", async () =>
   assert.equal(r.usage.context_window, 32768);
   assert.equal(r.usage.window_source, "explicit");
   assert.equal(fetched.length, 0);
+});
+
+test("failed OpenRouter lookup is retried on later requests", async () => {
+  let lookups = 0;
+  globalThis.fetch = async (url: unknown) => {
+    if (String(url).includes("/api/v1/models")) {
+      lookups++;
+      if (lookups === 1) return new Response("error", { status: 503 });
+      return Response.json({ data: [{ id: "or-model", context_length: 1048576 }] });
+    }
+    return Response.json({ choices: [{ message: { content: "ok" }, finish_reason: "stop" }] });
+  };
+  process.env.BASE_URL = "https://openrouter.ai/api/v1";
+  process.env.API_KEY = "test-key";
+  delete process.env.CONTEXT_WINDOW;
+  const usage = newUsage();
+  await resolveWindow("or-model", usage);
+  assert.equal(usage.window_source, "openrouter-fallback");
+  assert.equal(usage.openrouter_lookup_failures, 1);
+  await resolveWindow("or-model", usage);
+  assert.equal(usage.window_source, "openrouter");
+  assert.equal(usage.context_window, 1048576);
+  assert.equal(lookups, 2);
+});
+
+test("OpenRouter lookup stops retrying after 3 failures", async () => {
+  let lookups = 0;
+  globalThis.fetch = async (url: unknown) => {
+    if (String(url).includes("/api/v1/models")) {
+      lookups++;
+      return new Response("error", { status: 503 });
+    }
+    return Response.json({ choices: [{ message: { content: "ok" }, finish_reason: "stop" }] });
+  };
+  process.env.BASE_URL = "https://openrouter.ai/api/v1";
+  process.env.API_KEY = "test-key";
+  delete process.env.CONTEXT_WINDOW;
+  const usage = newUsage();
+  for (let i = 0; i < 5; i++) await resolveWindow("or-model", usage);
+  assert.equal(usage.window_source, "openrouter-fallback");
+  assert.equal(usage.context_window, 128000);
+  assert.ok(lookups <= 3, `expected at most 3 lookups, got ${lookups}`);
 });
 
 // --- DeepSeek profile is valid ---

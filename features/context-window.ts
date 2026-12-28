@@ -47,10 +47,12 @@ async function discover(model: string, usage: Usage) {
     return (usage.context_window = tokens);
   }
   if (usage.window_source === "ollama") return usage.context_window!;
-  if (usage.window_source === "openrouter" || usage.window_source === "openrouter-fallback")
-    return usage.context_window!;
+  if (usage.window_source === "openrouter") return usage.context_window!;
   const base = new URL(process.env.BASE_URL ?? "http://localhost:8000/v1");
   if (isOpenRouter(base)) {
+    const failures = usage.openrouter_lookup_failures ?? 0;
+    if (usage.window_source === "openrouter-fallback" && failures >= 3)
+      return usage.context_window!;
     const cancel = session(usage)?.signal;
     const size = await discoverOpenRouter(model, base, cancel);
     if (size !== undefined) {
@@ -58,6 +60,7 @@ async function discover(model: string, usage: Usage) {
       return (usage.context_window = size);
     }
     usage.window_source = "openrouter-fallback";
+    usage.openrouter_lookup_failures = failures + 1;
     return (usage.context_window = 128_000);
   }
   if (base.port !== "11434") {

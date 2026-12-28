@@ -28,6 +28,7 @@ export type Usage = {
   calibration?: { chars: number; tokens: number };
   context_window?: number;
   window_source?: string;
+  openrouter_lookup_failures?: number;
   emergency_trims?: number;
   overflow_retries?: number;
   failed_compactions?: number;
@@ -337,6 +338,7 @@ export async function chat(
           cache_read_tokens: reply.usage?.prompt_tokens_details?.cached_tokens,
           cache_write_tokens: reply.usage?.prompt_tokens_details?.cache_write_tokens,
           calls: calls.length,
+          serving_provider: reply.provider,
           ...(rec.full ? { response: redact(textOf(message.parts)) } : {}),
         });
         if (message.finish === "length")
