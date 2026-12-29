@@ -26,7 +26,7 @@ for arg in "$@"; do
   [[ "$arg" == "--final-test" ]] && FINAL_TEST=true
 done
 
-COST_LIMIT_USD="${COST_LIMIT_USD:-20.00}"
+COST_LIMIT_USD="${COST_LIMIT_USD:-5.00}"
 PER_RUN_FLAG_USD="${PER_RUN_FLAG_USD:-1.00}"
 KEY_FILE="${OPENROUTER_KEY_FILE:-$HOME/.openrouter-1.env}"
 BENCH_PYTHON="${BENCH_PYTHON:-}"
